@@ -17,6 +17,16 @@ autonomous OpModes, so we can:
 "Training" here means **an agent writing Java code variants and testing them**, not machine learning.
 The robot can only run Java, so the output of every iteration is reviewable Java code.
 
+**Language constraint.** Only the autonomous OpModes this system produces are Java. The simulation
+system itself is **not** written in Java and does not run Java: autonomous code is translated from
+Java into the simulator's language (see §4). The system should be lightweight and fast.
+
+**Location.** All simulation code lives in its own top-level directory, `simulation/`, separate from
+the Android build (`FtcRobotController/`, `TeamCode/`).
+
+**Where it runs.** The system is developed and tested on any machine (including the cloud dev VM).
+Full training runs and performance measurements happen on the team's dev laptop.
+
 ## 2. Requirements
 
 ### 2.1 Field and game
@@ -56,13 +66,22 @@ The robot can only run Java, so the output of every iteration is reviewable Java
 
 ### 2.3 Robot code execution
 
-- R-C1: Autonomous behavior must follow the autonomous code in this repo.
-- R-C2: Preferred approach: run **unmodified TeamCode Java** against a simulated FTC SDK
-  (fake `HardwareMap`, `DcMotor/DcMotorEx`, `Servo`, `CRServo`, IMU, `VisionPortal`/`AprilTagProcessor`,
-  odometry devices such as Pinpoint/OTOS, Pedro Pathing hardware). This removes the need to translate
-  code and means "export to Java" is just the code itself.
-- R-C3: Fallback (only if R-C2 proves infeasible): translate to a simulation language and generate Java back.
-- R-C4: Only SDK features available on the real robot may be used by simulated OpModes.
+- R-C1: Autonomous behavior in the simulator must follow the Java autonomous code in this repo.
+- R-C2: Java autonomous code is **translated** into the simulator's language by a translator that is
+  part of this system. Java remains the source of truth: humans review Java, the robot runs Java, and
+  the optimization agent writes its variants in Java.
+- R-C3: Translated code calls a **simulated SDK**: classes and methods with the same names as the
+  FTC SDK API used by our code (`hardwareMap.get`, `DcMotorEx`, `Servo`, `CRServo`, IMU,
+  `VisionPortal`/`AprilTagProcessor`, Pinpoint/OTOS, `ElapsedTime`, telemetry, OpMode lifecycle),
+  implemented by the simulator. No FTC SDK code or jars are used. The simulated SDK must reproduce
+  the device behavior that affects motion: motor run modes (`RUN_USING_ENCODER` hub velocity PIDF,
+  `RUN_TO_POSITION`, `RUN_WITHOUT_ENCODER`), direction, zero-power brake/float, encoder ticks,
+  servo scaling, IMU units, sensor latency.
+- R-C4: Only SDK features available on the real robot may be used. Java constructs or API calls the
+  translator/simulated SDK does not support are translation errors, never silently ignored.
+- R-C5: Libraries used by our autos (Pedro Pathing) are made available in the simulator, preferably
+  by running them through the same translator, otherwise by porting the parts we use.
+- R-C6: Translation correctness is covered by tests (Java snippets with expected behavior).
 
 ### 2.4 Robot model
 
@@ -80,7 +99,8 @@ The robot can only run Java, so the output of every iteration is reviewable Java
 
 - R-V1: The robot can carry one or more simulated webcams with a configurable mount pose and intrinsics
   (from `teamwebcamcalibrations.xml`).
-- R-V2: Autonomous code can react to what the camera sees, through the same SDK API used on the robot.
+- R-V2: Autonomous code can react to what the camera sees, through the same API calls used on the
+  robot (`VisionPortal`, `AprilTagProcessor`, detections).
 - R-V3: Two fidelity modes:
   - Fast: synthetic detections computed from geometry + noise, dropouts, latency, range/angle limits,
     occlusion. Used for bulk runs.
@@ -89,19 +109,19 @@ The robot can only run Java, so the output of every iteration is reviewable Java
 
 ### 2.6 Optimization ("training") loop
 
-- R-O1: Automated batch runs, executed on a **dev laptop**, parallelized across available cores.
+- R-O1: Automated batch runs on the dev laptop, parallelized across available cores.
 - R-O2: Iteration loop:
-  1. Propose N OpMode variants (strategy changes, retuned constants, vision-based aiming, etc.).
-  2. Build them against the simulated SDK; compile errors are fed back.
+  1. Propose N Java OpMode variants (strategy changes, retuned constants, vision-based aiming, etc.).
+  2. Translate them; translation errors are fed back to the agent.
   3. Run every variant on the same seeded set of randomized scenarios.
   4. Score: mean, worst-10 %, HIVE tip rate, park rate, timeouts, collisions, rule violations.
   5. Analyze failures (replays, telemetry) and record what was learned.
   6. Propose the next round.
   7. Promote the best variant: must pass a **held-out** scenario set never used during iteration,
-     then human review, then real-robot verification.
+     then human review, then compile in the Android build, then real-robot verification.
 - R-O3: Scenario randomization (seeded): start pose error, battery voltage, carpet friction,
   motor variation, launcher spread, intake success rate, camera noise/latency, HIVE state.
-- R-O4: Results database: per variant its git hash/diff and per-run metrics, plus replay files,
+- R-O4: Results database: per variant its Java source/diff and per-run metrics, plus replay files,
   so the loop learns from history.
 - R-O5: Variants are structured as a shared base autonomous with a swappable strategy/constants
   section to keep diffs small and reviewable.
@@ -133,57 +153,134 @@ The robot can only run Java, so the output of every iteration is reviewable Java
   partner/opponent robots (and their behaviors) can be added later.
 - R-X2: TeleOp simulation may be added later.
 
-## 3. Proposed architecture
+## 3. Technology and architecture
+
+### 3.1 Stack
+
+| Part | Choice | Why |
+|---|---|---|
+| Language | **TypeScript** | One language for simulator, translated autos, runner, and viewer; syntax close to Java, so translation is near-mechanical and easy to compare |
+| Runtime | **Bun** | Single small binary, fast startup, built-in TypeScript, SQLite, and workers |
+| Physics | **Rapier (3D)** via WebAssembly | Rust engine, fast, deterministic mode; 3D from the start so HIVE tipping, shots, and a later 3D view need no engine change |
+| Java parsing | **tree-sitter-java** (WebAssembly) | Robust Java parser that runs inside Bun |
+| Results DB | **SQLite** (`bun:sqlite`) | No server; one file |
+| Viewer | TypeScript + Canvas 2D (Three.js later), built with Vite | Shares replay schema and field geometry with the simulator |
+
+### 3.2 Architecture
 
 ```
- TeamCode OpModes (unmodified Java)  ──  variants written by the optimization agent
-        │  hardwareMap.get(...), setPower, getVelocity, VisionPortal ...
+ Java autonomous (TeamCode, or a variant written by the agent)
+        │
         ▼
- Simulated FTC SDK (desktop JVM)
-        │  actuator commands  ↕  sensor values, camera detections/frames   (lockstep, sim time)
+ Translator: Java → TypeScript  (tree-sitter parse, supported-subset check, emit)
+        │
         ▼
- Simulator: physics engine + mechanism abstractions + BIOBUZZ rules + camera
+ Translated OpMode ──calls──► Simulated SDK (same API as FTC SDK; behavior is ours)
+                                    │ actuator commands ↕ sensor values, camera detections
+                                    ▼
+ Simulator: Rapier physics + drivetrain model + mechanism abstractions + BIOBUZZ rules + camera
         │
         ├──► Replay files (3D poses, events, telemetry, camera)  ──►  Local web viewer (2D, later 3D)
         └──► Results database (variants, scenarios, metrics)     ──►  Dashboard
                          ▲
- Batch runner (parallel, seeded scenarios, held-out set) ◄── Optimization agent loop
+ Batch runner (parallel workers, seeded scenarios, held-out set) ◄── Optimization agent loop
 ```
 
-## 4. Build vs. reuse
+### 3.3 Key design points
 
-Two MIT-licensed open-source projects overlap heavily with these requirements and should be evaluated
-before building from scratch:
+- **Timing.** Physics steps at ~1 kHz. The OpMode steps at the robot's loop rate (~50–100 Hz);
+  actuator commands are applied once per OpMode step and sensor values carry configurable latency
+  and noise, as on the real hubs. `ElapsedTime`, `getRuntime()`, and `sleep()` use simulation time.
+- **Blocking code.** `LinearOpMode` code that blocks (`waitForStart()`, `sleep()`,
+  `while (opModeIsActive())`) is translated into generator functions that the simulator advances
+  one tick at a time. No threads; runs are fully deterministic.
+- **Drivetrain.** Wheel forces are computed from motor torque-speed curves, gearing, battery voltage
+  and sag, and slip along each mecanum roller direction, and applied to one rigid chassis body in
+  Rapier, which also handles collisions. Phase 2 calibration tunes this model.
+- **Game.** Rules/scoring engine separate from physics; intake and launcher are probability and
+  timing models; the HIVE is a pivoting body with a calibrated tip threshold.
+- **Camera.** Fast mode computes detections geometrically. Faithful mode (later) renders frames and
+  runs an AprilTag detector compiled to WebAssembly.
+- **Replays.** One format: scene description + 3D pose tracks + events + telemetry channels. The 2D
+  view is just one renderer of it.
+- **Batch runs.** Worker processes fan out across cores, each running whole matches independently;
+  results go to SQLite (variant, scenario seed, metrics, replay path).
+- **Agent loop.** Driven through the CLI: write Java variants → `sim translate` → `sim batch` →
+  `sim report` → inspect failing replays → repeat.
+
+## 4. Java → TypeScript translation
+
+- Java is the source of truth. The translator handles the subset of Java our autos use: classes,
+  fields, methods, control flow, math, enums, simple lambdas, generics as used with `hardwareMap.get`.
+- Java semantics are preserved where they differ from TypeScript: integer division and overflow,
+  `int`/`double` conversions, `Math` functions, string formatting in telemetry.
+- Anything outside the subset, and any API call the simulated SDK does not implement, is an error
+  (enforces R-C4).
+- Pedro Pathing is translated with the same tool; parts that don't translate cleanly are ported by
+  hand.
+- Equivalence tests: a suite of Java snippets with expected outputs, run through the translator.
+- The final Java still has to compile for the robot; this is checked in the team's Android Studio
+  build (or CI later). The simulation system itself needs no JDK.
+
+## 5. Directory structure
+
+```
+simulation/
+  README.md
+  package.json  tsconfig.json  bun.lock
+  schemas/            # shared formats: scene, replay, scenario, robot config (JSON Schema)
+  src/
+    translator/       # Java → TypeScript: parse, emit, Java-semantics runtime helpers
+    sdk/              # simulated SDK: FTC SDK API names, simulator-backed behavior
+    libs/pedro/       # Pedro Pathing, translated (or partly hand-ported)
+    physics/          # Rapier world, mecanum wheel + motor + battery model
+    field/            # BIOBUZZ field, HIVE, POLLEN/NECTAR
+    mechanisms/       # intake / launcher / servo abstractions (probabilities and timing)
+    sensors/          # encoders, IMU, odometry, camera (fast + faithful)
+    rules/            # scoring, start rules, violations
+    replay/           # replay file writer
+    batch/            # scenario randomization, parallel workers, results database
+    cli.ts            # sim run | batch | report | translate
+  viewer/             # browser dashboard + 2D replay (3D later); shares schemas/ and field/
+  configs/
+    robots/starter-bot.yaml
+    scenarios/train.yaml  heldout.yaml
+  assets/             # field geometry from CAD, AprilTag images
+  tools/              # system-ID fitting, robot-from-pictures
+  tests/              # unit tests, Java → TS equivalence tests
+  variants/           # (gitignored) the agent's Java variants
+  generated/          # (gitignored) translated TypeScript
+  runs/               # (gitignored) replay files, results.sqlite
+```
+
+Outside `simulation/`, the only changes are a shared base autonomous with a swappable strategy
+section, and the winning OpMode, both in `TeamCode/.../autonomous/`.
+
+## 6. Reuse of existing projects
+
+Two MIT-licensed projects overlap with these requirements. Both host Java OpModes on a JVM, which we
+are not doing, so neither is adopted as a base. They are mined for parts (with attribution):
 
 | | Springphy-AI/ftc-sim ([paper](https://arxiv.org/html/2612.00691v1)) | camels-hump-coders/biobuzz-digital-twin |
 |---|---|---|
-| Unmodified TeamCode | Yes, desktop JVM against SDK 12.0 API | Yes, desktop JVM with SDK shim |
-| Physics | ODE4j, 1 kHz, battery sag, hub call timing | Custom; paced to wall clock |
-| Camera | Rendered frames + FIRST's real AprilTag detector | Synthetic detections only |
-| BIOBUZZ field | Yes; HIVE calibrated to setup guide | Yes, from CAD |
-| Robot import | STEP / URDF | Built-in profiles |
-| UI | Browser Driver Station | Full 3D browser twin |
-| Speed | ~2–3× real time | ~real time |
-| Batch runs | Listed as future work | Single-scenario runner with JSON report |
+| Useful for | Device behavior reference (run modes, hub timing, battery sag), HIVE calibration from setup guide | BIOBUZZ field geometry from CAD, 3D viewer assets |
+| Physics | ODE4j, 1 kHz | Custom |
+| Camera | Rendered frames + real AprilTag detector | Synthetic detections |
 
-Leading candidate: **Springphy-AI/ftc-sim**, extended with a batch runner, replay recording,
-results database, and our viewer/dashboard. The Camels Hump project's field assets and viewer may be
-reusable.
-
-## 5. Phased plan
+## 7. Phased plan
 
 | Phase | Deliverable | Exit criterion |
 |---|---|---|
-| 0. Evaluation spike (1–2 days) | Run `AutonomousUseThisCode` unmodified in ftc-sim; measure headless speed on the dev laptop; assess how to add batch + replay | Go/no-go decision on building on ftc-sim |
-| 1. Core loop | Simulated SDK + field + starter bot; replay files; 2D replay viewer | Existing autos run and can be watched in the browser |
+| 0. Spike (1–2 days) | Translate `AutonomousUseThisCode`; run it headless in a minimal Rapier mecanum sim; first speed measurement; survey reusable field data/assets | Translator approach validated; speed per simulated match known |
+| 1. Core loop | Translator, simulated SDK, field, starter bot, replay files, 2D replay viewer | Existing autos translate, run, and can be watched in the browser |
 | 2. Calibration | System ID on the real robot; fit drivetrain/launcher models; sim-vs-real overlay in viewer | Sim path matches real path within agreed tolerance |
-| 3. Game fidelity | BIOBUZZ rules/scoring, HIVE tip calibration, mechanism abstractions, fast camera mode | Auto scores computed correctly; vision-based code runs |
-| 4. Batch optimization | Scenario randomization, parallel runner, results DB, dashboard, agent iteration loop, held-out set | Agent produces a variant that beats the baseline on held-out scenarios |
+| 3. Game fidelity | Rules/scoring, HIVE tip calibration, mechanism abstractions, fast camera mode, Pedro Pathing | Auto scores computed correctly; vision-based and Pedro-based code runs |
+| 4. Batch optimization | Scenario randomization, parallel runner, results DB, dashboard, agent loop, held-out set | Agent produces a variant that beats the baseline on held-out scenarios |
 | 5. Fidelity upgrades | Faithful camera rendering; robot-from-pictures pipeline | Finalists validated with rendered frames |
-| 6. Export | Automated branch/PR with the winning OpMode and report | Winning auto verified on the real robot and merged |
+| 6. Export | Automated branch/PR with the winning OpMode and report | Winning auto compiles, is verified on the real robot, and merged |
 | Later | 3D viewer; alliance partner/opponents; TeleOp | — |
 
-## 6. Inputs needed from the team
+## 8. Inputs needed from the team
 
 1. Real-robot measurements: mass, dimensions, camera mount pose; logged drive/strafe/turn tests at
    several powers; flywheel spin-up curve; ~20 shots at fixed distances with landing positions.
@@ -192,8 +289,14 @@ reusable.
 4. Which localization sensors the robot has (Pinpoint, OTOS, dead wheels, webcam only).
 5. Dev laptop specs (OS, cores, RAM) to size parallelism.
 
-## 7. Risks and notes
+## 9. Risks and notes
 
+- Translation fidelity: translated code could behave differently from the Java. Mitigated by a
+  narrow supported subset, hard errors outside it, equivalence tests, and small strategy-only diffs
+  (R-O5).
+- Simulated SDK fidelity: wrong device behavior (e.g. hub velocity PIDF, motor direction) breaks
+  sim-to-real transfer. Covered by Phase 2 calibration and per-device tests.
+- Pedro Pathing may need partial hand-porting if it uses Java features outside the subset.
 - Current autos are open-loop and time-based; they will be sensitive to battery and friction
   randomization. Expect the optimization to push toward closed-loop control (odometry + Pedro Pathing
   + AprilTag pose correction).
@@ -205,7 +308,7 @@ reusable.
   the CELL AprilTags, which face downward and are visible only from limited distances/angles —
   camera mount pose matters.
 
-## 8. References
+## 10. References
 
 - BIOBUZZ Competition Manual (HTML): https://ftc-resources.firstinspires.org/ftc/game/cm-html
 - Field CAD: https://ftc-resources.firstinspires.org/ftc/archive/2027/field/field-cad
