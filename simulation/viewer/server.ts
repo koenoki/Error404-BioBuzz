@@ -2,13 +2,23 @@
  * Local replay viewer server. Serves the viewer page (bundled by Bun from viewer/index.html) and
  * the replay files in runs/.
  *
- *   GET /                      viewer
+ *   GET /                      viewer (?replay=<name> opens one)
+ *   GET /dashboard             optimization dashboard
  *   GET /api/replays           [{ name, size, mtime, meta, result }] newest first
  *   GET /api/replays/:name     the replay JSON (gzip-encoded on the wire)
+ *   GET /api/sets              scenario sets
+ *   GET /api/leaderboard?set=  latest batch per variant on the set's current version
+ *   GET /api/progress?set=     every batch on the set, oldest first
+ *   GET /api/variant/:name     source, diff against its base, notes, batches
+ *   GET /api/batch/:id/runs    per-scenario results (not for held-out sets)
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import index from "./index.html";
+import dashboard from "./dashboard.html";
+import { ResultsDb } from "../src/batch/db.ts";
+import { loadScenarioSet } from "../src/batch/scenarios.ts";
+import { currentRobotKey, leaderboard } from "../src/cli/batch.ts";
 
 export interface ViewerOptions {
   port: number;
@@ -53,6 +63,24 @@ function listReplays(runsDir: string): string[] {
   return out;
 }
 
+const SETS_DIR = resolve(import.meta.dir, "../configs/scenarios");
+
+/** Runs fn with the results database (read-only), or answers 404 if there are no results yet. */
+function withDb(runsDir: string, fn: (db: ResultsDb) => unknown): Response {
+  const p = join(runsDir, "results.sqlite");
+  if (!existsSync(p)) return Response.json({ error: "no results yet: run `bun sim batch <OpMode>`" }, { status: 404 });
+  const db = new ResultsDb(p, true);
+  try {
+    return Response.json(fn(db));
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 400 });
+  } finally {
+    db.close();
+  }
+}
+
+const setParam = (req: Request) => new URL(req.url).searchParams.get("set") ?? "train";
+
 export function startViewer(opts: ViewerOptions) {
   const safe = (name: string) => !name.includes("..") && name.endsWith(".replay.json.gz");
   return Bun.serve({
@@ -61,6 +89,50 @@ export function startViewer(opts: ViewerOptions) {
     development: false,
     routes: {
       "/": index,
+      "/dashboard": dashboard,
+      "/api/sets": () =>
+        Response.json(
+          (existsSync(SETS_DIR) ? readdirSync(SETS_DIR) : [])
+            .filter((f) => f.endsWith(".yaml"))
+            .map((f) => {
+              const s = loadScenarioSet(join(SETS_DIR, f));
+              return { name: s.spec.name, heldout: !!s.spec.heldout, count: s.spec.count, sha: s.sha };
+            }),
+        ),
+      "/api/leaderboard": (req) => withDb(opts.runsDir, (db) => leaderboard(db, loadScenarioSet(setParam(req)), currentRobotKey())),
+      "/api/progress": (req) =>
+        withDb(opts.runsDir, (db) => {
+          const set = loadScenarioSet(setParam(req));
+          const rk = currentRobotKey();
+          return db.batches({ setName: set.spec.name }).map((b) => ({ ...b, current: b.setSha === set.sha && b.robotSha === rk, base: db.variant(b.variant)?.base ?? null }));
+        }),
+      "/api/variant/:name": (req) =>
+        withDb(opts.runsDir, (db) => {
+          const v = db.variant(req.params.name);
+          if (!v) throw new Error(`no variant ${req.params.name}`);
+          return { variant: v, notes: db.notes(v.id), batches: db.batches({ variant: v.name }) };
+        }),
+      "/api/batch/:id/runs": (req) =>
+        withDb(opts.runsDir, (db) => {
+          const b = db.batch(Number(req.params.id));
+          if (!b) throw new Error(`no batch ${req.params.id}`);
+          let heldout = false;
+          try {
+            heldout = !!loadScenarioSet(b.setName).spec.heldout;
+          } catch {
+            heldout = false;
+          }
+          if (heldout) return { batch: b, heldout: true, runs: [] };
+          return {
+            batch: b,
+            heldout: false,
+            runs: db.runs(b.id).map(({ result, scenario, ...r }) => ({
+              ...r,
+              final: result.final,
+              scenario: { batteryV: scenario.batteryV, frictionScale: scenario.frictionScale, initWaitS: scenario.initWaitS, tipMassKg: scenario.tipMassKg, startError: scenario.startError },
+            })),
+          };
+        }),
       "/api/replays": () => {
         const list = listReplays(opts.runsDir)
           .map((n) => summarize(opts.runsDir, n))

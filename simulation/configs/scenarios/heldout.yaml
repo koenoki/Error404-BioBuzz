@@ -1,0 +1,24 @@
+# Held-out scenarios: never used while iterating. `bun sim batch` refuses this set; only
+# `bun sim promote` runs it, to confirm a variant before it goes to TeamCode. Same kinds of
+# variation as train.yaml, different seeds and slightly wider ranges.
+name: heldout
+heldout: true
+seed: 900000
+count: 64
+starts: [opmode, mirror]
+startError: { sigma: { xIn: 0.75, yIn: 1.0, headingDeg: 2.0 } }
+initWaitS: [0.3, 5.0]
+batteryV: [12.2, 13.7]
+frictionScale: [0.8, 1.2]
+motorVariation: { sigma: { torqueScale: 0.05, speedScale: 0.04 } }
+launcherSpreadScale: [0.8, 1.6]
+launcherEfficiencyScale: [0.94, 1.05]
+intakeSuccessScale: [0.8, 1.05]
+camera:
+  rangeNoise: [0.005, 0.025]
+  angleNoiseDeg: [0.3, 1.2]
+  dropout: [0.02, 0.15]
+  extraLatencyS: [0.0, 0.05]
+tipMassKg: [0.18, 0.205]
+odometryScaleError: { sigma: { x: 0.012, y: 0.012 } }
+imuDriftDegPerMin: [0.0, 1.2]

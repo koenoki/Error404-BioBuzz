@@ -314,6 +314,8 @@ are not doing, so neither is adopted as a base. They are mined for parts (with a
   autos transfer.
 - Overfitting to the simulator: mitigated by randomization, held-out scenarios, penalizing
   timing-fragile behavior, and mandatory real-robot verification before merge.
+  (Phase 4: the first loop took the starter auto from 3.0 to 17.1 held-out points; train-to-held-out
+  dropped the tip rate from 67 % to 45 %, mostly launcher spread. See OPTIMIZING.md.)
 - The BIOBUZZ field has no randomized element; vision is mainly for aiming and localization against
   the CELL AprilTags, which face downward and are visible only from limited distances/angles —
   camera mount pose matters.

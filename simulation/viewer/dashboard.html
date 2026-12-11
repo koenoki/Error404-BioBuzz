@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BIOBUZZ sim optimization</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./dashboard.css" />
+  </head>
+  <body class="dash">
+    <header>
+      <strong>BIOBUZZ sim</strong>
+      <span class="crumb">Optimization</span>
+      <label>Scenario set <select id="set" aria-label="Scenario set"></select></label>
+      <span id="set-info"></span>
+      <a class="nav" href="/">Replays →</a>
+    </header>
+    <main class="dash-main">
+      <p id="empty" hidden></p>
+      <section id="progress-section">
+        <div class="section-head">
+          <h2>Progress</h2>
+          <div class="legend" id="progress-legend"></div>
+          <button id="progress-as-table" aria-pressed="false">Table</button>
+        </div>
+        <div id="progress-chart" class="chart"></div>
+        <div id="progress-table" hidden></div>
+      </section>
+      <section>
+        <div class="section-head"><h2>Leaderboard</h2><span class="hint">latest batch of each variant on the current set version · click a row for its runs</span></div>
+        <div class="table-wrap"><table id="board"></table></div>
+      </section>
+      <section id="variant" hidden>
+        <div class="section-head">
+          <h2 id="v-title"></h2>
+          <span id="v-sub" class="hint"></span>
+        </div>
+        <div class="tabs" role="tablist">
+          <button role="tab" data-tab="runs" aria-selected="true">Runs</button>
+          <button role="tab" data-tab="diff" aria-selected="false">Changes from base</button>
+          <button role="tab" data-tab="notes" aria-selected="false">Notes</button>
+          <button role="tab" data-tab="source" aria-selected="false">Source</button>
+        </div>
+        <div data-panel="runs">
+          <div class="filters">
+            <label>Start <select id="f-start"><option value="">all</option></select></label>
+            <label>Points ≤ <input id="f-max" type="number" step="1" min="0" placeholder="any" /></label>
+            <label><input id="f-problems" type="checkbox" /> only crashes / violations</label>
+            <label>Batch <select id="f-batch"></select></label>
+            <span id="f-count" class="hint"></span>
+          </div>
+          <div class="table-wrap"><table id="runs"></table></div>
+        </div>
+        <pre data-panel="diff" class="code" id="v-diff" hidden></pre>
+        <ul data-panel="notes" id="v-notes" hidden></ul>
+        <pre data-panel="source" class="code" id="v-source" hidden></pre>
+      </section>
+    </main>
+    <div id="tooltip" role="tooltip" hidden></div>
+    <script type="module" src="./dashboard.ts"></script>
+  </body>
+</html>

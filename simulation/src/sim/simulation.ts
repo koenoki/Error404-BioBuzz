@@ -295,7 +295,8 @@ export class Simulation implements Host {
 
   /**
    * Start pose (m, rad) including placement error. `xIn: "wall"` places the robot flush against
-   * its alliance wall for the resolved heading (placement error can only move it away from the wall).
+   * its alliance wall at its final heading (heading error included), as the drive team pushes it
+   * against the wall (G304.C): the x part of the placement error does not apply to wall starts.
    */
   startPose(): { x: number; y: number; h: number } {
     if (this.startPoseCache) return this.startPoseCache;
@@ -330,13 +331,13 @@ export class Simulation implements Host {
         x = wallX(h);
         h = headingAt(x);
       }
-      const away = this.alliance === "red" ? Math.abs(e.xIn) : -Math.abs(e.xIn);
-      x += away;
+      h += (e.headingDeg * Math.PI) / 180;
+      x = wallX(h);
     } else {
       x = s.xIn + e.xIn;
-      h = headingAt(x);
+      h = headingAt(x) + (e.headingDeg * Math.PI) / 180;
     }
-    this.startPoseCache = { x: m(x), y: m(y), h: h + (e.headingDeg * Math.PI) / 180 };
+    this.startPoseCache = { x: m(x), y: m(y), h };
     return this.startPoseCache;
   }
   private startPoseCache: { x: number; y: number; h: number } | null = null;

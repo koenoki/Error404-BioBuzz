@@ -62,6 +62,23 @@ viewing-angle and minimum-size limits, occlusion by field structures and element
 from turning or driving during the exposure (`exposureMs` in the camera config, default 10 ms).
 The CELL tags face down from about 50 in up, so they leave the image when the robot gets close.
 
+## Optimizing an autonomous
+
+```sh
+bun sim batch AutonomousUseThisCode                  # baseline on the 48 training scenarios
+bun sim variant new MyIdea --from AutonomousUseThisCode   # copy to variants/MyIdea/ and edit it
+bun sim batch MyIdea                                 # same scenarios; paired comparison with the base
+bun sim report [MyIdea] [--runs] [--notes]           # leaderboard, or one variant's runs
+bun sim note MyIdea "what was learned"
+bun sim promote MyIdea [--as SimMyIdeaAuto --name "Sim: My Idea"]   # held-out check; --as writes TeamCode + report
+bun sim view                                         # then "Optimization →": progress, leaderboard, runs, diffs
+```
+
+Scenario sets are in `configs/scenarios/` (`train`, and `heldout`, which `batch` refuses). Batches
+run on all cores in long-lived worker lanes. Results are stored in `runs/results.sqlite`, and an
+unchanged variant is not run again. The procedure, the promotion rule and the log of the first
+optimization run are in [doc/simulation/OPTIMIZING.md](../doc/simulation/OPTIMIZING.md).
+
 ## Calibration
 
 ```sh
@@ -80,6 +97,9 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
 - `src/sdk/`: the simulated FTC SDK (`api.ts` is the manifest of supported classes and methods)
 - `src/physics/`, `src/mechanisms/`, `src/sensors/`, `src/field/`: the simulation
 - `src/sim/`: simulator, scenarios, match runner
+- `src/batch/`: scenario sets, parallel runner, results DB, metrics, variants (`src/cli/batch.ts` has the commands)
+- `configs/scenarios/`: training and held-out scenario sets
+- `variants/`: sim variants of autonomous OpModes (not in git)
 - `src/calib/`: system identification: log reader, playback, fitter, sim-vs-real overlay, shots
 - `configs/robots/`: robot descriptions (`starter-bot.yaml`; fitted calibrations `*.fitted.yaml` extend them)
 - `viewer/`: browser replay viewer (served by `bun sim view`)

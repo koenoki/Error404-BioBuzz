@@ -1,0 +1,119 @@
+# Optimizing an autonomous in the simulator
+
+This is the procedure for the iteration loop in PLAN.md R-O2. A person or an agent (Claude) follows
+it. The tools are the `bun sim` commands below, all run from `simulation/`.
+
+## The pieces
+
+- **Scenario sets** live in `simulation/configs/scenarios/*.yaml`. `train` has 48 scenarios: each is
+  a seeded draw of start-placement error, battery, carpet friction, motor variation, launcher
+  spread and efficiency, intake success, camera noise, HIVE tip threshold, odometry error and IMU
+  drift. Half start from the OpMode's default start and half from the mirrored start on the other
+  alliance. `heldout` has 64 scenarios over wider ranges and is never used while iterating. Its
+  seeds are far from the training seeds.
+- **Variants** live in `simulation/variants/<Name>/`, which git ignores. Each is a copy of an
+  autonomous with its class renamed and its OpMode shown as "<Name> (sim variant)". It has a
+  `variant.json` that names its base, the TeamCode OpMode it is compared with.
+- **The results DB** is `simulation/runs/results.sqlite`. It holds one row per batch (variant ×
+  scenario set) and one row per match, plus notes. Replays are in
+  `simulation/runs/batch-NNNN-<name>/`.
+- **The dashboard** is `bun sim view`, then "Optimization →" (http://127.0.0.1:5173/dashboard). It
+  shows the progress chart, the leaderboard, and each variant's runs (with replay links), diff and
+  notes.
+
+## The loop
+
+```sh
+cd simulation
+bun sim batch AutonomousUseThisCode               # 1. the baseline on the training set
+bun sim report AutonomousUseThisCode --runs       #    what it scores, scenario by scenario
+bun sim variant new MyIdea --from AutonomousUseThisCode   # 2. a variant (or --from another variant)
+$EDITOR variants/MyIdea/.../MyIdea.java           #    change one thing
+bun sim run variants/MyIdea/.../MyIdea.java       # 3. one match: translation errors, quick look
+bun sim batch MyIdea                              # 4. all training scenarios, compared with the base
+bun sim view                                      # 5. watch the lowest-scoring replays
+bun sim note MyIdea "what was learned"            # 6. record it, whether it worked or not
+bun sim report                                    #    the leaderboard
+bun sim promote MyIdea                            # 7. held-out check against the base
+bun sim promote MyIdea --as SimMyIdeaAuto --name "Sim: My Idea"   # write TeamCode + a report
+```
+
+`batch` reuses a finished batch when nothing has changed: the variant's source, the set, the robot
+config and the simulator code must all be the same (`--force` runs it anyway). `--n 16` runs only
+the first 16 scenarios, which is fine for quick checks. Compare variants on the full set before
+choosing one. Use `--no-replay` to skip writing replays.
+
+### Reading the numbers
+
+- `mean ± se`: the mean AUTO points and its standard error.
+- `vs base` is a **paired** difference. Both OpModes ran on the same scenarios, so scenario-to-
+  scenario variation cancels out. "+12.5 ± 1.4, better in 47, worse in 0" is a real improvement.
+  "+1.0 ± 1.2" is noise.
+- `worst10%` is the mean of the lowest tenth of runs. A variant that raises the mean by gambling
+  (sometimes 28, often 0) shows up here.
+- TIP / PARK / LEAVE are the fraction of matches that earned each. `crash` is matches with a
+  collision above the damage threshold. `viol` is rule violations (G402, G407).
+  `cross` is crossing into the opponent's half during AUTO.
+
+### The promotion rule
+
+`promote` runs both OpModes on the held-out set and passes only if all of these hold:
+
+1. The paired gain is significant: mean − 2 × se > 0.
+2. worst-10 % is not lower than the base's.
+3. Crash, violation and centre-crossing rates are not higher than the base's.
+4. There are no more start-rule violations than the base has. These come from the start pose and
+   placement error, which both OpModes share.
+5. There are no simulator errors (exceptions or timeouts in the translated code).
+
+With `--as`, the variant is written to `TeamCode/.../autonomous/<ClassName>.java` (it will not
+overwrite a file) and a report to `doc/simulation/reports/<ClassName>.md`. The report holds the
+score distributions, the lowest held-out runs with replay paths, and the diff from the base.
+
+**A promoted OpMode is a proposal.** Before using it in a match, a person must read the diff, build
+it in Android Studio and run it on the robot. The simulator is only as good as its calibration
+(CALIBRATION.md), and the start poses in `configs/starts.yaml` are still estimates.
+
+## Habits that work
+
+- **Change one thing per variant.** Name the variant after the change (`Vel1325`, `GardenVolley`),
+  and branch from the best variant so far.
+- **Measure before tuning.** A sweep of a constant is cheap (e.g. 6 variants × 24 scenarios takes
+  about 90 s on 2 cores). Before sweeping, find out why points are lost: open the replays of the
+  lowest runs, read the shot outcomes in the events list, and check the telemetry.
+- **Write notes, including for dead ends.** Notes appear in `bun sim report --notes` and on the
+  dashboard. They are what stops the next round from repeating an experiment.
+- **Do not open the held-out results while iterating.** `report` and the dashboard hide held-out
+  runs. If a variant fails promotion, find out why on the training set, not by retrying on the
+  held-out set until it passes.
+- **Prefer robustness to precision.** Closed-loop moves (encoders, IMU, finding a wall) beat timed
+  moves under battery and friction variation, and they transfer to the real robot better.
+
+## Log of the first run (December 2026)
+
+Baseline `AutonomousUseThisCode`: 3.0 points in every training and held-out scenario (LEAVE only).
+Its four shots peak at 49–53 in, just under the raised CELL's 53.5 in opening. Its gate opens once,
+so the flywheel sags and later balls fall short.
+
+| Step | Variant | Change | Train mean | TIP |
+|---|---|---|---|---|
+| 1 | Vel1325 | flywheel 1225 → 1325 ticks/s | 10.5 (n=8) | 38 % |
+| 2 | TipAndPark | fire one ball at a time at a steady speed; IMU + encoder route to PARK | 8.0 (n=8) | 0 % (PARK 100 %) |
+| 3 | ShootAudienceSide | shoot from (−37, −58): our CELL's opening faces the audience | 15.5 (n=16) | 38 % |
+| 4 | SasX41V1300 | aim point compensates the route's 2 in overshoot | 15.5 (n=48) | 38 % |
+| 5 | GardenVolley | collect the 3 reachable POLLEN in our GARDEN and fire a second volley | 21.2 (n=48) | 67 % |
+| 6 | GardenVolleyWall | before PARK, find the wall by strafing, then back off 3 in | 21.3 (n=48) | 67 % (PARK 100 %) |
+
+Held-out, GardenVolleyWall vs the baseline: 17.1 ± 1.3 vs 3.0 points. The paired gain is +14.1 ±
+1.3, better in 64 of 64 scenarios. It was promoted as `SimGardenVolleyAuto`; see
+`reports/SimGardenVolleyAuto.md`. The tip rate falls from 67 % on train to 45 % on held-out
+because the held-out ranges are wider: launcher spread up to 1.6× instead of 1.4×, and a heavier
+worst-case tip threshold (0.205 kg). That gap is
+the expected size of a sim-to-real surprise, and the reason the launcher calibration is the most
+valuable measurement the team can take.
+
+These findings rest on estimates the team should check:
+
+- The hood angle and launcher efficiency, which set where shots land.
+- Our CELL's opening direction, which comes from the HIVE CAD orientation.
+- Where the GARDEN POLLEN sit, from the setup diagram.

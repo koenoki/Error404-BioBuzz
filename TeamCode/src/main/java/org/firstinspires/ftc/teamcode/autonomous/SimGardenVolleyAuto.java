@@ -1,0 +1,357 @@
+/*   MIT License
+ *   Copyright (c) [2026] [Base 10 Assets, LLC]
+ *
+ *   Permission is hereby granted, free of charge, to any person obtaining a copy
+ *   of this software and associated documentation files (the "Software"), to deal
+ *   in the Software without restriction, including without limitation the rights
+ *   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ *   copies of the Software, and to permit persons to whom the Software is
+ *   furnished to do so, subject to the following conditions:
+ *
+ *   The above copyright notice and this permission notice shall be included in all
+ *   copies or substantial portions of the Software.
+ *
+ *   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ *   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ *   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ *   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ *   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ *   SOFTWARE.
+ */
+
+package org.firstinspires.ftc.teamcode.autonomous;
+
+import static com.qualcomm.robotcore.hardware.DcMotor.ZeroPowerBehavior.BRAKE;
+
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.IMU;
+import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.Servo;
+
+@Autonomous(name = "Sim: Garden Volley (review before use)", group = "ERROR404")
+//@Disabled
+public class SimGardenVolleyAuto extends LinearOpMode {
+
+    // Declare OpMode members.
+    private DcMotor leftFrontDrive = null;
+    private DcMotor leftBackDrive = null;
+    private DcMotor rightFrontDrive = null;
+    private DcMotor rightBackDrive = null;
+    private DcMotorEx pollenLauncher = null;
+
+    // Declare gate servos as standard Servo
+    private Servo nectarGate = null;
+    private Servo pollenGate = null;
+    private IMU imu = null;
+    private DcMotor leftIntake = null;
+    private DcMotor rightIntake = null;
+    // where the robot should be now (red field frame, inches), updated by each move
+    private double estX, estY;
+    private double ROUTE_POWER_NOW = 0.7;
+
+    // ==========================================
+    // TUNING VARIABLES (Easily adjust times and speeds here)
+    // ==========================================
+    // Launcher Settings
+    public final int POLLEN_TARGET_VELOCITY = 1300;
+    public final double VELOCITY_TOLERANCE = 0.05;   // fire within 5 % of the target (the PIDF settles a little off it)...
+    public final double SETTLED_CHANGE = 0.005;      // ...once the speed changes less than 0.5 %...
+    public final double RECOVER_SECONDS = 0.15;      // ...over this long
+    public final int POLLEN_SHOTS = 4;
+    public final double POLLEN_MIN_GATE_VELOCITY = POLLEN_TARGET_VELOCITY * 0.90;
+    public final double POLLEN_FIRE_DURATION = 4.0; // Seconds to fire pollen balls
+
+    // Movement Speeds
+    public final double DRIVE_SPEED = 0.8;
+    public final double STRAFE_SPEED = 0.8; // Speed used for strafing left
+
+    // Drive Balance Trims (Matches TeleOp to prevent drifting while driving straight)
+    public final double LEFT_DRIVE_MULTIPLIER = 1.0;
+    public final double RIGHT_DRIVE_MULTIPLIER = 1.0;
+
+    // Movement Durations (Seconds)
+    public final double MOVE_BACK_DURATION = 0.4;
+    public final double STRAFE_LEFT_DURATION = 1.2;   // Adjust this duration to control how far it strafes left
+
+    // Route (inches, degrees) in red's field frame: the robot starts at red-pos1 aimed at our raised
+    // CELL; the blue start is the same route seen from the other side of the field. Our CELL's
+    // opening faces the audience, so shots go in far more often from near the audience wall.
+    public final double START_X = -60.6, START_Y = -36.0, START_HEADING_DEG = 22.9;
+    public final double CLEAR_WALL_IN = 6.0;          // forward before turning, so the corners clear the wall
+    public final double SHOOT_X = -41.0, SHOOT_Y = -58.0, SHOOT_HEADING_DEG = 58.0;
+    public final double LANE_X = -52.0;               // clear of the red-wall FLOWER
+    // Second volley: sweep the POLLEN in our GARDEN (along the audience wall, x -71..-62) into the intake
+    public final double GARDEN_Y = -59.5;             // robot centre: the intake reaches the balls, the bumper clears them
+    public final double GARDEN_START_X = -46.0, GARDEN_END_X = -63.0;
+    public final double GARDEN_POWER = 0.3;
+    public final double PARK_X = -58.0, PARK_Y = 36.0; // partly in the LOADING ZONE, not touching the wall
+    public final double WALL_GAP_IN = 3.0;            // how far to back off the wall after finding it
+    public final double ROUTE_POWER = 0.7;
+    public final double TICKS_PER_INCH = 537.7 / (2 * Math.PI * 2.047);   // goBILDA 312 rpm, 104 mm wheels
+    // ==========================================
+
+    // Pollen & Nectar Gate Positions
+    public final double POLLEN_GATE_CLOSED = 0.0;
+    public final double POLLEN_GATE_OPEN = 0.3;
+    public final double NECTAR_GATE_CLOSED = 0.0;
+
+    @Override
+    public void runOpMode() {
+
+        // ==========================================
+        // CONTROL HUB MOTORS & SERVOS
+        // ==========================================
+        leftFrontDrive = hardwareMap.get(DcMotor.class, "left_front_drive");   // Port 0
+        leftBackDrive = hardwareMap.get(DcMotor.class, "left_back_drive");       // Port 1
+        nectarGate = hardwareMap.get(Servo.class, "nectar_gate");
+        nectarGate.setDirection(Servo.Direction.REVERSE);
+
+        // ==========================================
+        // EXPANSION HUB MOTORS & SERVOS
+        // ==========================================
+        rightFrontDrive = hardwareMap.get(DcMotor.class, "right_front_drive"); // Port 0
+        rightBackDrive = hardwareMap.get(DcMotor.class, "right_back_drive");   // Port 1
+        pollenLauncher = hardwareMap.get(DcMotorEx.class, "pollen_launcher");   // Port 3
+        pollenGate = hardwareMap.get(Servo.class, "pollen_gate");               // Servo port
+        imu = hardwareMap.get(IMU.class, "imu");
+        leftIntake = hardwareMap.get(DcMotor.class, "left_intake");
+        rightIntake = hardwareMap.get(DcMotor.class, "right_intake");
+        leftIntake.setDirection(DcMotor.Direction.FORWARD);
+        rightIntake.setDirection(DcMotor.Direction.REVERSE);
+        imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
+                RevHubOrientationOnRobot.LogoFacingDirection.UP, RevHubOrientationOnRobot.UsbFacingDirection.FORWARD)));
+
+        // Drivetrain direction setup
+        leftFrontDrive.setDirection(DcMotor.Direction.REVERSE);
+        rightFrontDrive.setDirection(DcMotor.Direction.FORWARD);
+        leftBackDrive.setDirection(DcMotor.Direction.REVERSE);
+        rightBackDrive.setDirection(DcMotor.Direction.FORWARD);
+
+        // Launcher direction setup
+        pollenLauncher.setDirection(DcMotor.Direction.FORWARD);
+
+        // Brake behavior for instant stopping on all motors
+        leftFrontDrive.setZeroPowerBehavior(BRAKE);
+        rightFrontDrive.setZeroPowerBehavior(BRAKE);
+        leftBackDrive.setZeroPowerBehavior(BRAKE);
+        rightBackDrive.setZeroPowerBehavior(BRAKE);
+        pollenLauncher.setZeroPowerBehavior(BRAKE);
+
+        // Configure launcher motors to use encoders and PIDF tuning
+        pollenLauncher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        pollenLauncher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(40, 0, 0, 12.5));
+
+        // Ensure gates start firmly in the closed position upon initialization
+        nectarGate.setPosition(NECTAR_GATE_CLOSED);
+        pollenGate.setPosition(POLLEN_GATE_CLOSED);
+
+        for (DcMotor m : new DcMotor[]{leftFrontDrive, rightFrontDrive, leftBackDrive, rightBackDrive}) {
+            m.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+            m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        }
+        imu.resetYaw();
+        telemetry.addData("Status", "Initialized. Waiting for Start.");
+        telemetry.update();
+
+        waitForStart();
+
+        if (opModeIsActive()) {
+
+            // ==========================================
+            // STEP 1: Fire the POLLEN one ball at a time, each at a recovered flywheel speed
+            // ==========================================
+            estX = START_X;
+            estY = START_Y;
+            pollenLauncher.setVelocity(POLLEN_TARGET_VELOCITY);   // spin up while driving
+            driveInches(CLEAR_WALL_IN, 0, START_HEADING_DEG);
+            estX += CLEAR_WALL_IN * Math.cos(Math.toRadians(START_HEADING_DEG));
+            estY += CLEAR_WALL_IN * Math.sin(Math.toRadians(START_HEADING_DEG));
+            turnTo(SHOOT_HEADING_DEG);
+            driveTo(SHOOT_X, SHOOT_Y, SHOOT_HEADING_DEG);
+            turnTo(SHOOT_HEADING_DEG);
+            fireVolley();
+            pollenLauncher.setVelocity(0);
+
+            // second volley from the GARDEN's POLLEN
+            turnTo(-90);
+            driveTo(GARDEN_START_X, GARDEN_Y, -90);
+            leftIntake.setPower(1.0);
+            rightIntake.setPower(1.0);
+            double saved = ROUTE_POWER_NOW;
+            ROUTE_POWER_NOW = GARDEN_POWER;
+            driveTo(GARDEN_END_X, GARDEN_Y, -90);
+            ROUTE_POWER_NOW = saved;
+            sleep(300);
+            leftIntake.setPower(0);
+            rightIntake.setPower(0);
+            pollenLauncher.setVelocity(POLLEN_TARGET_VELOCITY);
+            turnTo(SHOOT_HEADING_DEG);
+            driveTo(SHOOT_X, SHOOT_Y, SHOOT_HEADING_DEG);
+            turnTo(SHOOT_HEADING_DEG);
+            fireVolley();
+            sleep(250); // let the gate close before moving
+            pollenLauncher.setVelocity(0);
+            pollenGate.setPosition(POLLEN_GATE_CLOSED);
+
+            // ==========================================
+            // STEP 2: Park in our LOADING ZONE without touching the wall (PARK + LEAVE)
+            // ==========================================
+            turnTo(90);
+            driveTo(LANE_X, estY, 90);
+            driveTo(LANE_X, PARK_Y, 90);
+            // find the wall (an absolute reference after the long drive), then back off: the robot ends
+            // well inside the LOADING ZONE but not touching the wall (LEAVE)
+            strafeToWall();
+            driveInches(0, -WALL_GAP_IN, 90);
+            stopDrive();
+
+            // ==========================================
+            // STEP 4: Complete
+            // ==========================================
+            telemetry.addData("Autonomous Step", "Complete");
+            telemetry.update();
+        }
+    }
+
+    // ==========================================
+    // HELPER METHODS
+    // ==========================================
+
+    // Applies balance multipliers so straight/strafe driving doesn't drift unevenly
+    private void setDrivePower(double lf, double rf, double lb, double rb) {
+        leftFrontDrive.setPower(lf * LEFT_DRIVE_MULTIPLIER);
+        rightFrontDrive.setPower(rf * RIGHT_DRIVE_MULTIPLIER);
+        leftBackDrive.setPower(lb * LEFT_DRIVE_MULTIPLIER);
+        rightBackDrive.setPower(rb * RIGHT_DRIVE_MULTIPLIER);
+    }
+
+    /** Field heading (degrees from the field +X axis, CCW), from the IMU and the start heading. */
+    private double fieldHeading() {
+        return START_HEADING_DEG + imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.DEGREES);
+    }
+
+    private static double wrap(double deg) {
+        while (deg > 180) deg -= 360;
+        while (deg <= -180) deg += 360;
+        return deg;
+    }
+
+    /**
+     * Fires stored POLLEN one ball at a time at a settled flywheel speed; stops after POLLEN_SHOTS,
+     * or when opening the gate launches nothing (empty).
+     */
+    private void fireVolley() {
+        int fired = 0;
+        ElapsedTime steady = new ElapsedTime();
+        ElapsedTime fireTimer = new ElapsedTime();
+        double settledAt = pollenLauncher.getVelocity();
+        while (opModeIsActive() && fired < POLLEN_SHOTS && fireTimer.seconds() < 12) {
+            double v = pollenLauncher.getVelocity();
+            if (Math.abs(v - POLLEN_TARGET_VELOCITY) > VELOCITY_TOLERANCE * POLLEN_TARGET_VELOCITY
+                    || Math.abs(v - settledAt) > SETTLED_CHANGE * POLLEN_TARGET_VELOCITY) {
+                steady.reset();
+                settledAt = v;
+            }
+            if (steady.seconds() >= RECOVER_SECONDS) {
+                // open until the flywheel slows (a ball went through), then close at once
+                double before = v;
+                pollenGate.setPosition(POLLEN_GATE_OPEN);
+                ElapsedTime open = new ElapsedTime();
+                while (opModeIsActive() && open.seconds() < 0.6 && pollenLauncher.getVelocity() > before * 0.96) {
+                    idle();
+                }
+                pollenGate.setPosition(POLLEN_GATE_CLOSED);
+                if (pollenLauncher.getVelocity() > before * 0.96) break;   // nothing went through: empty
+                fired++;
+                steady.reset();
+            }
+            telemetry.addData("Autonomous Step", "Firing Pollen %d/%d", fired + 1, POLLEN_SHOTS);
+            telemetry.addData("Velocity", v);
+            telemetry.update();
+        }
+        sleep(250); // let the gate close
+    }
+
+    /** Drives to a field position (red frame) holding a field heading, from the current estimate. */
+    private void driveTo(double x, double y, double headingDeg) {
+        double dx = x - estX, dy = y - estY;
+        double h = Math.toRadians(headingDeg);
+        driveInches(dx * Math.cos(h) + dy * Math.sin(h), -dx * Math.sin(h) + dy * Math.cos(h), headingDeg);
+        estX = x;
+        estY = y;
+    }
+
+    /** Strafes left (toward our alliance wall when facing up-field) until the wheels stop turning. */
+    private void strafeToWall() {
+        ElapsedTime t = new ElapsedTime();
+        ElapsedTime still = new ElapsedTime();
+        int last = rightFrontDrive.getCurrentPosition();
+        while (opModeIsActive() && t.seconds() < 3) {
+            double turn = Math.max(-0.3, Math.min(0.3, wrap(90 - fieldHeading()) * 0.03));
+            double l = 0.35;
+            setDrivePower(-l - turn, l + turn, l - turn, -l + turn);
+            int now = rightFrontDrive.getCurrentPosition();
+            if (Math.abs(now - last) > 2) still.reset();
+            last = now;
+            if (t.seconds() > 0.4 && still.seconds() > 0.25) break;
+            sleep(20);
+        }
+        stopDrive();
+        sleep(100);
+    }
+
+    /** Turns in place to a field heading. */
+    private void turnTo(double headingDeg) {
+        ElapsedTime t = new ElapsedTime();
+        while (opModeIsActive() && t.seconds() < 3) {
+            double err = wrap(headingDeg - fieldHeading());
+            if (Math.abs(err) < 1.5) break;
+            double turn = Math.max(-0.5, Math.min(0.5, err * 0.02));
+            if (Math.abs(turn) < 0.12) turn = Math.signum(turn) * 0.12;
+            setDrivePower(-turn, turn, -turn, turn);
+        }
+        stopDrive();
+        sleep(100);
+    }
+
+    /**
+     * Drives a robot-relative distance (forward, left; inches) by the wheel encoders, holding a
+     * field heading with the IMU, slowing down near the end.
+     */
+    private void driveInches(double forwardIn, double leftIn, double holdHeadingDeg) {
+        int lf0 = leftFrontDrive.getCurrentPosition(), rf0 = rightFrontDrive.getCurrentPosition();
+        int lb0 = leftBackDrive.getCurrentPosition(), rb0 = rightBackDrive.getCurrentPosition();
+        ElapsedTime t = new ElapsedTime();
+        double limit = 1.5 + (Math.abs(forwardIn) + Math.abs(leftIn)) / 25.0;
+        while (opModeIsActive() && t.seconds() < limit) {
+            double lf = leftFrontDrive.getCurrentPosition() - lf0, rf = rightFrontDrive.getCurrentPosition() - rf0;
+            double lb = leftBackDrive.getCurrentPosition() - lb0, rb = rightBackDrive.getCurrentPosition() - rb0;
+            double fwdDone = (lf + rf + lb + rb) / 4 / TICKS_PER_INCH;
+            double leftDone = (-lf + rf + lb - rb) / 4 / TICKS_PER_INCH;
+            double ef = forwardIn - fwdDone, el = leftIn - leftDone;
+            double dist = Math.hypot(ef, el);
+            if (dist < 0.5) break;
+            double speed = Math.min(ROUTE_POWER_NOW, 0.15 + dist * 0.05);
+            double f = ef / dist * speed, l = el / dist * speed;
+            double turn = Math.max(-0.3, Math.min(0.3, wrap(holdHeadingDeg - fieldHeading()) * 0.03));
+            setDrivePower(f - l - turn, f + l + turn, f + l - turn, f - l + turn);
+        }
+        stopDrive();
+        sleep(100);
+    }
+
+    // Stops all drivetrain motors safely
+    private void stopDrive() {
+        leftFrontDrive.setPower(0);
+        rightFrontDrive.setPower(0);
+        leftBackDrive.setPower(0);
+        rightBackDrive.setPower(0);
+    }
+}

@@ -23,8 +23,14 @@ export class Rng {
   }
   /** Independent child stream (so adding draws in one subsystem doesn't shift the others). */
   fork(tag: string): Rng {
-    let h = this.s ^ 0x811c9dc5;
-    for (let i = 0; i < tag.length; i++) h = Math.imul(h ^ tag.charCodeAt(i), 16777619);
+    // FNV-1a of the tag, combined with the state through a full 32-bit avalanche (murmur3 fmix),
+    // so no bit of the child seed simply copies a bit of the parent's (sequential seeds stay unrelated)
+    let t = 0x811c9dc5;
+    for (let i = 0; i < tag.length; i++) t = Math.imul(t ^ tag.charCodeAt(i), 16777619);
+    let h = (this.s ^ Math.imul(t, 0x9e3779b1)) >>> 0;
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    h ^= h >>> 16;
     return new Rng(h >>> 0);
   }
 }

@@ -271,3 +271,19 @@ describe("intake (abstract capture zone)", () => {
     expect(await withBall(1, { capacity: 4 })).toBe(0);
   });
 });
+
+describe("start placement error", () => {
+  test("a wall start stays flush against the wall whatever the placement error (G304.C)", async () => {
+    for (const [alliance, ex, eh] of [["red", 0.9, 2.5], ["blue", -1.2, -3], ["red", 0, -2]] as const) {
+      const scen = { ...defaultScenario({ alliance, xIn: "wall", yIn: alliance === "red" ? -36 : 36, heading: `aim:${alliance}` }, 1), startError: { xIn: ex, yIn: 0.5, headingDeg: eh } };
+      sim = await Simulation.create(robot, scen, { record: false });
+      expect(sim.result().startViolations).toEqual([]);
+      const nominal = await Simulation.create(robot, { ...scen, startError: { xIn: 0, yIn: 0, headingDeg: 0 } }, { record: false });
+      // the heading error applies (the aim itself shifts slightly with the flush position)
+      expect(Math.abs(((sim.startPose().h - nominal.startPose().h) * 180) / Math.PI - eh)).toBeLessThan(1);
+      nominal.free();
+      sim.free();
+      sim = null;
+    }
+  });
+});

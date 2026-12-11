@@ -1,0 +1,26 @@
+# Training scenarios for `bun sim batch`: the variants are compared on these. Every value is
+# sampled per scenario from its range ([lo, hi] = uniform; a number under "sigma" = Gaussian 1 sigma).
+# Ranges are estimates until real-robot data narrows them (doc/simulation/CALIBRATION.md).
+name: train
+seed: 1000
+count: 48
+# "opmode" = the OpMode's default start (configs/opmodes.yaml); "mirror" = the same start for the
+# other alliance. Named starts from configs/starts.yaml can be listed too.
+starts: [opmode, mirror]
+startError: { sigma: { xIn: 0.5, yIn: 0.75, headingDeg: 1.5 } }
+initWaitS: [0.3, 4.0]
+batteryV: [12.4, 13.6]
+frictionScale: [0.85, 1.15]
+motorVariation: { sigma: { torqueScale: 0.04, speedScale: 0.03 } }
+launcherSpreadScale: [0.8, 1.4]
+launcherEfficiencyScale: [0.95, 1.04]
+intakeSuccessScale: [0.85, 1.05]
+camera:
+  rangeNoise: [0.005, 0.02]
+  angleNoiseDeg: [0.3, 1.0]
+  dropout: [0.02, 0.12]
+  extraLatencyS: [0.0, 0.04]
+# field staff calibrate each HIVE; 8 POLLEN = 0.199 kg, 3 NECTAR + 3 POLLEN = 0.199 kg
+tipMassKg: [0.185, 0.2]
+odometryScaleError: { sigma: { x: 0.01, y: 0.01 } }
+imuDriftDegPerMin: [0.0, 1.0]

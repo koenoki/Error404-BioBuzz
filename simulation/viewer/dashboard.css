@@ -1,0 +1,48 @@
+/* Optimization dashboard: same tokens as the replay viewer (style.css). */
+body.dash { display: block; height: auto; min-height: 100vh; }
+body.dash header { position: sticky; top: 0; background: var(--surface-0); z-index: 2; }
+.crumb { color: var(--text-secondary); }
+header label { color: var(--text-secondary); display: flex; gap: 6px; align-items: center; }
+#set-info { color: var(--text-secondary); }
+a.nav { margin-left: auto; color: var(--text-primary); text-decoration: none; border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; }
+.dash-main { display: block; padding: 12px 16px 40px; max-width: 1400px; margin: 0 auto; }
+section { margin-bottom: 28px; }
+.section-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+h2 { font-size: 15px; margin: 0; font-weight: 600; }
+.hint { color: var(--text-secondary); }
+.legend { display: flex; gap: 14px; color: var(--text-secondary); }
+.legend .key { display: inline-flex; align-items: center; gap: 6px; }
+.legend svg { overflow: visible; }
+.chart { background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; position: relative; }
+.chart svg { display: block; width: 100%; height: 260px; }
+.chart text { fill: var(--text-secondary); font-size: 11px; }
+.chart .grid { stroke: var(--surface-2); stroke-width: 1; }
+.chart .ref { stroke: var(--text-secondary); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart .ref-label { fill: var(--text-secondary); }
+.chart .hit { fill: transparent; cursor: pointer; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 10px; border-bottom: 1px solid var(--surface-2); white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 500; cursor: pointer; user-select: none; position: sticky; top: 0; background: var(--surface-0); }
+th[aria-sort="ascending"]::after { content: " ▲"; }
+th[aria-sort="descending"]::after { content: " ▼"; }
+td.l, th.l { text-align: left; }
+tbody tr:hover { background: var(--surface-1); }
+#board tbody tr { cursor: pointer; }
+#board tbody tr.sel { background: var(--surface-2); }
+.status { display: inline-flex; align-items: center; gap: 4px; }
+.status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.status.good::before { background: var(--good); }
+.status.bad::before { background: var(--critical); }
+.tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+.tabs button[aria-selected="true"] { background: var(--surface-1); border-color: var(--text-secondary); }
+.filters { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; color: var(--text-secondary); }
+.filters input[type="number"] { width: 70px; background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit; }
+.code { background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow: auto; max-height: 600px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.code .add { color: var(--good); }
+.code .del { color: var(--critical); }
+.code .hunk { color: var(--text-secondary); }
+#v-notes li { margin-bottom: 4px; }
+#v-notes time { color: var(--text-secondary); margin-right: 8px; }
+a { color: var(--series-1); }
+#empty { color: var(--text-secondary); }
