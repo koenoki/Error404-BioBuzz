@@ -103,8 +103,6 @@ export const API: Record<string, ApiClass> = {
     members: "isPIDMode:boolean",
   },
   "DcMotor.ZeroPowerBehavior": { fqn: `${RC}.hardware.DcMotor.ZeroPowerBehavior`, kind: "enum", constants: "UNKNOWN BRAKE FLOAT" },
-  // DcMotor.Direction is DcMotorSimple.Direction, inherited through the interface.
-  "DcMotor.Direction": { fqn: `${RC}.hardware.DcMotorSimple.Direction`, kind: "enum", constants: "FORWARD REVERSE", exportName: "DcMotorSimple.Direction", members: "inverted:DcMotorSimple.Direction" },
   DcMotorEx: {
     fqn: `${RC}.hardware.DcMotorEx`,
     kind: "interface",
@@ -165,7 +163,7 @@ export const API: Record<string, ApiClass> = {
       ".left_stick_x:float .left_stick_y:float .right_stick_x:float .right_stick_y:float .left_trigger:float .right_trigger:float " +
       ".a:boolean .b:boolean .x:boolean .y:boolean .left_bumper:boolean .right_bumper:boolean .dpad_up:boolean .dpad_down:boolean " +
       ".dpad_left:boolean .dpad_right:boolean .start:boolean .back:boolean .guide:boolean .left_stick_button:boolean .right_stick_button:boolean " +
-      "rumble:void setLedColor:void",
+      "rumble:void rumbleBlips:void stopRumble:void isRumbling:boolean setLedColor:void",
   },
   LynxModule: {
     fqn: "com.qualcomm.hardware.lynx.LynxModule",
@@ -454,7 +452,7 @@ export const API: Record<string, ApiClass> = {
     exportName: "JSystem",
     statics: "currentTimeMillis:long nanoTime:long .out:PrintStream .err:PrintStream",
   },
-  PrintStream: { fqn: "java.io.PrintStream", kind: "class", exportName: "JPrintStream", members: "println:void print:void printf:PrintStream" },
+  PrintStream: { fqn: "java.io.PrintStream", kind: "class", exportName: "JPrintStream", members: "println:void print:void printf:PrintStream format:PrintStream flush:void" },
   Thread: { fqn: "java.lang.Thread", kind: "class", exportName: "JThread", statics: "sleep:void yield:void currentThread:Thread", members: "isInterrupted:boolean interrupt:void" },
   StringBuilder: {
     fqn: "java.lang.StringBuilder",
@@ -502,7 +500,7 @@ export const API: Record<string, ApiClass> = {
   HashMap: { fqn: "java.util.HashMap", kind: "class", module: "rt", typeParams: ["K", "V"], supers: ["Map"], constructible: true },
   LinkedHashMap: { fqn: "java.util.LinkedHashMap", kind: "class", module: "rt", typeParams: ["K", "V"], supers: ["Map"], constructible: true, exportName: "HashMap" },
   Locale: { fqn: "java.util.Locale", kind: "class", module: "rt", exportName: "JLocale", statics: ".US:Locale .ENGLISH:Locale .ROOT:Locale getDefault:Locale" },
-  Random: { fqn: "java.util.Random", kind: "class", exportName: "JRandom", constructible: true, members: "nextDouble:double nextInt:int nextBoolean:boolean nextGaussian:double setSeed:void" },
+  Random: { fqn: "java.util.Random", kind: "class", exportName: "JRandom", constructible: true, members: "nextDouble:double nextFloat:float nextInt:int nextLong:long nextBoolean:boolean nextGaussian:double setSeed:void" },
   Supplier: { fqn: "java.util.function.Supplier", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "get:T" },
   Function: { fqn: "java.util.function.Function", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T", "R"], members: "apply:R" },
   Consumer: { fqn: "java.util.function.Consumer", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "accept:void" },

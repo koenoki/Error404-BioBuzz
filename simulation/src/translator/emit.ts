@@ -46,11 +46,24 @@ interface Ctx {
   scopes: Map<string, Local>[];
   method: UMethod | null;
   typeParams: string[];
+  /** Inside a static or instance initializer block (may assign final fields). */
+  init?: boolean;
 }
 
 interface Ex {
   code: string;
   type: JType;
+  /** Lambdas and method references: re-emits the code for a known target type. */
+  retarget?: (to: JType) => string;
+}
+
+/** The single abstract method of a functional interface type. */
+interface Sam {
+  /** TS expression for the interface class (prototype source), or "null" for SDK/JDK interfaces. */
+  proto: string;
+  name: string;
+  params: JType[] | null;
+  ret: JType;
 }
 
 export interface EmittedUnit {
@@ -99,6 +112,20 @@ export class UnitEmitter {
     this.out = body;
     // static imports become module constants, emitted lazily on first use (see staticImportRef)
     for (const c of this.unit.classes) this.emitClassTree(c);
+    // interface default methods: copied onto implementing classes once all classes exist
+    const all: UClass[] = [];
+    const collect = (c: UClass) => {
+      all.push(c);
+      for (const n of c.nested.values()) collect(n);
+    };
+    for (const c of this.unit.classes) collect(c);
+    for (const c of all) {
+      if (c.kind === "interface") continue;
+      const withDefaults = this.allInterfaces(c)
+        .map((k) => this.project.classes.get(k))
+        .filter((u): u is UClass => !!u && u.hasDefaults);
+      if (withDefaults.length) this.line(c.node, `__j.mixDefaults(${c.tsName}, [${withDefaults.map((u) => this.typeRefU(u, c.node)).join(", ")}]);`);
+    }
     this.out = saved;
 
     const head = new Out();
@@ -180,6 +207,9 @@ export class UnitEmitter {
       this.line(opAnn, `static __opmode = ${JSON.stringify(meta)};`);
     }
 
+    // inner (non-static) classes hold their enclosing instance, set just before construction
+    if (!c.isStatic && c.kind === "class") this.line(ln, `$outer: any = __j.peekOuter();`);
+
     if (c.kind === "enum") this.emitEnumConstants(c);
 
     // fields
@@ -197,6 +227,7 @@ export class UnitEmitter {
     for (const m of members) {
       if (m.type === "static_initializer") {
         const ctx = this.newCtx(c, true, null);
+        ctx.init = true;
         this.line(m, "static {");
         this.out.depth++;
         this.emitBlockBody(ctx, named(m)[0]!);
@@ -211,6 +242,7 @@ export class UnitEmitter {
         this.line(ln, `$ctor(): this {`);
         this.out.depth++;
         if (c.kind !== "enum") this.line(ln, `super.$ctor${this.superNoArgCtor(c, ln)}();`);
+        this.emitInstanceInits(c);
         this.line(ln, "return this;");
         this.out.depth--;
         this.line(ln, "}");
@@ -311,10 +343,14 @@ export class UnitEmitter {
     const first = stmts[0];
     const explicit = first?.type === "explicit_constructor_invocation";
     if (!explicit && c.kind !== "enum") this.line(k.node, `super.$ctor${this.superNoArgCtor(c, k.node)}();`);
+    // instance initializers run after super(...), but not in constructors that delegate with this(...)
+    if (!explicit) this.emitInstanceInits(c);
     for (const s of stmts) {
       try {
-        if (s.type === "explicit_constructor_invocation") this.explicitCtorCall(ctx, s);
-        else this.stmt(ctx, s);
+        if (s.type === "explicit_constructor_invocation") {
+          this.explicitCtorCall(ctx, s);
+          if (s.childForFieldName("constructor")!.type !== "this") this.emitInstanceInits(c);
+        } else this.stmt(ctx, s);
       } catch (e) {
         this.report(e);
       }
@@ -322,6 +358,18 @@ export class UnitEmitter {
     this.line(k.node, "return this;");
     this.out.depth--;
     this.line(k.node, "}");
+  }
+
+  private emitInstanceInits(c: UClass): void {
+    for (const b of c.instanceInits) {
+      const ctx = this.newCtx(c, false, null);
+      ctx.init = true;
+      this.line(b, "{");
+      this.out.depth++;
+      this.emitBlockBody(ctx, b);
+      this.out.depth--;
+      this.line(b, "}");
+    }
   }
 
   private explicitCtorCall(ctx: Ctx, s: Node): void {
@@ -835,8 +883,7 @@ export class UnitEmitter {
         const f = k.fields.get(name);
         if (f) {
           if (f.isStatic) return { code: `${this.typeRefU(f.owner, n)}.${f.tsName}`, type: f.type };
-          if (depth > 0 || ctx.isStatic) this.fail(n, `non-static variable ${name} cannot be referenced from a static context`);
-          return { code: `this.${f.tsName}`, type: f.type };
+          return { code: `${this.outerPath(ctx, depth, n, `non-static variable ${name}`)}.${f.tsName}`, type: f.type };
         }
         // interface constants
         for (const ik of k.interfaces) {
@@ -846,16 +893,35 @@ export class UnitEmitter {
         }
         if (!this.project.superOf(k) && k.superKey) {
           const am = apiMember(k.superKey, name, false, true);
-          if (am) {
-            if (depth > 0 || ctx.isStatic) this.fail(n, `non-static variable ${name} cannot be referenced from a static context`);
-            return { code: `this.${name}`, type: this.apiType(am.type, [], n) };
-          }
+          if (am) return { code: `${this.outerPath(ctx, depth, n, `non-static variable ${name}`)}.${name}`, type: this.apiType(am.type, [], n) };
           const sm = apiMember(k.superKey, name, true, true);
           if (sm) return { code: `${this.typeRef(sm.owner, n)}.${name}`, type: this.apiType(sm.type, [], n) };
         }
       }
     }
     return null;
+  }
+
+  /**
+   * Code for the instance `depth` levels out: this, this.$outer, this.$outer.$outer... Only inner
+   * (non-static) classes have an enclosing instance.
+   */
+  private outerPath(ctx: Ctx, depth: number, n: Node, what: string): string {
+    if (ctx.isStatic) this.fail(n, `${what} cannot be referenced from a static context`);
+    let code = "this";
+    let c: UClass = ctx.cls;
+    for (let i = 0; i < depth; i++) {
+      if (c.isStatic || !c.outer) this.fail(n, `${what} cannot be referenced from a static context`);
+      code += ".$outer";
+      c = c.outer;
+    }
+    return code;
+  }
+
+  /** Is `k` the class `target` or a subclass of it? */
+  private isSameOrSub(k: UClass, target: UClass): boolean {
+    for (let c: UClass | null = k; c; c = this.project.superOf(c)) if (c === target) return true;
+    return false;
   }
 
   private staticMember(owner: string, member: string, n: Node, isField: boolean): Ex {
@@ -894,6 +960,12 @@ export class UnitEmitter {
   private fieldAccess(ctx: Ctx, n: Node): Ex {
     const obj = n.childForFieldName("object")!;
     const field = n.childForFieldName("field")!;
+    if (field.type === "this") {
+      // Outer.this
+      for (let c: UClass | null = ctx.cls, depth = 0; c; c = c.outer, depth++)
+        if (c.simple === obj.text) return { code: this.outerPath(ctx, depth, n, "this"), type: { k: "ref", key: c.key, args: [] } };
+      this.fail(n, `not an enclosing class: ${obj.text}`);
+    }
     if (obj.type === "super") {
       const f = this.lookupField({ ...ctx, cls: this.project.superOf(ctx.cls) ?? ctx.cls }, field.text, n);
       if (f) return f;
@@ -980,18 +1052,15 @@ export class UnitEmitter {
       const m = this.resolveUserMethod(c, name, args, n, true);
       if (m) {
         if (m.isStatic) return { code: `${this.typeRefU(m.owner, n)}.${m.tsName}(${this.userArgs(m, args)})`, type: this.substRet(m, args) };
-        if (depth > 0 || ctx.isStatic) this.fail(n, `non-static method ${name}() cannot be referenced from a static context`);
-        return { code: `this.${m.tsName}(${this.userArgs(m, args)})`, type: this.substRet(m, args) };
+        return { code: `${this.outerPath(ctx, depth, n, `non-static method ${name}()`)}.${m.tsName}(${this.userArgs(m, args)})`, type: this.substRet(m, args) };
       }
       // API superclass of the hierarchy
       let k: UClass | null = c;
       while (k && this.project.superOf(k)) k = this.project.superOf(k);
       if (k?.superKey && !k.superKey.startsWith("u:")) {
         const am = apiMember(k.superKey, name, false, false);
-        if (am && !am.isField) {
-          if (depth > 0 || ctx.isStatic) this.fail(n, `non-static method ${name}() cannot be referenced from a static context`);
-          return { code: `this.${name}(${this.apiArgs(am.owner, name, args)})`, type: this.apiType(am.type, [], n, args) };
-        }
+        if (am && !am.isField)
+          return { code: `${this.outerPath(ctx, depth, n, `non-static method ${name}()`)}.${name}(${this.apiArgs(am.owner, name, args)})`, type: this.apiType(am.type, [], n, args) };
         const sm = apiMember(k.superKey, name, true, false);
         if (sm && !sm.isField) return { code: `${this.typeRef(sm.owner, n)}.${name}(${this.apiArgs(sm.owner, name, args)})`, type: this.apiType(sm.type, [], n, args) };
       }
@@ -1101,9 +1170,16 @@ export class UnitEmitter {
     if (owner === "Math" && name === "round") {
       return { code: `__j.round(${args[0]!.code})`, type: prim(args[0]!.type) === "float" ? T.int : T.long };
     }
-    if (owner === "Math" && name === "abs" && isIntegral(args[0]!.type)) return { code: `Math.abs(${args[0]!.code})`, type: promote1(args[0]!.type) };
-    if ((owner === "Integer" || owner === "Long" || owner === "Double" || owner === "Float" || owner === "Boolean") && name === "toString" && args.length === 1)
-      return { code: `__j.str(${args[0]!.code}, ${JSON.stringify(strTag(args[0]!.type))})`, type: T.string };
+    if (owner === "Math" && name === "abs" && isIntegral(args[0]!.type)) {
+      // int abs wraps: Math.abs(Integer.MIN_VALUE) == Integer.MIN_VALUE
+      const t = promote1(args[0]!.type);
+      return { code: prim(t) === "int" ? `(Math.abs(${args[0]!.code}) | 0)` : `Math.abs(${args[0]!.code})`, type: t };
+    }
+    if ((owner === "Integer" || owner === "Long" || owner === "Double" || owner === "Float" || owner === "Boolean") && name === "toString" && args.length === 1) {
+      // the argument converts to the wrapper's primitive first: Double.toString(7) is "7.0"
+      const tag = owner === "Double" ? "double" : owner === "Float" ? "float" : strTag(args[0]!.type);
+      return { code: `__j.str(${args[0]!.code}, ${JSON.stringify(tag)})`, type: T.string };
+    }
     if ((owner === "Integer" || owner === "Double") && name === "valueOf") return { code: `(${args[0]!.code})`, type: { k: "ref", key: owner, args: [] } };
     return { code: `${this.typeRef(am.owner, n)}.${name}(${this.apiArgs(am.owner, name, args)})`, type: this.apiType(am.type, [], n, args) };
   }
@@ -1113,7 +1189,9 @@ export class UnitEmitter {
       return args
         .map((a) => {
           const p = prim(a.type);
-          return p && p !== "boolean" ? `__j.box(${a.code}, ${JSON.stringify(p)})` : a.code;
+          if (p && p !== "boolean") return `__j.box(${a.code}, ${JSON.stringify(p)})`;
+          const tag = strTag(a.type);
+          return tag.startsWith("Object:") ? `__j.withTag(${a.code}, ${JSON.stringify(tag)})` : a.code;
         })
         .join(", ");
     }
@@ -1199,7 +1277,8 @@ export class UnitEmitter {
     if (pf && pt) {
       if (pf === pt) return from.k === to.k ? 0 : 1;
       if (pf === "boolean" || pt === "boolean") return Infinity;
-      return isLossy(from, to) ? Infinity : 2;
+      // widening: nearer targets are more specific (JLS 15.12.2.5), e.g. char -> int beats char -> double
+      return isLossy(from, to) ? Infinity : 2 + 0.1 * (WIDEN_RANK[pt]! - WIDEN_RANK[pf]!);
     }
     if (pf || pt) {
       // boxing to Object / Number etc.
@@ -1255,7 +1334,15 @@ export class UnitEmitter {
       if (uc.isAbstract) this.fail(n, `${uc.simple} is abstract; cannot be instantiated`);
       if (uc.kind === "enum") this.fail(n, "enum types may not be instantiated");
       const k = this.pickCtor(uc, args, n);
-      return { code: `new ${this.typeRefU(uc, n)}().${k ? k.tsName : "$ctor"}(${k ? this.userArgs(k, args) : ""})`, type: t };
+      const ctor = `${k ? k.tsName : "$ctor"}(${k ? this.userArgs(k, args) : ""})`;
+      if (!uc.isStatic && uc.kind === "class") {
+        // inner class: the enclosing instance is the nearest enclosing `this` of the outer class
+        for (let c: UClass | null = ctx.cls, depth = 0; c; c = c.outer, depth++)
+          if (this.isSameOrSub(c, uc.outer!))
+            return { code: `(__j.setOuter(${this.outerPath(ctx, depth, n, `non-static class ${uc.simple}`)}), new ${this.typeRefU(uc, n)}()).${ctor}`, type: t };
+        this.fail(n, `an enclosing instance of ${uc.outer!.simple} is required to create ${uc.simple}`);
+      }
+      return { code: `new ${this.typeRefU(uc, n)}().${ctor}`, type: t };
     }
     const api = API[t.key];
     if (!api?.constructible) this.fail(n, `new ${t.key}(...) is not supported by the simulated SDK`);
@@ -1283,41 +1370,81 @@ export class UnitEmitter {
     return { code: `[${items.map((x) => this.coerce(x, et)).join(", ")}]`, type: type.k === "array" ? type : { k: "array", e: items[0]?.type ?? T.unknown } };
   }
 
+  /**
+   * A lambda. Without a target type it is a plain arrow function; once the target functional
+   * interface is known (see coerce), its parameters take that interface's types and it is wrapped
+   * in an object implementing the interface (so default methods and method calls work).
+   */
   private lambda(ctx: Ctx, n: Node): Ex {
+    const scopes = ctx.scopes.map((m) => new Map(m));
+    const emitFor = (sam: Sam | null): string => {
+      const lctx: Ctx = { ...ctx, scopes: scopes.map((m) => new Map(m)) };
+      return this.lambdaCode(lctx, n, sam);
+    };
+    return {
+      code: emitFor(null),
+      type: T.unknown,
+      retarget: (to) => {
+        const sam = this.samOf(to);
+        const fn = emitFor(sam);
+        return sam ? `__j.lam(${sam.proto}, ${JSON.stringify(sam.name)}, ${fn})` : fn;
+      },
+    };
+  }
+
+  private lambdaCode(ctx: Ctx, n: Node, sam: Sam | null): string {
     const ps = n.childForFieldName("parameters")!;
     this.push(ctx);
+    const ptype = (i: number, count: number) => (sam?.params && sam.params.length === count ? sam.params[i]! : T.unknown);
     let names: string[];
-    if (ps.type === "identifier") names = [this.declareLocal(ctx, ps.text, T.unknown, ps)];
-    else
-      names = named(ps).map((p) => {
-        if (p.type === "identifier") return this.declareLocal(ctx, p.text, T.unknown, p);
+    if (ps.type === "identifier") names = [this.declareLocal(ctx, ps.text, ptype(0, 1), ps)];
+    else {
+      const list = named(ps);
+      names = list.map((p, i) => {
+        if (p.type === "identifier") return this.declareLocal(ctx, p.text, ptype(i, list.length), p);
         const t = this.project.resolveType(ctx.cls, p.childForFieldName("type")!, ctx.typeParams);
         return this.declareLocal(ctx, p.childForFieldName("name")!.text, t, p);
       });
+    }
     const body = n.childForFieldName("body")!;
+    const ret = sam?.ret ?? T.unknown;
     let code: string;
     if (body.type === "block") {
       const saved = this.out;
       const sub = new Out();
       this.out = sub;
       const savedMethod = ctx.method;
-      ctx.method = null;
+      ctx.method = { name: "<lambda>", tsName: "", params: [], ret, isStatic: ctx.isStatic, isAbstract: false, node: n, owner: ctx.cls, typeParams: [] };
       this.emitBlockBody(ctx, body);
       ctx.method = savedMethod;
       this.out = saved;
       code = `(${names.join(", ")}) => {\n${sub.lines.map((l) => "  " + l).join("\n")}\n}`;
-    } else code = `(${names.join(", ")}) => ${this.expr(ctx, body).code}`;
+    } else {
+      const e = this.expr(ctx, body);
+      if (ret.k !== "void" && ret.k !== "unknown") this.checkAssign(e, ret, body);
+      code = `(${names.join(", ")}) => ${ret.k === "void" || ret.k === "unknown" ? e.code : this.coerce(e, ret)}`;
+    }
     this.pop(ctx);
-    return { code: `(${code})`, type: T.unknown };
+    return `(${code})`;
   }
 
   private methodRef(ctx: Ctx, n: Node): Ex {
     const [target, nameNode] = [named(n)[0]!, named(n).at(-1)!];
     const name = nameNode.text;
-    if (target.type === "this") return { code: `((...a: any[]) => (this as any).${name}(...a))`, type: T.unknown };
-    const recv = this.expr(ctx, target);
-    if (recv.type.k === "type") return { code: `((...a: any[]) => (${recv.code} as any).${name}(...a))`, type: T.unknown };
-    return { code: `((...a: any[]) => (${recv.code} as any).${name}(...a))`, type: T.unknown };
+    let fn: string;
+    if (target.type === "this") fn = `((...a: any[]) => (this as any).${name}(...a))`;
+    else {
+      const recv = this.expr(ctx, target);
+      fn = `((...a: any[]) => (${recv.code} as any).${name}(...a))`;
+    }
+    return {
+      code: fn,
+      type: T.unknown,
+      retarget: (to) => {
+        const sam = this.samOf(to);
+        return sam ? `__j.lam(${sam.proto}, ${JSON.stringify(sam.name)}, ${fn})` : fn;
+      },
+    };
   }
 
   // ------------------------------------------------------------------ operators
@@ -1417,7 +1544,7 @@ export class UnitEmitter {
     if (!["identifier", "field_access", "array_access", "scoped_identifier", "parenthesized_expression"].includes(n.type)) this.fail(n, "not an assignable expression");
     if (n.type === "identifier") {
       const f = this.lookupFieldDecl(ctx, n.text);
-      if (f && f.isFinal && ctx.method?.name !== "<init>") this.fail(n, `cannot assign a value to final variable ${n.text}`);
+      if (f && f.isFinal && ctx.method?.name !== "<init>" && !ctx.init) this.fail(n, `cannot assign a value to final variable ${n.text}`);
     }
     return e;
   }
@@ -1499,8 +1626,34 @@ export class UnitEmitter {
 
   /** Assignment conversion (int -> double needs nothing; char literal to String etc.). */
   private coerce(e: Ex, to: JType): string {
-    void to;
+    if (e.retarget) return e.retarget(to);
     return e.code;
+  }
+
+  /** The functional-interface method of a type, if it is a functional interface. */
+  private samOf(t: JType): Sam | null {
+    if (t.k !== "ref") return null;
+    const uc = this.project.classes.get(t.key);
+    if (uc) {
+      if (uc.kind !== "interface") return null;
+      const abstract = new Map<string, UMethod>();
+      const visit = (k: UClass) => {
+        for (const ms of k.methods.values()) for (const m of ms) if (m.isAbstract && !m.isStatic && !abstract.has(m.name)) abstract.set(m.name, m);
+        for (const i of k.interfaces) {
+          const ic = this.project.classes.get(i);
+          if (ic) visit(ic);
+        }
+      };
+      visit(uc);
+      if (abstract.size !== 1) return null;
+      const m = [...abstract.values()][0]!;
+      return { proto: this.typeRefU(uc, uc.node), name: m.tsName, params: m.params.map((p) => (p.type.k === "tvar" ? T.unknown : p.type)), ret: m.ret.k === "tvar" ? T.unknown : m.ret };
+    }
+    const api = API[t.key];
+    if (!api || api.kind !== "interface") return null;
+    const ms = parseMembers(api.members).filter((m) => !m.isField);
+    if (ms.length !== 1) return null;
+    return { proto: "null", name: ms[0]!.name, params: null, ret: this.apiType(ms[0]!.type, t.args, null as unknown as Node) };
   }
 
   private checkAssign(e: Ex, to: JType, n: Node): void {
@@ -1580,6 +1733,7 @@ export class UnitEmitter {
   }
 }
 
+const WIDEN_RANK: Record<string, number> = { byte: 0, short: 1, char: 1, int: 2, long: 3, float: 4, double: 5 };
 const PRIMS = new Set(["int", "long", "short", "byte", "char", "float", "double", "boolean"]);
 const TYPE_VARS = ["E", "T", "K", "V", "R"];
 

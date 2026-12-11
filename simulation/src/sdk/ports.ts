@@ -25,6 +25,8 @@ export interface Hub {
   /** Items read since the last bulk refresh (AUTO mode refreshes when an item is read twice). */
   bulkRead: Set<string>;
   bulkValid: boolean;
+  /** Values captured by the last bulk read (encoder positions/velocities, digital inputs). */
+  bulkSnapshot: Map<string, number>;
   /** Battery voltage as measured by this hub (V). */
   voltage: number;
 }
@@ -188,7 +190,7 @@ export interface CameraPort {
 export type DevicePort = MotorPort | ServoPort | CrServoPort | DigitalPort | VoltagePort | ImuPort | PinpointPort | CameraPort;
 
 export function newHub(name: string, transaction: number): Hub {
-  return { name, transaction, bulkMode: "OFF", bulkRead: new Set(), bulkValid: false, voltage: 12.5 };
+  return { name, transaction, bulkMode: "OFF", bulkRead: new Set(), bulkValid: false, bulkSnapshot: new Map(), voltage: 12.5 };
 }
 
 export function newMotorPort(name: string, hub: Hub, port: number, ticksPerRev: number, maxRpm: number): MotorPort {

@@ -194,7 +194,11 @@ export function fstr(x: number): string {
   return dstr(f);
 }
 
-export type JTypeTag = "int" | "long" | "short" | "byte" | "double" | "float" | "char" | "boolean" | "String" | "Object";
+/**
+ * Static type of a value being converted to a string. "Object:double"/"Object:float" mark objects
+ * (collections, maps) whose numeric contents are Double/Float, so 9.0 prints as "9.0".
+ */
+export type JTypeTag = "int" | "long" | "short" | "byte" | "double" | "float" | "char" | "boolean" | "String" | "Object" | "Object:double" | "Object:float";
 
 /** String conversion of a value whose static Java type is `t` (for `+` concatenation). */
 export function str(x: unknown, t: JTypeTag = "Object"): string {
@@ -213,14 +217,36 @@ export function str(x: unknown, t: JTypeTag = "Object"): string {
       return String(x);
     case "boolean":
       return x ? "true" : "false";
+    case "Object:double":
+      return objToString(x, "double");
+    case "Object:float":
+      return objToString(x, "float");
     default:
       return objToString(x);
   }
 }
 
-export function objToString(x: unknown): string {
+/** Wraps an object so formatting functions print it with its static type's tag (see JTypeTag). */
+export function withTag(x: unknown, tag: JTypeTag): unknown {
+  if (x === null || x === undefined) return x;
+  return { toString: () => str(x, tag) };
+}
+
+/** Numeric format of numbers nested inside the object being printed (set by Object:double tags). */
+let nestedNum: "double" | "float" | null = null;
+
+export function objToString(x: unknown, num: "double" | "float" | null = nestedNum): string {
   if (x === null || x === undefined) return "null";
-  if (typeof x === "number") return Number.isInteger(x) ? String(x) : dstr(x);
+  if (typeof x === "number") return num === "double" ? dstr(x) : num === "float" ? fstr(x) : Number.isInteger(x) ? String(x) : dstr(x);
+  if (num !== nestedNum && typeof x === "object") {
+    const saved = nestedNum;
+    nestedNum = num;
+    try {
+      return String(x);
+    } finally {
+      nestedNum = saved;
+    }
+  }
   if (typeof x === "boolean") return x ? "true" : "false";
   if (typeof x === "string") return x;
   return String(x);
@@ -255,7 +281,7 @@ export function unbox(x: unknown): unknown {
   return x instanceof Boxed ? x.value : x;
 }
 
-/** Java String.format / Telemetry format subset: %[flags][width][.precision](d|f|s|x|X|e|c|b|%|n). */
+/** Java String.format / Telemetry format subset: %[flags][width][.precision](d|f|s|x|X|o|e|c|b|%|n). */
 export function format(fmt: string, ...args: unknown[]): string {
   let i = 0;
   return fmt.replace(/%([-#+ 0,(]*)(\d+)?(?:\.(\d+))?([a-zA-Z%])/g, (whole, flags: string, width, prec, conv: string) => {
@@ -290,8 +316,7 @@ export function format(fmt: string, ...args: unknown[]): string {
       case "e":
       case "E": {
         const p = prec === undefined ? 6 : Number(prec);
-        let t = (v as number).toExponential(p);
-        t = t.replace(/e([+-])(\d)$/, "e$10$2");
+        const t = Number.isFinite(v as number) ? expHalfUp(v as number, p) : Number.isNaN(v as number) ? "NaN" : (v as number) > 0 ? "Infinity" : "-Infinity";
         s = conv === "E" ? t.toUpperCase() : t;
         break;
       }
@@ -299,6 +324,9 @@ export function format(fmt: string, ...args: unknown[]): string {
       case "X":
         s = ((v as number) >>> 0).toString(16);
         if (conv === "X") s = s.toUpperCase();
+        break;
+      case "o":
+        s = ((v as number) >>> 0).toString(8);
         break;
       case "c":
         s = typeof v === "number" ? String.fromCharCode(v) : String(v);
@@ -336,11 +364,46 @@ function sign(v: number, flags: string): string {
 }
 
 /** Java's Formatter rounds HALF_UP on the exact decimal value of the double. */
+/** Shortest round-trip decimal digits of a finite x >= 0: x = 0.DIGITS x 10^pointPos. */
+function shortestDigits(x: number): { digits: string; pointPos: number } {
+  if (x === 0) return { digits: "0", pointPos: 1 };
+  const [m, e] = x.toExponential().split("e");
+  return { digits: m!.replace(".", ""), pointPos: Number(e) + 1 };
+}
+
+/** Rounds a digit string to `keep` digits, HALF_UP. Returns the kept digits (may carry to one more digit). */
+function roundDigits(digits: string, keep: number): string {
+  if (keep < 0) return "0";
+  const kept = digits.slice(0, keep).padEnd(keep, "0");
+  const up = keep < digits.length && digits.charCodeAt(keep) >= 53; /* '5' */
+  return (BigInt(kept || "0") + (up ? 1n : 0n)).toString();
+}
+
+/**
+ * Fixed-point formatting as java.util.Formatter does it for %.Nf: HALF_UP rounding applied to the
+ * shortest decimal representation (Double.toString digits), so 1.005 -> "1.01" and 0.125 -> "0.13".
+ */
 function roundHalfUp(x: number, p: number): string {
-  const fixed = x.toFixed(p);
-  // toFixed already uses the exact binary value; Java uses HALF_UP on the decimal expansion,
-  // which agrees except for exact ties, which toFixed also rounds up for positive numbers.
-  return fixed;
+  const { digits, pointPos } = shortestDigits(x);
+  const s = roundDigits(digits, pointPos + p).padStart(p + 1, "0");
+  return p > 0 ? `${s.slice(0, s.length - p)}.${s.slice(s.length - p)}` : s;
+}
+
+/** Scientific formatting as Formatter's %.Ne: HALF_UP on the shortest digits, exponent at least 2 digits. */
+function expHalfUp(x: number, p: number): string {
+  const neg = x < 0 || Object.is(x, -0);
+  const { digits, pointPos } = shortestDigits(Math.abs(x));
+  let r = roundDigits(digits, p + 1);
+  let exp = x === 0 ? 0 : pointPos - 1;
+  if (r.length > p + 1) {
+    // carried into a new digit (9.99 -> 10.0)
+    r = r.slice(0, p + 1);
+    exp++;
+  }
+  r = r.padEnd(p + 1, "0");
+  const mant = p > 0 ? `${r[0]}.${r.slice(1)}` : r;
+  const es = Math.abs(exp).toString().padStart(2, "0");
+  return `${neg ? "-" : ""}${mant}e${exp < 0 ? "-" : "+"}${es}`;
 }
 
 function javaTypeName(x: unknown): string {
@@ -713,6 +776,38 @@ export function impl(x: unknown, ifaceKey: string): boolean {
     if (Array.isArray(c.__ifaces) && c.__ifaces.includes(ifaceKey)) return true;
   }
   return false;
+}
+
+/**
+ * A lambda or method reference converted to a functional interface: an object whose prototype is
+ * the interface's class (so its default methods work) with the abstract method bound to `fn`.
+ * `iface` is null for JDK/SDK interfaces (Runnable, Supplier...).
+ */
+export function lam(iface: (new () => unknown) | null, method: string, fn: (...a: any[]) => unknown): any {
+  const o = Object.create(iface ? iface.prototype : JObject.prototype);
+  o[method] = fn;
+  o.$fn = fn;
+  return o;
+}
+
+/** Copies interface default methods onto a class that does not define them (more specific interfaces first). */
+export function mixDefaults(cls: { prototype: any }, ifaces: { prototype: any }[]): void {
+  for (const i of ifaces) {
+    for (const name of Object.getOwnPropertyNames(i.prototype)) {
+      if (name === "constructor" || name in cls.prototype) continue;
+      Object.defineProperty(cls.prototype, name, { value: i.prototype[name], writable: true, configurable: true });
+    }
+  }
+}
+
+/** Enclosing instance for the next inner-class construction (read by its `$outer` field initializer). */
+let pendingOuter: unknown = null;
+export function setOuter(o: unknown): void {
+  if (o === null || o === undefined) throw new NullPointerException("enclosing instance is null");
+  pendingOuter = o;
+}
+export function peekOuter(): unknown {
+  return pendingOuter;
 }
 
 // ---------------------------------------------------------------------------------------------

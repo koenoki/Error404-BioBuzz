@@ -57,6 +57,7 @@ export abstract class LinearOpMode extends OpMode {
   }
   opModeIsActive(): boolean {
     const h = host();
+    h.noteLoop?.();
     h.charge(h.costs.check);
     return h.started && !h.stopRequested && !this.stopRequestedByCode;
   }

@@ -447,9 +447,9 @@ export class Simulation implements Host {
     return this.rngCode.next();
   }
 
-  /** Counts loop iterations for the loop-rate metric. */
+  /** Counts main-loop iterations (during AUTO only) for the loop-rate metric. */
   noteLoop(): void {
-    this.loopCount++;
+    if (this.started && !this.stopRequested) this.loopCount++;
   }
 
   // =============================================================================== match control
@@ -1015,7 +1015,7 @@ export class Simulation implements Host {
       startViolations: [...this.startViolations],
       maxHeld: this.maxHeld,
       final: { xIn: round3(p.x / 0.0254), yIn: round3(p.y / 0.0254), headingDeg: round3((h * 180) / Math.PI) },
-      loopHz: round3(this.loopCount / runFor),
+      loopHz: runFor > 0.1 ? round3(this.loopCount / runFor) : 0,
       timeline: this.events.filter((e) => ["shot", "cell", "tip", "auto_end", "crash", "opmode_end", "crossed_center", "hive_contact", "intake", "drop"].includes(e.type)).map((e) => ({ t: round3(e.t), type: e.type })),
     };
   }

@@ -370,16 +370,30 @@ export class Size {
 // ------------------------------------------------------------------------------- java.lang
 
 export class JPrintStream {
+  /** Text printed with print() since the last newline. */
+  private pending = "";
   constructor(private readonly level: string) {}
+  private emit(text: string): void {
+    const lines = (this.pending + text).split("\n");
+    this.pending = lines.pop()!;
+    for (const l of lines) host().log(this.level, l);
+  }
   println(x: unknown = ""): void {
-    host().log(this.level, valueText(x));
+    this.emit(valueText(x) + "\n");
   }
   print(x: unknown): void {
-    host().log(this.level, valueText(x));
+    this.emit(valueText(x));
   }
   printf(fmt: string, ...a: unknown[]): JPrintStream {
-    host().log(this.level, format(fmt, ...a));
+    this.emit(format(fmt, ...a));
     return this;
+  }
+  format(fmt: string, ...a: unknown[]): JPrintStream {
+    return this.printf(fmt, ...a);
+  }
+  flush(): void {
+    if (this.pending) host().log(this.level, this.pending);
+    this.pending = "";
   }
 }
 
@@ -406,35 +420,48 @@ export class JThread {
   interrupt(): void {}
 }
 
-/** java.util.Random seeded deterministically (from the seed given, else the simulator's RNG). */
+/**
+ * java.util.Random, bit-exact: the same 48-bit linear congruential generator, so a seeded Random
+ * gives the same sequence as on the robot. Unseeded instances draw their seed from the
+ * simulator's RNG (deterministic per scenario seed).
+ */
 export class JRandom {
-  private s: number;
+  private static readonly MULT = 0x5deece66dn;
+  private static readonly MASK = (1n << 48n) - 1n;
+  private seed = 0n;
   private nextNextGaussian: number | null = null;
   constructor(seed?: number) {
-    this.s = seed === undefined ? Math.floor(host().random() * 2 ** 31) : seed | 0;
+    this.setSeed(seed === undefined ? Math.floor(host().random() * 2 ** 48) : seed);
   }
   setSeed(seed: number): void {
-    this.s = seed | 0;
+    this.seed = (BigInt.asIntN(64, BigInt(Math.trunc(seed))) ^ JRandom.MULT) & JRandom.MASK;
     this.nextNextGaussian = null;
   }
-  private next(): number {
-    // mulberry32
-    this.s = (this.s + 0x6d2b79f5) | 0;
-    let t = this.s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  /** Java's next(bits): a signed 32-bit int. */
+  private next(bits: number): number {
+    this.seed = (this.seed * JRandom.MULT + 0xbn) & JRandom.MASK;
+    return Number(BigInt.asIntN(32, this.seed >> BigInt(48 - bits)));
   }
   nextDouble(): number {
-    return this.next();
+    return ((this.next(26) >>> 0) * 134217728 + (this.next(27) >>> 0)) * 2 ** -53;
+  }
+  nextFloat(): number {
+    return Math.fround((this.next(24) >>> 0) / (1 << 24));
   }
   nextInt(bound?: number): number {
-    if (bound === undefined) return Math.floor(this.next() * 4294967296) | 0;
+    if (bound === undefined) return this.next(32);
     if (bound <= 0) throw new IllegalArgumentException("bound must be positive");
-    return Math.floor(this.next() * bound);
+    let r = this.next(31);
+    const m = bound - 1;
+    if ((bound & m) === 0) return Number((BigInt(bound) * BigInt(r)) >> 31n);
+    for (let u = r; u - (r = u % bound) + m > 2147483647 || u - r + m < 0; u = this.next(31));
+    return r;
+  }
+  nextLong(): number {
+    return Number(BigInt.asIntN(64, (BigInt(this.next(32)) << 32n) + BigInt(this.next(32))));
   }
   nextBoolean(): boolean {
-    return this.next() < 0.5;
+    return this.next(1) !== 0;
   }
   nextGaussian(): number {
     if (this.nextNextGaussian !== null) {
@@ -444,8 +471,8 @@ export class JRandom {
     }
     let v1, v2, s;
     do {
-      v1 = 2 * this.next() - 1;
-      v2 = 2 * this.next() - 1;
+      v1 = 2 * this.nextDouble() - 1;
+      v2 = 2 * this.nextDouble() - 1;
       s = v1 * v1 + v2 * v2;
     } while (s >= 1 || s === 0);
     const m = Math.sqrt((-2 * Math.log(s)) / s);

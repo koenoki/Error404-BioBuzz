@@ -6,7 +6,7 @@
  * hardware-frame values, setVelocity is in ticks/s, servo positions are scaled by scaleRange.
  * Every hub transaction charges the hub's bus time to the OpMode clock.
  */
-import { IllegalArgumentException, JEnum, ArrayList, Iterator_ } from "../translator/runtime.ts";
+import { IllegalArgumentException, RuntimeException, JEnum, ArrayList, Iterator_ } from "../translator/runtime.ts";
 import { host } from "./host.ts";
 import {
   encoderPosition,
@@ -28,23 +28,35 @@ function write(hub: Hub): void {
   host().charge(hub.transaction);
 }
 
-/** A read of a bulk-cacheable item (encoder position/velocity, digital input). */
-function bulkRead(hub: Hub, item: string): void {
-  if (hub.bulkMode === "OFF") return host().charge(hub.transaction);
-  if (hub.bulkMode === "AUTO") {
-    if (!hub.bulkValid || hub.bulkRead.has(item)) {
-      host().charge(hub.transaction);
-      hub.bulkRead.clear();
-      hub.bulkValid = true;
-    }
-    hub.bulkRead.add(item);
-    return;
-  }
-  // MANUAL: refreshed only by clearBulkCache()
-  if (!hub.bulkValid) {
+/**
+ * A read of a bulk-cacheable item (encoder position/velocity, digital input), as the SDK's
+ * LynxModule bulk caching does it. OFF: one transaction per read, live value. AUTO: one bulk
+ * read serves every item until an item is read a second time. MANUAL: values stay as of the last
+ * bulk read until clearBulkCache(). Cached reads return the values captured at the bulk read.
+ */
+function bulkRead(hub: Hub, item: string, live: () => number): number {
+  if (hub.bulkMode === "OFF") {
     host().charge(hub.transaction);
-    hub.bulkValid = true;
+    return live();
   }
+  if (hub.bulkMode === "AUTO") {
+    if (!hub.bulkValid || hub.bulkRead.has(item)) refreshBulk(hub);
+    hub.bulkRead.add(item);
+  } else if (!hub.bulkValid) refreshBulk(hub);
+  return hub.bulkSnapshot.get(item) ?? live();
+}
+
+function refreshBulk(hub: Hub): void {
+  host().charge(hub.transaction);
+  hub.bulkRead.clear();
+  hub.bulkSnapshot.clear();
+  for (const [, p] of host().devices()) {
+    if (p.kind === "motor" && p.hub === hub) {
+      hub.bulkSnapshot.set(`pos${p.port}`, encoderPosition(p));
+      hub.bulkSnapshot.set(`vel${p.port}`, p.velocityTps);
+    } else if (p.kind === "digital" && p.hub === hub) hub.bulkSnapshot.set(`dig${p.name}`, p.state ? 1 : 0);
+  }
+  hub.bulkValid = true;
 }
 
 function read(hub: Hub): void {
@@ -266,6 +278,8 @@ export class DcMotorImplEx extends DcMotorEx {
   setMode(mode: RunMode): void {
     const p = this.port;
     const m = mode.name() as MotorPort["mode"];
+    // LynxDcMotorController refuses RUN_TO_POSITION until a target position has been set
+    if (m === "RUN_TO_POSITION" && !p.targetPositionSet) throw new TargetPositionNotSetException();
     if (m === "STOP_AND_RESET_ENCODER") {
       p.encoderOffset = p.rawTicks;
       p.power = 0;
@@ -307,8 +321,7 @@ export class DcMotorImplEx extends DcMotorEx {
     return Math.abs(encoderPosition(p) - p.targetPosition) > p.targetTolerance;
   }
   getCurrentPosition(): number {
-    bulkRead(this.port.hub, `pos${this.port.port}`);
-    return encoderPosition(this.port) * this.sign();
+    return bulkRead(this.port.hub, `pos${this.port.port}`, () => encoderPosition(this.port)) * this.sign();
   }
   getPortNumber(): number {
     return this.port.port;
@@ -350,8 +363,7 @@ export class DcMotorImplEx extends DcMotorEx {
   }
   getVelocity(unit?: { fromDegrees(x: number): number } | null): number {
     const p = this.port;
-    bulkRead(p.hub, `vel${p.port}`);
-    const tps = p.velocityTps * this.sign();
+    const tps = bulkRead(p.hub, `vel${p.port}`, () => p.velocityTps) * this.sign();
     if (unit) return unit.fromDegrees((tps / p.ticksPerRev) * 360);
     return tps;
   }
@@ -398,6 +410,13 @@ export class DcMotorImplEx extends DcMotorEx {
   isOverCurrent(): boolean {
     read(this.port.hub);
     return this.port.currentAlert > 0 && this.port.current > this.port.currentAlert;
+  }
+}
+
+/** com.qualcomm.robotcore.exception.TargetPositionNotSetException */
+export class TargetPositionNotSetException extends RuntimeException {
+  constructor() {
+    super("Failed to enable motor. You must set a target position before switching to RUN_TO_POSITION mode");
   }
 }
 
@@ -498,8 +517,7 @@ export class DigitalChannelImpl extends DigitalChannel {
     super(port);
   }
   getState(): boolean {
-    bulkRead(this.port.hub, `dig${this.port.name}`);
-    return this.port.state;
+    return bulkRead(this.port.hub, `dig${this.port.name}`, () => (this.port.state ? 1 : 0)) === 1;
   }
   setState(s: boolean): void {
     if (this.port.mode === "OUTPUT") this.port.state = s;
@@ -870,7 +888,13 @@ export class Gamepad {
   guide = false;
   left_stick_button = false;
   right_stick_button = false;
+  /** Driver feedback has no effect in simulation. */
   rumble(..._a: unknown[]): void {}
+  rumbleBlips(_n: number): void {}
+  stopRumble(): void {}
+  isRumbling(): boolean {
+    return false;
+  }
   setLedColor(..._a: unknown[]): void {}
 }
 

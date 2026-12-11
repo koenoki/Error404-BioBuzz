@@ -77,6 +77,10 @@ export interface UClass {
   enumConstants: string[];
   typeParams: string[];
   annotations: Map<string, Node>;
+  /** Instance initializer blocks, in source order (run after super() in every constructor). */
+  instanceInits: Node[];
+  /** Interface methods with bodies (default methods). */
+  hasDefaults: boolean;
 }
 
 export interface StaticImport {
@@ -185,10 +189,11 @@ export class JavaProject {
       enumConstants: [],
       typeParams: [],
       annotations: annotations(n),
+      instanceInits: [],
+      hasDefaults: false,
     };
     const tps = n.childForFieldName("type_parameters");
     if (tps) for (const tp of named(tps)) c.typeParams.push(named(tp)[0]!.text);
-    if (!c.isStatic) this.errors.push(errAt(unit, n, `inner (non-static) class ${simple} is not supported; make it static`));
     this.classes.set(key, c);
     const body = n.childForFieldName("body")!;
     for (const m of named(body)) {
@@ -355,8 +360,7 @@ export class JavaProject {
             owner: c,
             typeParams,
           };
-          if (c.kind === "interface" && m.childForFieldName("body") && !method.isStatic)
-            this.errors.push(errAt(unit, m, `default methods in interfaces are not supported`));
+          if (c.kind === "interface" && m.childForFieldName("body") && !method.isStatic) c.hasDefaults = true;
           if (!c.methods.has(name)) c.methods.set(name, []);
           c.methods.get(name)!.push(method);
           break;
@@ -384,7 +388,7 @@ export class JavaProject {
         case ";":
           break;
         case "block":
-          this.errors.push(errAt(unit, m, `instance initializer blocks are not supported`));
+          c.instanceInits.push(m);
           break;
         default:
           if (m.type !== "comment") this.errors.push(errAt(unit, m, `unsupported class member: ${m.type}`));
@@ -414,26 +418,34 @@ export class JavaProject {
     return out;
   }
 
-  /** Methods named the same with different signatures anywhere get signature-mangled TS names. */
+  /**
+   * Methods named the same with different signatures anywhere get signature-mangled TS names,
+   * except in classes that inherit that name from an SDK class (init, loop, start...): those
+   * keep the plain name so they override the SDK method, and may have only one signature.
+   */
   private computeOverloads(): void {
     const sigs = new Map<string, Set<string>>();
+    const sig = (m: UMethod) => m.params.map((p) => erasure(p.type)).join(",");
     for (const c of this.classes.values()) {
       for (const [name, ms] of c.methods) {
         if (!sigs.has(name)) sigs.set(name, new Set());
-        for (const m of ms) sigs.get(name)!.add(m.params.map((p) => erasure(p.type)).join(","));
+        for (const m of ms) sigs.get(name)!.add(sig(m));
       }
     }
     for (const [name, s] of sigs) if (s.size > 1) this.overloaded.add(name);
     for (const c of this.classes.values()) {
       for (const ms of c.methods.values()) {
         for (const m of ms) {
-          if (this.overloaded.has(m.name)) {
-            if (this.apiHasMethod(c, m.name)) {
-              this.errors.push(errAt(c.unit, m.node, `overloading ${m.name}, which the SDK base class also defines, is not supported`));
-              continue;
-            }
-            m.tsName = `${m.name}$${m.params.map((p) => erasure(p.type)).join("$") || "0"}`;
+          if (!this.overloaded.has(m.name)) continue;
+          if (this.apiHasMethod(c, m.name)) {
+            // signatures of this name within c's own user-class hierarchy
+            const local = new Set<string>();
+            for (let k: UClass | undefined = c; k; k = k.superKey?.startsWith("u:") ? this.classes.get(k.superKey) : undefined)
+              for (const x of k.methods.get(m.name) ?? []) local.add(sig(x));
+            if (local.size > 1) this.errors.push(errAt(c.unit, m.node, `overloading ${m.name}, which the SDK base class also defines, is not supported`));
+            continue;
           }
+          m.tsName = `${m.name}$${m.params.map((p) => erasure(p.type)).join("$") || "0"}`;
         }
       }
       if (c.ctors.length > 1) for (const k of c.ctors) k.tsName = `$ctor$${k.params.map((p) => erasure(p.type)).join("$") || "0"}`;

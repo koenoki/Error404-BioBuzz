@@ -36,7 +36,7 @@ export interface Host {
   random(): number;
   /** Cost model, seconds. */
   readonly costs: CostModel;
-  /** Counts loop iterations (loop-rate metric). */
+  /** Counts main-loop iterations (loop-rate metric): opModeIsActive() calls, or loop() calls. */
   noteLoop?(): void;
 }
 
@@ -63,7 +63,6 @@ export function host(): Host {
 /** Called by translated code at the top of every loop body. */
 export function $loop(): void {
   const h = current!;
-  h.noteLoop?.();
   h.charge(h.costs.loop);
 }
 
