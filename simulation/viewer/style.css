@@ -1,0 +1,59 @@
+:root {
+  color-scheme: dark;
+  --surface-0: #111214;
+  --surface-1: #191919;
+  --surface-2: #24262a;
+  --border: #33363b;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --reference: #9c9c9c;
+  --red: #e5484d;
+  --blue: #3e83f7;
+  --good: #0aac23;
+  --critical: #eb6263;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface-0); color: var(--text-primary); display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+header select { max-width: 50vw; }
+select, button, .file { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; font: inherit; cursor: pointer; }
+.file input { display: none; }
+#meta { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+main { display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+.field-wrap { position: relative; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: 8px; }
+#field { flex: 1; width: 100%; min-height: 0; }
+.toggles { display: flex; gap: 14px; color: var(--text-secondary); padding-top: 4px; }
+aside { border-left: 1px solid var(--border); padding: 8px 12px; overflow: auto; }
+aside h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); margin: 14px 0 4px; }
+.clock { font-size: 28px; font-variant-numeric: tabular-nums; display: flex; gap: 10px; align-items: baseline; }
+#phase { font-size: 13px; color: var(--text-secondary); }
+.score { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.score .red { color: var(--red); } .score .blue { color: var(--blue); } .score .sep { color: var(--text-secondary); margin: 0 6px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
+dt { color: var(--text-secondary); } dd { margin: 0; font-variant-numeric: tabular-nums; }
+dd.bad { color: var(--critical); }
+pre { background: var(--surface-1); border: 1px solid var(--border); border-radius: 4px; padding: 6px; margin: 0; min-height: 60px; white-space: pre-wrap; font-size: 12px; }
+#events { list-style: none; padding: 0; margin: 0; font-variant-numeric: tabular-nums; }
+#events li { padding: 1px 4px; cursor: pointer; border-radius: 3px; display: flex; gap: 8px; }
+#events li:hover { background: var(--surface-2); }
+#events li.past { color: var(--text-secondary); }
+#events .t { width: 52px; text-align: right; color: var(--text-secondary); }
+footer { border-top: 1px solid var(--border); padding: 6px 12px 8px; }
+.transport { display: flex; gap: 10px; align-items: center; }
+#play { width: 40px; }
+.slider-wrap { position: relative; flex: 1; }
+#slider { width: 100%; }
+#markers { position: absolute; left: 0; right: 0; top: -4px; height: 6px; pointer-events: none; }
+#markers span { position: absolute; width: 2px; height: 6px; border-radius: 1px; }
+#time-label { width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
+.charts { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-top: 6px; }
+figure { margin: 0; position: relative; }
+figcaption { color: var(--text-secondary); font-size: 11px; display: inline; }
+.legend { display: inline-flex; gap: 10px; margin-left: 10px; font-size: 11px; color: var(--text-secondary); }
+.legend i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 4px; border-radius: 1px; }
+.legend i.dash { background: repeating-linear-gradient(90deg, var(--reference) 0 3px, transparent 3px 5px) !important; }
+figure canvas { width: 100%; height: 110px; display: block; }
+#tooltip { position: fixed; pointer-events: none; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; font-size: 12px; font-variant-numeric: tabular-nums; z-index: 10; }

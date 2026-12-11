@@ -1,0 +1,30 @@
+# Named start poses (field frame: +X toward the blue wall, +Y away from the audience, inches,
+# heading in degrees CCW from +X, or "aim:<alliance>" to face that alliance's raised CELL).
+# xIn: wall places the robot flush against its alliance wall (G304.C: must touch the perimeter).
+#
+# UNCONFIRMED: the team still has to tell us where each autonomous really starts. The field is
+# 180-degree rotationally symmetric, so a blue pose is the red pose with x and y negated.
+red-pos1:
+  description: red wall, audience half, aimed at the raised red CELL (assumed for AutonomousUseThisCode)
+  alliance: red
+  xIn: wall
+  yIn: -36
+  heading: aim:red
+blue-pos1:
+  description: mirror of red-pos1
+  alliance: blue
+  xIn: wall
+  yIn: 36
+  heading: aim:blue
+red-pos2:
+  description: red wall, between the red-wall FLOWER and the LOADING ZONE (assumed for AutonmousBioBuzzPosition2)
+  alliance: red
+  xIn: wall
+  yIn: 8
+  heading: aim:red
+blue-pos2:
+  description: mirror of red-pos2
+  alliance: blue
+  xIn: wall
+  yIn: -8
+  heading: aim:blue

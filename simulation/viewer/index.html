@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BIOBUZZ sim replay</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <strong>BIOBUZZ sim</strong>
+      <select id="replay-select" aria-label="Replay"></select>
+      <label class="file">Open file… <input id="file-input" type="file" accept=".gz,.json" /></label>
+      <span id="meta"></span>
+    </header>
+    <main>
+      <section class="field-wrap">
+        <canvas id="field" aria-label="Field, top view"></canvas>
+        <div class="toggles">
+          <label><input type="checkbox" id="opt-paths" checked /> shot paths</label>
+          <label><input type="checkbox" id="opt-trail" checked /> robot trail</label>
+          <label><input type="checkbox" id="opt-ghost" checked /> odometry ghost</label>
+          <label><input type="checkbox" id="opt-camera" checked /> camera view</label>
+        </div>
+      </section>
+      <aside>
+        <div class="clock"><span id="clock">–</span><span id="phase"></span></div>
+        <div class="score"><span class="red" id="score-red">0</span><span class="sep">:</span><span class="blue" id="score-blue">0</span></div>
+        <h3>Result</h3>
+        <dl id="result"></dl>
+        <h3>Telemetry</h3>
+        <pre id="telemetry"></pre>
+        <h3>Events</h3>
+        <ol id="events"></ol>
+      </aside>
+    </main>
+    <footer>
+      <div class="transport">
+        <button id="play" title="Play/pause (space)">▶</button>
+        <select id="speed" aria-label="Speed">
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+        <div class="slider-wrap">
+          <input id="slider" type="range" min="0" max="1" step="0.001" value="0" aria-label="Match time" />
+          <div id="markers"></div>
+        </div>
+        <span id="time-label">0.00 s</span>
+      </div>
+      <div class="charts">
+        <figure><figcaption>Flywheel speed (ticks/s)</figcaption><div class="legend" id="fly-legend"></div><canvas id="chart-fly"></canvas></figure>
+        <figure><figcaption>Battery (V)</figcaption><div class="legend"></div><canvas id="chart-batt"></canvas></figure>
+      </div>
+      <div id="tooltip" role="tooltip" hidden></div>
+    </footer>
+    <script type="module" src="./app.ts"></script>
+  </body>
+</html>
