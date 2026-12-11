@@ -127,3 +127,27 @@ export function pointInBox(p: V3, b: ReturnType<typeof cellBox>): boolean {
   const d = sub(p, b.center);
   return b.axes.every((ax, i) => Math.abs(dot(d, ax)) <= b.half[i]!);
 }
+
+/** Does the segment from p along unit direction dir, for length len, pass through the box (slab test)? */
+export function segmentHitsBox(p: V3, dir: V3, len: number, b: ReturnType<typeof cellBox>): boolean {
+  const d = sub(p, b.center);
+  let t0 = 0;
+  let t1 = len;
+  for (let i = 0; i < 3; i++) {
+    const ax = b.axes[i]!;
+    const o = dot(d, ax);
+    const v = dot(dir, ax);
+    const h = b.half[i]!;
+    if (Math.abs(v) < 1e-12) {
+      if (Math.abs(o) > h) return false;
+      continue;
+    }
+    let a = (-h - o) / v;
+    let c = (h - o) / v;
+    if (a > c) [a, c] = [c, a];
+    t0 = Math.max(t0, a);
+    t1 = Math.min(t1, c);
+    if (t0 > t1) return false;
+  }
+  return true;
+}

@@ -36,6 +36,31 @@ flywheel/battery charts. Keys: space = play/pause, arrows = step (shift = 1 s). 
 can also be dropped onto the page.
 
 `--robot` takes a config file or a name under `configs/robots` (`starter-bot`, `starter-bot.fitted`).
+`--tip` sets the HIVE tip threshold as the field staff calibrated it: `--tip "8 pollen"`,
+`--tip "3 nectar + 3 pollen"` (the default) or a mass in kg.
+
+### What a match scores and checks
+
+AUTO points follow the Competition Manual (10.5): LEAVE 3 (not touching any perimeter wall at the
+end of AUTO), PARK 5 (at least partly in our LOADING ZONE at the end of AUTO), and 20 per HIVE TIP
+completed before TELEOP starts (the 8 s transition counts). The run also reports start-rule
+problems (G304: own side, touching the wall, outside the LOADING ZONE, 18 in), controlling more
+than 4 elements (G407), and crossing the centre line in AUTO (G402 risk).
+
+### Pedro Pathing
+
+OpModes can use Pedro Pathing 3.0.0. The first run downloads its sources from Maven Central (once;
+pinned by SHA-256) into `libs/pedro/`, then translates them with the OpMode. A Pinpoint must be in
+the robot config (`tests/fixtures/robots/pinpoint-bot.yaml` shows one); `tests/java/pedro/PedroProbe.java`
+is a minimal example. Without network on the first run, OpModes that import Pedro do not translate.
+
+### Camera
+
+The webcam is simulated from geometry (no images): detections have the FTC SDK's pose and
+range/bearing, with latency, noise growing with distance, random dropouts, field-of-view, range,
+viewing-angle and minimum-size limits, occlusion by field structures and elements, and motion blur
+from turning or driving during the exposure (`exposureMs` in the camera config, default 10 ms).
+The CELL tags face down from about 50 in up, so they leave the image when the robot gets close.
 
 ## Calibration
 
@@ -58,4 +83,6 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
 - `src/calib/`: system identification: log reader, playback, fitter, sim-vs-real overlay, shots
 - `configs/robots/`: robot descriptions (`starter-bot.yaml`; fitted calibrations `*.fitted.yaml` extend them)
 - `viewer/`: browser replay viewer (served by `bun sim view`)
-- `tests/`: tests (`bun test`); `tests/java/equiv/` holds the Java equivalence cases
+- `src/libs/`: third-party Java libraries the simulator fetches and translates (Pedro Pathing)
+- `tests/`: tests (`bun test`); `tests/java/equiv/` holds the Java equivalence cases, `tests/java/pedro/`
+  and `tests/java/vision/` example OpModes

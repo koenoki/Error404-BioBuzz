@@ -6,7 +6,7 @@ import { loadRobotConfig } from "../src/robot/config.ts";
 import { defaultScenario, type StartPose } from "../src/sim/scenario.ts";
 import { setHost } from "../src/sdk/host.ts";
 import type { MotorPort } from "../src/sdk/ports.ts";
-import { cellFrame, crossesOpening, restTilt } from "../src/field/hive.ts";
+import { cellFrame, crossesOpening, restTilt, segmentHitsBox } from "../src/field/hive.ts";
 import { HIVE, m } from "../src/field/spec.ts";
 import { cameraPose, detectTags } from "../src/sensors/camera.ts";
 import { makeProjectile, stepProjectile } from "../src/mechanisms/projectile.ts";
@@ -166,6 +166,51 @@ describe("camera (fast mode)", () => {
     // behind the camera or facing away: not detected
     const away = { ...tag, normal: { x: 1, y: 0, z: 0 } };
     expect(detectTags(cam, port, cp, [away as any], { rangeNoise: 0, angleNoiseDeg: 0, dropout: 0, extraLatency: 0 }, new Rng(1), 0).length).toBe(0);
+  });
+
+  const quiet = { rangeNoise: 0, angleNoiseDeg: 0, dropout: 0, extraLatency: 0 };
+  const ahead = () => {
+    const cam = { ...robot.cameras![0]!, pitchDeg: 0, zIn: 0, exposureMs: 10 };
+    const tag = { id: 1, center: { x: 1, y: 0, z: 0 }, normal: { x: -1, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 }, right: { x: 0, y: -1, z: 0 } };
+    return { cam, tag: tag as any, cp: cameraPose(cam, -m(cam.xIn), 0, 0), port: { width: 640, height: 480 } as any };
+  };
+
+  test("motion blur: a fast turn loses the tag, a slow one keeps it", () => {
+    const { cam, tag, cp, port } = ahead();
+    const seen = (yawRate: number) => {
+      const rng = new Rng(3);
+      let n = 0;
+      for (let i = 0; i < 200; i++) n += detectTags(cam, port, cp, [tag], quiet, rng, 0, { vx: 0, vy: 0, yawRate }).length;
+      return n / 200;
+    };
+    expect(seen(0)).toBe(1);
+    // a 3.25 in tag at 1 m is ~51 px wide; smear = 622 px/rad * yawRate * 10 ms
+    expect(seen(0.3)).toBe(1); // 1.9 px
+    expect(seen(4)).toBeLessThan(0.1); // 25 px, half the tag: nearly always lost
+    expect(seen(5)).toBe(0); // 31 px: never decodes
+    const mid = seen(2.2);
+    expect(mid).toBeGreaterThan(0.05);
+    expect(mid).toBeLessThan(0.95);
+    // a shorter exposure tolerates the fast turn
+    const fast = { ...cam, exposureMs: 2 };
+    expect(detectTags(fast, port, cp, [tag], quiet, new Rng(1), 0, { vx: 0, vy: 0, yawRate: 5 }).length).toBe(1);
+  });
+
+  test("occlusion: a blocked corner hides the tag", () => {
+    const { cam, tag, cp, port } = ahead();
+    let calls = 0;
+    expect(detectTags(cam, port, cp, [tag], quiet, new Rng(1), 0, undefined, () => (calls++, false)).length).toBe(1);
+    expect(calls).toBe(5); // centre + 4 corners
+    let k = 0;
+    expect(detectTags(cam, port, cp, [tag], quiet, new Rng(1), 0, undefined, () => ++k === 3).length).toBe(0);
+  });
+
+  test("segment vs cell box", () => {
+    const b = { center: { x: 0, y: 0, z: 0 }, axes: [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }] as any, half: [1, 1, 1] as [number, number, number] };
+    expect(segmentHitsBox({ x: -5, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, 10, b)).toBe(true);
+    expect(segmentHitsBox({ x: -5, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, 3.9, b)).toBe(false); // stops short
+    expect(segmentHitsBox({ x: -5, y: 1.5, z: 0 }, { x: 1, y: 0, z: 0 }, 10, b)).toBe(false); // passes beside
+    expect(segmentHitsBox({ x: 5, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, 10, b)).toBe(false); // pointing away
   });
 });
 

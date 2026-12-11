@@ -19,7 +19,7 @@ import { basename, join, relative, resolve } from "node:path";
 import { compileOpMode, runMatch, SIM_ROOT, TEAMCODE_ROOT, TranslationFailed } from "./sim/run.ts";
 import { translate } from "./translator/translate.ts";
 import { loadRobotConfig } from "./robot/config.ts";
-import { defaultScenario } from "./sim/scenario.ts";
+import { defaultScenario, parseTipThreshold } from "./sim/scenario.ts";
 import { defaultStartFor, loadStarts, resolveStart } from "./sim/starts.ts";
 import { slug, writeReplay } from "./replay/io.ts";
 import { robotPath } from "./cli/sysid.ts";
@@ -74,8 +74,9 @@ export function resolveOpMode(spec: string): { fqn: string; roots: string[] } {
     const roots = root === TEAMCODE_ROOT ? [TEAMCODE_ROOT] : [root, TEAMCODE_ROOT];
     return { fqn, roots };
   }
-  if (spec.includes(".")) return { fqn: spec, roots: [TEAMCODE_ROOT] };
+  // a class name, a name as `bun sim list` prints it (camera.AprilTagWebcamExample), or a full name
   const matches = listOpModes().filter((o) => o.fqn.endsWith("." + spec) || o.fqn === spec);
+  if (matches.length === 0 && spec.includes(".")) return { fqn: spec, roots: [TEAMCODE_ROOT] };
   if (matches.length === 0) die(`no OpMode named ${spec} in TeamCode (see: bun sim list)`);
   if (matches.length > 1) die(`${spec} is ambiguous: ${matches.map((m) => m.fqn).join(", ")}`);
   return { fqn: matches[0]!.fqn, roots: [TEAMCODE_ROOT] };
@@ -117,9 +118,10 @@ async function cmdRun(args: string[]): Promise<void> {
       json: { type: "boolean", default: false },
       dt: { type: "string" },
       "init-wait": { type: "string" },
+      tip: { type: "string" },
     },
   });
-  if (!positionals[0]) die("usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--out file] [--json]");
+  if (!positionals[0]) die('usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--tip "8 pollen"|kg] [--out file] [--json]');
   const { fqn, roots } = resolveOpMode(positionals[0]);
   const robot = loadRobotConfig(robotPath(values.robot));
   const startName = values.start ?? defaultStartFor(fqn) ?? "red-pos1";
@@ -127,6 +129,13 @@ async function cmdRun(args: string[]): Promise<void> {
   const seed = Number(values.seed);
   const scenario = { ...defaultScenario(start, seed), id: `${startName}-s${seed}` };
   if (values["init-wait"]) scenario.initWaitS = Number(values["init-wait"]);
+  if (values.tip) {
+    try {
+      scenario.tipMassKg = parseTipThreshold(values.tip);
+    } catch (e) {
+      die((e as Error).message);
+    }
+  }
   let op;
   try {
     op = await compileOpMode(fqn, roots);

@@ -15,10 +15,10 @@ import { encoderPosition, newHub, newMotorPort, newServoPort, type CameraPort, t
 import { OpModeStopped, VirtualFiles, type CostModel, type Host, type TelemetryFrame } from "../sdk/host.ts";
 import { Launcher, stepServo } from "../mechanisms/launcher.ts";
 import { makeProjectile, stepProjectile, type Projectile } from "../mechanisms/projectile.ts";
-import { cellBox, cellFrame, crossesOpening, hivePivot, pointInBox, restTilt, type CellFrame } from "../field/hive.ts";
+import { cellBox, cellFrame, crossesOpening, hivePivot, pointInBox, restTilt, segmentHitsBox, type CellFrame } from "../field/hive.ts";
 import { ELEMENT, FIELD, FLOWER, HIVE, POINTS, ROBOT_RULES, ZONES, flowerAxis, m, type Alliance, type CellSide, type ElementKind } from "../field/spec.ts";
-import { footprint, polyOverlapsRect, quatYaw, wrapAngle, type V3 } from "../field/geometry.ts";
-import { cameraPose, detectTags, type CameraNoise } from "../sensors/camera.ts";
+import { footprint, polyOverlapsRect, quatYaw, sub, wrapAngle, type V3 } from "../field/geometry.ts";
+import { cameraPose, detectTags, type CameraNoise, type LineBlocked } from "../sensors/camera.ts";
 import { Rng } from "./rng.ts";
 import type { Scenario } from "./scenario.ts";
 import type { Replay, ReplayEvent, SceneObject, ShotRecord, Track } from "../replay/format.ts";
@@ -644,8 +644,11 @@ export class Simulation implements Host {
     if (now < cam.nextFrame) return;
     cam.nextFrame = now + port.framePeriod;
     const cp = cameraPose(cam.cfg, x, y, yaw);
-    const tags = (["red", "blue"] as Alliance[]).flatMap((a) => (["audience", "far"] as CellSide[]).flatMap((sd) => cellFrame(a, sd, this.hives[a].tilt).tags));
-    const dets = detectTags(cam.cfg, port, cp, tags, this.camNoise, this.rngSensors, now);
+    const frames = (["red", "blue"] as Alliance[]).flatMap((a) => (["audience", "far"] as CellSide[]).map((sd) => cellFrame(a, sd, this.hives[a].tilt)));
+    const tags = frames.flatMap((f) => f.tags);
+    const v = this.robotBody.linvel();
+    const motion = { vx: v.x, vy: v.y, yawRate: this.robotBody.angvel().z };
+    const dets = detectTags(cam.cfg, port, cp, tags, this.camNoise, this.rngSensors, now, motion, this.lineBlocker(frames.map(cellBox)));
     cam.pending.push({ publishAt: now + cam.cfg.latencyMs / 1000 + this.camNoise.extraLatency, dets, t: now });
     if (this.opts.record && this.camFrames.length < 5000)
       this.camFrames.push({
@@ -657,6 +660,30 @@ export class Simulation implements Host {
         height: port.height,
         hfovDeg: (2 * Math.atan(cam.cfg.width / 2 / cam.cfg.fx) * 180) / Math.PI,
       });
+  }
+
+  /**
+   * Line-of-sight test for the camera: field structures and elements (Rapier colliders, not the
+   * robot itself) and the HIVE cells (boxes; a tag's own cell does not hide it).
+   */
+  private lineBlocker(boxes: ReturnType<typeof cellBox>[]): LineBlocked {
+    const robot = this.robotBody;
+    return (from, to, tag) => {
+      const d = sub(to, from);
+      const len = Math.hypot(d.x, d.y, d.z);
+      if (len < 1e-6) return false;
+      const dir = { x: d.x / len, y: d.y / len, z: d.z / len };
+      const reach = len - 0.01; // stop short of the tag's own surface
+      const hit = this.physics.world.castRay(new RAPIER.Ray(from, dir), reach, true, undefined, undefined, undefined, robot);
+      if (hit) return true;
+      // a point just behind the tag face lies in the tag's own cell
+      const behind = { x: tag.center.x - tag.normal.x * 0.02, y: tag.center.y - tag.normal.y * 0.02, z: tag.center.z - tag.normal.z * 0.02 };
+      for (const b of boxes) {
+        if (pointInBox(behind, b)) continue;
+        if (segmentHitsBox(from, dir, reach, b)) return true;
+      }
+      return false;
+    };
   }
 
   // =============================================================================== mechanisms
@@ -837,6 +864,41 @@ export class Simulation implements Host {
   }
 
   // =============================================================================== hive
+
+  /**
+   * Test support: puts new elements straight into an alliance's up-facing cell (as if launched in)
+   * or into the robot, so scoring and rule checks can be tested without depending on aim.
+   */
+  testInsert(kind: ElementKind, n: number, where: { cell: Alliance } | { field: { xIn: number; yIn: number } } | "robot"): void {
+    for (let k = 0; k < n; k++) {
+      if (typeof where === "object" && "field" in where) {
+        const el = this.newElement(kind, "field");
+        el.body = this.physics.addBall(el.id, kind, m(where.field.xIn), m(where.field.yIn), (ELEMENT[kind].diaIn / 2) * 0.0254).body;
+        continue;
+      }
+      const el = this.newElement(kind, where === "robot" ? "held" : "cell");
+      if (where === "robot") el.holder = this.launchers.find((l) => l.cfg.element === kind)?.cfg.name ?? "storage";
+      else el.cell = { alliance: where.cell, side: this.hives[where.cell].upCell };
+    }
+  }
+
+  /** Test support: elements the robot holds now. */
+  testHeld(): number {
+    return this.heldCount();
+  }
+
+  /** Test support: runs the field (not the robot code) up to a match time, e.g. into the transition. */
+  testRunTo(matchS: number): void {
+    const t = this.tStart + matchS;
+    if (this.tCode < t) this.tCode = t;
+    this.advance(t);
+  }
+
+  /** Which cell of an alliance's hive faces up, and whether it is tipping now. */
+  hiveState(a: Alliance): { upCell: CellSide; tipping: boolean; tips: number } {
+    const hv = this.hives[a];
+    return { upCell: hv.upCell, tipping: hv.tipping !== null, tips: hv.tips.length };
+  }
 
   cellMass(a: Alliance, side: CellSide): number {
     let kg = 0;

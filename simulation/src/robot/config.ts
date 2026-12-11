@@ -92,6 +92,8 @@ export interface CameraConfig {
   maxViewAngleDeg: number;
   /** Minimum tag size in pixels to decode. */
   minTagPx: number;
+  /** Exposure time (ms): image smear while turning or driving makes tags fail to decode. Default 10. */
+  exposureMs?: number;
 }
 
 export interface PinpointConfig extends DeviceRef {

@@ -221,7 +221,10 @@ Full training runs and performance measurements happen on the team's dev laptop.
 - Anything outside the subset, and any API call the simulated SDK does not implement, is an error
   (enforces R-C4).
 - Pedro Pathing is translated with the same tool; parts that don't translate cleanly are ported by
-  hand.
+  hand. *As built (Phase 3):* nothing is hand-ported. The simulator fetches the Pedro Pathing
+  3.0.0 sources TeamCode builds against from Maven Central on first use (SHA-256 pinned), and
+  applies seven small source patches that rewrite `stream()` code as loops (`src/libs/pedro.ts`).
+  The result is unpacked to `simulation/libs/pedro/` (not committed) and translated like TeamCode.
 - Equivalence tests: a suite of Java snippets with expected outputs, run through the translator.
 - The final Java still has to compile for the robot; this is checked in the team's Android Studio
   build (or CI later). The simulation system itself needs no JDK.
@@ -302,6 +305,8 @@ are not doing, so neither is adopted as a base. They are mined for parts (with a
 - Simulated SDK fidelity: wrong device behavior (e.g. hub velocity PIDF, motor direction) breaks
   sim-to-real transfer. Covered by Phase 2 calibration and per-device tests.
 - Pedro Pathing may need partial hand-porting if it uses Java features outside the subset.
+  (Resolved in Phase 3: the translator grew anonymous classes, method references and generic
+  member types instead; a Pedro version bump needs its patches re-checked, see `src/libs/pedro.ts`.)
 - Current autos are open-loop and time-based; they will be sensitive to battery and friction
   randomization. Expect the optimization to push toward closed-loop control (odometry + Pedro Pathing
   + AprilTag pose correction).

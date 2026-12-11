@@ -1,7 +1,7 @@
 /**
  * Simulated webcam, fast mode (R-V3): AprilTag detections computed from geometry, with range,
- * view-angle, image-bounds and pixel-size limits, pose noise growing with distance, dropouts and
- * latency. Detections are reported in the FTC SDK's conventions (AprilTagPoseFtc: x right,
+ * view-angle, image-bounds and pixel-size limits, occlusion, motion blur, pose noise growing with
+ * distance, dropouts and latency. Detections are reported in the FTC SDK's conventions (AprilTagPoseFtc: x right,
  * y forward, z up from the camera, inches; bearing/elevation/yaw/pitch/roll in degrees).
  */
 import type { CameraConfig } from "../robot/config.ts";
@@ -21,6 +21,16 @@ export interface CameraNoise {
   /** Extra latency (s). */
   extraLatency: number;
 }
+
+/** Camera motion during the exposure (world frame, m/s and rad/s). */
+export interface CamMotion {
+  vx: number;
+  vy: number;
+  yawRate: number;
+}
+
+/** True if something blocks the straight line between two points (the field supplies this). */
+export type LineBlocked = (from: V3, to: V3, tag: TagPose) => boolean;
 
 export interface CamPose {
   pos: V3;
@@ -61,7 +71,17 @@ function toCam(cp: CamPose, p: V3): V3 {
 }
 
 /** Computes the detections a frame taken now would produce. */
-export function detectTags(c: CameraConfig, port: CameraPort, cp: CamPose, tags: TagPose[], noise: CameraNoise, rng: Rng, t: number): CameraDetection[] {
+export function detectTags(
+  c: CameraConfig,
+  port: CameraPort,
+  cp: CamPose,
+  tags: TagPose[],
+  noise: CameraNoise,
+  rng: Rng,
+  t: number,
+  motion: CamMotion = { vx: 0, vy: 0, yawRate: 0 },
+  blocked: LineBlocked | null = null,
+): CameraDetection[] {
   const sx = port.width / c.width;
   const sy = port.height / c.height;
   const fx = c.fx * sx;
@@ -83,6 +103,7 @@ export function detectTags(c: CameraConfig, port: CameraPort, cp: CamPose, tags:
     if (facing < cosView) continue;
     // project the corners
     const corners: [number, number][] = [];
+    const worldCorners: V3[] = [];
     let inside = true;
     for (const [a, b] of [
       [-1, -1],
@@ -95,6 +116,7 @@ export function detectTags(c: CameraConfig, port: CameraPort, cp: CamPose, tags:
         y: tag.center.y + (a * tag.right.y + b * tag.up.y) * half,
         z: tag.center.z + (a * tag.right.z + b * tag.up.z) * half,
       };
+      worldCorners.push(wc);
       const q = toCam(cp, wc);
       if (q.z <= 0.01) {
         inside = false;
@@ -108,9 +130,13 @@ export function detectTags(c: CameraConfig, port: CameraPort, cp: CamPose, tags:
     if (!inside) continue;
     const side = Math.max(...corners.map((p, i) => Math.hypot(p[0] - corners[(i + 1) % 4]![0], p[1] - corners[(i + 1) % 4]![1])));
     if (side < c.minTagPx) continue;
-    if (rng.next() < noise.dropout) continue;
-    // pose noise: grows with range^2, and with obliquity
-    const sigma = noise.rangeNoise * dist * dist * (1 + (1 - facing) * 2);
+    // occlusion: the decoder needs the whole tag, so every corner (and the centre) must be in view
+    if (blocked && [tag.center, ...worldCorners].some((p) => blocked(cp.pos, p, tag))) continue;
+    // motion blur: pixels the tag smears across during the exposure, relative to its size
+    const blur = blurPx(c, fx, pc, motion, cp) / side;
+    if (blur > 0.5 || rng.next() < Math.max(noise.dropout, (blur - 0.15) / 0.35)) continue;
+    // pose noise: grows with range^2, with obliquity and with blur
+    const sigma = noise.rangeNoise * dist * dist * (1 + (1 - facing) * 2) * (1 + 4 * blur);
     const nx = pc.x * (1 + rng.gauss() * sigma);
     const ny = pc.y * (1 + rng.gauss() * sigma);
     const nz = pc.z * (1 + rng.gauss() * sigma);
@@ -149,6 +175,20 @@ export function detectTags(c: CameraConfig, port: CameraPort, cp: CamPose, tags:
     });
   }
   return out;
+}
+
+/**
+ * Smear (px) of a point at camera coordinates pc during the exposure: turning sweeps the image by
+ * fx * yawRate * T; driving moves a point at depth z by fx * v_lateral / z * T.
+ */
+export function blurPx(c: CameraConfig, fx: number, pc: V3, motion: CamMotion, cp: CamPose): number {
+  const T = (c.exposureMs ?? 10) / 1000;
+  const vLat = motion.vx * cp.right.x + motion.vy * cp.right.y; // velocity across the image
+  const vFwd = motion.vx * cp.fwd.x + motion.vy * cp.fwd.y;
+  const turn = fx * Math.abs(motion.yawRate);
+  const slide = (fx * Math.abs(vLat)) / Math.max(pc.z, 0.05);
+  const zoom = (fx * Math.abs(vFwd) * Math.hypot(pc.x, pc.y)) / Math.max(pc.z * pc.z, 0.0025);
+  return (turn + slide + zoom) * T;
 }
 
 function toCamDirVec(cp: CamPose, d: V3): V3 {
