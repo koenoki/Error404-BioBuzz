@@ -195,10 +195,12 @@ export function fstr(x: number): string {
 }
 
 /**
- * Static type of a value being converted to a string. "Object:double"/"Object:float" mark objects
- * (collections, maps) whose numeric contents are Double/Float, so 9.0 prints as "9.0".
+ * Static type of a value being converted to a string. "Object:<fmt>" marks objects (collections,
+ * maps) whose numeric contents are Double/Float, so 9.0 prints as "9.0": <fmt> is "double" or
+ * "float" for every number inside, or "<key>|<value>" for maps (each part "double", "float" or "").
  */
-export type JTypeTag = "int" | "long" | "short" | "byte" | "double" | "float" | "char" | "boolean" | "String" | "Object" | "Object:double" | "Object:float";
+export type JTypeTag = "int" | "long" | "short" | "byte" | "double" | "float" | "char" | "boolean" | "String" | "Object" | `Object:${string}`;
+type NumFmt = "double" | "float" | null;
 
 /** String conversion of a value whose static Java type is `t` (for `+` concatenation). */
 export function str(x: unknown, t: JTypeTag = "Object"): string {
@@ -217,12 +219,8 @@ export function str(x: unknown, t: JTypeTag = "Object"): string {
       return String(x);
     case "boolean":
       return x ? "true" : "false";
-    case "Object:double":
-      return objToString(x, "double");
-    case "Object:float":
-      return objToString(x, "float");
     default:
-      return objToString(x);
+      return t.startsWith("Object:") ? objToString(x, t.slice(7)) : objToString(x);
   }
 }
 
@@ -232,12 +230,24 @@ export function withTag(x: unknown, tag: JTypeTag): unknown {
   return { toString: () => str(x, tag) };
 }
 
-/** Numeric format of numbers nested inside the object being printed (set by Object:double tags). */
-let nestedNum: "double" | "float" | null = null;
+/** Numeric format of numbers nested inside the object being printed (set by Object:<fmt> tags). */
+let nestedNum: string | null = null;
 
-export function objToString(x: unknown, num: "double" | "float" | null = nestedNum): string {
+const asFmt = (s: string): NumFmt => (s === "double" || s === "float" ? s : null);
+/** Format for map keys / values (and for elements of anything else) under a nested format. */
+export function keyFmt(): NumFmt {
+  return nestedNum === null ? null : asFmt(nestedNum.includes("|") ? nestedNum.split("|")[0]! : nestedNum);
+}
+export function valFmt(): NumFmt {
+  return nestedNum === null ? null : asFmt(nestedNum.includes("|") ? nestedNum.split("|")[1]! : nestedNum);
+}
+
+export function objToString(x: unknown, num: string | null = nestedNum): string {
   if (x === null || x === undefined) return "null";
-  if (typeof x === "number") return num === "double" ? dstr(x) : num === "float" ? fstr(x) : Number.isInteger(x) ? String(x) : dstr(x);
+  if (typeof x === "number") {
+    const f = num === null ? null : asFmt(num.includes("|") ? num.split("|")[1]! : num);
+    return f === "double" ? dstr(x) : f === "float" ? fstr(x) : Number.isInteger(x) ? String(x) : dstr(x);
+  }
   if (num !== nestedNum && typeof x === "object") {
     const saved = nestedNum;
     nestedNum = num;
@@ -250,6 +260,11 @@ export function objToString(x: unknown, num: "double" | "float" | null = nestedN
   if (typeof x === "boolean") return x ? "true" : "false";
   if (typeof x === "string") return x;
   return String(x);
+}
+
+/** A map's "k=v": keys and values printed with their own numeric formats. */
+function entryString(k: unknown, v: unknown): string {
+  return `${objToString(k, keyFmt())}=${objToString(v, valFmt())}`;
 }
 
 /** A boxed double/float/char/long, used when a primitive is passed where Java expects Object. */
@@ -594,8 +609,20 @@ export class ArrayList<T> {
   iterator(): Iterator_<T> {
     return new Iterator_(this.a);
   }
-  forEach(f: (x: T) => void): void {
-    for (const x of [...this.a]) f(x);
+  forEach(f: unknown): void {
+    const fn = fnOf(f, "accept");
+    for (const x of [...this.a]) fn(x);
+  }
+  equals(o: unknown): boolean {
+    if (o === this) return true;
+    if (!(o instanceof ArrayList) || o.size() !== this.a.length) return false;
+    const b = o.toArray();
+    return this.a.every((x, i) => objEquals(x, b[i]));
+  }
+  hashCode(): number {
+    let h = 1;
+    for (const x of this.a) h = (Math.imul(31, h) + objHash(x)) | 0;
+    return h;
   }
   stream(): never {
     throw new UnsupportedOperationException("streams are not supported in the simulator");
@@ -629,11 +656,37 @@ export const Arrays = {
   asList<T>(...xs: T[]): ArrayList<T> {
     return new FixedSizeList(xs);
   },
+  /** Copy with the new length: truncated, or padded with the element type's default (pass it for non-numeric arrays). */
+  copyOf<T>(a: T[], n: number, fill: unknown = 0): T[] {
+    if (n < 0) throw new RuntimeException("NegativeArraySizeException: " + n);
+    const out = a.slice(0, n);
+    while (out.length < n) out.push((a.length && typeof a[0] !== "number" ? null : fill) as T);
+    return out;
+  },
+  copyOfRange<T>(a: T[], from: number, to: number): T[] {
+    if (from < 0 || from > a.length) throw new ArrayIndexOutOfBoundsException(`Index ${from} out of bounds for length ${a.length}`);
+    if (from > to) throw new IllegalArgumentException(`${from} > ${to}`);
+    const out = a.slice(from, to);
+    while (out.length < to - from) out.push((a.length && typeof a[0] !== "number" ? null : 0) as T);
+    return out;
+  },
+  equals(a: unknown[] | null, b: unknown[] | null): boolean {
+    if (a === b) return true;
+    if (a === null || b === null || a.length !== b.length) return false;
+    return a.every((x, i) => objEquals(x, b[i]));
+  },
+  hashCode(a: unknown[] | null): number {
+    if (a === null) return 0;
+    let h = 1;
+    for (const x of a) h = (Math.imul(31, h) + objHash(x)) | 0;
+    return h;
+  },
   fill<T>(a: T[], v: T): void {
     a.fill(v);
   },
-  toString(a: unknown[] | null): string {
-    return a === null ? "null" : "[" + a.map((x) => objToString(x)).join(", ") + "]";
+  /** `num` is the element format of double[]/float[] arrays (passed by the translator). */
+  toString(a: unknown[] | null, num: string | null = null): string {
+    return a === null ? "null" : "[" + a.map((x) => objToString(x, num)).join(", ") + "]";
   },
   sort(a: number[]): void {
     a.sort((x, y) => x - y);
@@ -646,6 +699,9 @@ export const Collections = {
   },
   unmodifiableList<T>(l: ArrayList<T>): ArrayList<T> {
     return new ImmutableList<T>(l.toArray());
+  },
+  singletonList<T>(x: T): ArrayList<T> {
+    return new ImmutableList<T>([x]);
   },
 };
 
@@ -690,7 +746,360 @@ export class HashMap<K, V> {
   values(): ArrayList<V> {
     return new ArrayList([...this.m.values()]);
   }
+  entrySet(): ArrayList<MapEntry<K, V>> {
+    return new ArrayList([...this.m].map(([k, v]) => new MapEntry(k as K, v)));
+  }
+  putIfAbsent(k: K, v: V): V | null {
+    const old = this.get(k);
+    if (old === null) this.put(k, v);
+    return old;
+  }
+  computeIfAbsent(k: K, f: unknown): V | null {
+    const old = this.get(k);
+    if (old !== null) return old;
+    const v = fnOf(f, "apply")(k) as V | null;
+    if (v !== null && v !== undefined) this.put(k, v);
+    return v ?? null;
+  }
+  forEach(f: unknown): void {
+    const fn = fnOf(f, "accept");
+    for (const [k, v] of [...this.m]) fn(k, v);
+  }
+  toString(): string {
+    return "{" + [...this.m].map(([k, v]) => entryString(k, v)).join(", ") + "}";
+  }
 }
+
+/** java.util.Map.Entry (an immutable snapshot, like TreeMap's entries). */
+export class MapEntry<K, V> {
+  constructor(
+    private readonly k: K,
+    private readonly v: V,
+  ) {}
+  getKey(): K {
+    return this.k;
+  }
+  getValue(): V {
+    return this.v;
+  }
+  equals(o: unknown): boolean {
+    return o instanceof MapEntry && objEquals(this.k, o.k) && objEquals(this.v, o.v);
+  }
+  hashCode(): number {
+    return objHash(this.k) ^ objHash(this.v);
+  }
+  toString(): string {
+    return entryString(this.k, this.v);
+  }
+}
+
+/**
+ * java.util.TreeMap / NavigableMap: keys kept sorted (natural order or a Comparator). A sorted
+ * array with binary search: the maps autonomous code builds are small.
+ */
+export class TreeMap<K, V> {
+  private ks: K[] = [];
+  private vs: V[] = [];
+  private cmp: (a: K, b: K) => number = naturalCompare;
+  constructor(c?: unknown) {
+    this.$ctor(c);
+  }
+  /** Constructor call from translated subclasses: super() or super(comparator). */
+  $ctor(c?: unknown): this {
+    if (c !== undefined && c !== null) this.cmp = fnOf(c, "compare") as (a: K, b: K) => number;
+    return this;
+  }
+  /** Index of the first key >= k (and whether it is equal). */
+  private find(k: K): [number, boolean] {
+    if (k === null || k === undefined) throw new NullPointerException("TreeMap key is null");
+    let lo = 0;
+    let hi = this.ks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.cmp(this.ks[mid]!, k) < 0) lo = mid + 1;
+      else hi = mid;
+    }
+    return [lo, lo < this.ks.length && this.cmp(this.ks[lo]!, k) === 0];
+  }
+  private entry(i: number): MapEntry<K, V> | null {
+    return i >= 0 && i < this.ks.length ? new MapEntry(this.ks[i]!, this.vs[i]!) : null;
+  }
+  private key(i: number): K | null {
+    return i >= 0 && i < this.ks.length ? this.ks[i]! : null;
+  }
+  put(k: K, v: V): V | null {
+    const key = unbox(k) as K;
+    const [i, hit] = this.find(key);
+    if (hit) {
+      const old = this.vs[i]!;
+      this.vs[i] = v;
+      return old;
+    }
+    this.ks.splice(i, 0, key);
+    this.vs.splice(i, 0, v);
+    return null;
+  }
+  get(k: K): V | null {
+    const [i, hit] = this.find(unbox(k) as K);
+    return hit ? this.vs[i]! : null;
+  }
+  getOrDefault(k: K, d: V): V {
+    const [i, hit] = this.find(unbox(k) as K);
+    return hit ? this.vs[i]! : d;
+  }
+  containsKey(k: K): boolean {
+    return this.find(unbox(k) as K)[1];
+  }
+  remove(k: K): V | null {
+    const [i, hit] = this.find(unbox(k) as K);
+    if (!hit) return null;
+    const old = this.vs[i]!;
+    this.ks.splice(i, 1);
+    this.vs.splice(i, 1);
+    return old;
+  }
+  size(): number {
+    return this.ks.length;
+  }
+  isEmpty(): boolean {
+    return this.ks.length === 0;
+  }
+  clear(): void {
+    this.ks = [];
+    this.vs = [];
+  }
+  keySet(): ArrayList<K> {
+    return new ArrayList([...this.ks]);
+  }
+  values(): ArrayList<V> {
+    return new ArrayList([...this.vs]);
+  }
+  entrySet(): ArrayList<MapEntry<K, V>> {
+    return new ArrayList(this.ks.map((k, i) => new MapEntry(k, this.vs[i]!)));
+  }
+  firstKey(): K {
+    if (!this.ks.length) throw new RuntimeException("NoSuchElementException");
+    return this.ks[0]!;
+  }
+  lastKey(): K {
+    if (!this.ks.length) throw new RuntimeException("NoSuchElementException");
+    return this.ks[this.ks.length - 1]!;
+  }
+  firstEntry(): MapEntry<K, V> | null {
+    return this.entry(0);
+  }
+  lastEntry(): MapEntry<K, V> | null {
+    return this.entry(this.ks.length - 1);
+  }
+  /** Greatest key <= k. */
+  floorEntry(k: K): MapEntry<K, V> | null {
+    const [i, hit] = this.find(unbox(k) as K);
+    return this.entry(hit ? i : i - 1);
+  }
+  floorKey(k: K): K | null {
+    const [i, hit] = this.find(unbox(k) as K);
+    return this.key(hit ? i : i - 1);
+  }
+  /** Least key >= k. */
+  ceilingEntry(k: K): MapEntry<K, V> | null {
+    return this.entry(this.find(unbox(k) as K)[0]);
+  }
+  ceilingKey(k: K): K | null {
+    return this.key(this.find(unbox(k) as K)[0]);
+  }
+  /** Greatest key < k. */
+  lowerEntry(k: K): MapEntry<K, V> | null {
+    return this.entry(this.find(unbox(k) as K)[0] - 1);
+  }
+  lowerKey(k: K): K | null {
+    return this.key(this.find(unbox(k) as K)[0] - 1);
+  }
+  /** Least key > k. */
+  higherEntry(k: K): MapEntry<K, V> | null {
+    const [i, hit] = this.find(unbox(k) as K);
+    return this.entry(hit ? i + 1 : i);
+  }
+  higherKey(k: K): K | null {
+    const [i, hit] = this.find(unbox(k) as K);
+    return this.key(hit ? i + 1 : i);
+  }
+  forEach(f: unknown): void {
+    const fn = fnOf(f, "accept");
+    for (let i = 0; i < this.ks.length; i++) fn(this.ks[i], this.vs[i]);
+  }
+  toString(): string {
+    return "{" + this.ks.map((k, i) => entryString(k, this.vs[i])).join(", ") + "}";
+  }
+}
+
+/** java.util.ArrayDeque / Deque / Queue. */
+export class ArrayDeque<T> {
+  private a: T[];
+  constructor(init?: number | Iterable<T>) {
+    this.a = typeof init === "number" || init === undefined ? [] : [...init];
+  }
+  private nonNull(x: T): T {
+    if (x === null || x === undefined) throw new NullPointerException("ArrayDeque does not permit null elements");
+    return x;
+  }
+  private first(): T {
+    if (!this.a.length) throw new RuntimeException("NoSuchElementException");
+    return this.a[0]!;
+  }
+  private last(): T {
+    if (!this.a.length) throw new RuntimeException("NoSuchElementException");
+    return this.a[this.a.length - 1]!;
+  }
+  add(x: T): boolean {
+    this.a.push(this.nonNull(x));
+    return true;
+  }
+  addAll(xs: Iterable<T>): boolean {
+    for (const x of xs) this.add(x);
+    return true;
+  }
+  addFirst(x: T): void {
+    this.a.unshift(this.nonNull(x));
+  }
+  addLast(x: T): void {
+    this.a.push(this.nonNull(x));
+  }
+  offer(x: T): boolean {
+    return this.add(x);
+  }
+  offerFirst(x: T): boolean {
+    this.addFirst(x);
+    return true;
+  }
+  offerLast(x: T): boolean {
+    return this.add(x);
+  }
+  push(x: T): void {
+    this.addFirst(x);
+  }
+  pop(): T {
+    return this.removeFirst();
+  }
+  /** remove() takes the head; remove(o) removes the first occurrence of o. */
+  remove(...o: unknown[]): T | boolean {
+    if (o.length === 0) return this.removeFirst();
+    const i = this.a.findIndex((y) => objEquals(o[0], y));
+    if (i < 0) return false;
+    this.a.splice(i, 1);
+    return true;
+  }
+  removeFirst(): T {
+    const x = this.first();
+    this.a.shift();
+    return x;
+  }
+  removeLast(): T {
+    const x = this.last();
+    this.a.pop();
+    return x;
+  }
+  poll(): T | null {
+    return this.a.length ? this.a.shift()! : null;
+  }
+  pollFirst(): T | null {
+    return this.poll();
+  }
+  pollLast(): T | null {
+    return this.a.length ? this.a.pop()! : null;
+  }
+  peek(): T | null {
+    return this.a.length ? this.a[0]! : null;
+  }
+  peekFirst(): T | null {
+    return this.peek();
+  }
+  peekLast(): T | null {
+    return this.a.length ? this.a[this.a.length - 1]! : null;
+  }
+  element(): T {
+    return this.first();
+  }
+  getFirst(): T {
+    return this.first();
+  }
+  getLast(): T {
+    return this.last();
+  }
+  size(): number {
+    return this.a.length;
+  }
+  isEmpty(): boolean {
+    return this.a.length === 0;
+  }
+  clear(): void {
+    this.a.length = 0;
+  }
+  contains(x: unknown): boolean {
+    return this.a.some((y) => objEquals(x, y));
+  }
+  iterator(): Iterator_<T> {
+    return new Iterator_([...this.a]);
+  }
+  forEach(f: unknown): void {
+    const fn = fnOf(f, "accept");
+    for (const x of [...this.a]) fn(x);
+  }
+  [Symbol.iterator](): IterableIterator<T> {
+    return [...this.a][Symbol.iterator]();
+  }
+  toString(): string {
+    return "[" + this.a.map((x) => objToString(x)).join(", ") + "]";
+  }
+}
+
+/** java.util.Objects. */
+export const Objects = {
+  equals: (a: unknown, b: unknown) => objEquals(a, b),
+  hashCode: (a: unknown) => (a === null || a === undefined ? 0 : objHash(a)),
+  hash: (...xs: unknown[]) => Arrays.hashCode(xs),
+  isNull: (a: unknown) => a === null || a === undefined,
+  nonNull: (a: unknown) => a !== null && a !== undefined,
+  toString: (a: unknown, d?: string) => (a === null || a === undefined ? (d ?? "null") : objToString(a)),
+  requireNonNull<T>(a: T, msg?: string): T {
+    if (a === null || a === undefined) throw new NullPointerException(msg ?? null);
+    return a;
+  },
+  requireNonNullElse<T>(a: T, d: T): T {
+    return a === null || a === undefined ? Objects.requireNonNull(d, "defaultObj") : a;
+  },
+};
+
+/** java.util.OptionalDouble. */
+export class OptionalDouble {
+  private static readonly EMPTY = new OptionalDouble(false, 0);
+  private constructor(
+    private readonly present: boolean,
+    private readonly value: number,
+  ) {}
+  static empty(): OptionalDouble {
+    return OptionalDouble.EMPTY;
+  }
+  static of(v: number): OptionalDouble {
+    return new OptionalDouble(true, v);
+  }
+  isPresent(): boolean {
+    return this.present;
+  }
+  isEmpty(): boolean {
+    return !this.present;
+  }
+  getAsDouble(): number {
+    if (!this.present) throw new RuntimeException("NoSuchElementException: No value present");
+    return this.value;
+  }
+  orElse(d: number): number {
+    return this.present ? this.value : d;
+  }
+  toString(): string {
+    return this.present ? `OptionalDouble[${dstr(this.value)}]` : "OptionalDouble.empty";
+  }
+}
+
 
 // ---------------------------------------------------------------------------------------------
 // Casts and objects
@@ -758,7 +1167,9 @@ export class JObject {
   }
   getClass(): { getSimpleName(): string; getName(): string } {
     const n = this.constructor.name;
-    return { getSimpleName: () => n, getName: () => n };
+    // anonymous classes have an empty simple name in Java
+    const simple = Object.hasOwn(this.constructor, "__anon") ? "" : n;
+    return { getSimpleName: () => simple, getName: () => n };
   }
 }
 
@@ -783,6 +1194,114 @@ export function impl(x: unknown, ifaceKey: string): boolean {
  * the interface's class (so its default methods work) with the abstract method bound to `fn`.
  * `iface` is null for JDK/SDK interfaces (Runnable, Supplier...).
  */
+/**
+ * The function behind a functional-interface value: a lambda (plain function or `lam` object) or an
+ * object of a class implementing the interface (its `method` is called).
+ */
+export function fnOf(f: unknown, method: string): (...a: any[]) => unknown {
+  if (typeof f === "function") return f as (...a: any[]) => unknown;
+  if (f === null || f === undefined) throw new NullPointerException("functional interface value is null");
+  const o = f as any;
+  if (typeof o.$fn === "function") return o.$fn;
+  if (typeof o[method] === "function") return (...a: any[]) => o[method](...a);
+  throw new ClassCastException(`${o?.constructor?.name ?? typeof o} is not a functional interface value (${method})`);
+}
+
+/** Natural ordering (Comparable): numbers, strings, booleans, enums and objects with compareTo. */
+export function naturalCompare(a: unknown, b: unknown): number {
+  const x = unbox(a);
+  const y = unbox(b);
+  if (typeof x === "number" && typeof y === "number") return JDouble.compare(x, y);
+  if (typeof x === "string" && typeof y === "string") return x < y ? -1 : x > y ? 1 : 0;
+  if (typeof x === "boolean" && typeof y === "boolean") return x === y ? 0 : x ? 1 : -1;
+  if (x !== null && typeof (x as any).compareTo === "function") return (x as any).compareTo(b);
+  throw new ClassCastException(`${(x as any)?.constructor?.name ?? typeof x} cannot be cast to class java.lang.Comparable`);
+}
+
+/** equals() for any Java value (null-safe, boxed numbers by value). */
+export function objEquals(a: unknown, b: unknown): boolean {
+  if (a === null || a === undefined) return b === null || b === undefined;
+  const x = unbox(a);
+  if (typeof x === "object" && typeof (x as any).equals === "function") return (x as any).equals(b);
+  const y = unbox(b);
+  if (typeof x === "number" && typeof y === "number") return x === y || (Number.isNaN(x) && Number.isNaN(y));
+  return x === y;
+}
+
+/** hashCode() for any Java value. Doubles hash like Double.hashCode (bits of the IEEE value). */
+export function objHash(a: unknown): number {
+  if (a === null || a === undefined) return 0;
+  const x = unbox(a);
+  if (typeof x === "string") return S.hashCode(x);
+  if (typeof x === "boolean") return x ? 1231 : 1237;
+  if (typeof x === "number") {
+    if (Number.isInteger(x) && x >= -2147483648 && x <= 2147483647 && !(a instanceof Boxed && (a.type === "double" || a.type === "float"))) return x | 0;
+    const dv = new DataView(new ArrayBuffer(8));
+    dv.setFloat64(0, x === 0 ? x : Number.isNaN(x) ? NaN : x);
+    return (dv.getInt32(0) ^ dv.getInt32(4)) | 0;
+  }
+  if (typeof (x as any).hashCode === "function") return (x as any).hashCode() | 0;
+  return 0;
+}
+
+/**
+ * A call whose receiver's static type the translator lost (raw or generic code) to a method name
+ * that is overloaded somewhere in the project: overloads are emitted as name$type$type..., so the
+ * one taking this many arguments is found at run time (it must be unique).
+ */
+export function dcall(x: unknown, name: string, a: unknown[]): unknown {
+  if (x === null || x === undefined) throw new NullPointerException(`Cannot invoke "${name}()" because value is null`);
+  const o = x as any;
+  if (typeof o[name] === "function") return o[name](...a);
+  if (typeof x !== "object") return vcall(x, name, a);
+  const found = new Set<string>();
+  for (let p = o; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+    for (const k of Object.getOwnPropertyNames(p)) {
+      if (!k.startsWith(name + "$") || typeof o[k] !== "function") continue;
+      const rest = k.slice(name.length + 1);
+      const n = rest === "0" ? 0 : rest.split("$").length;
+      if (n === a.length) found.add(k);
+    }
+  }
+  if (found.size !== 1) throw new UnsupportedOperationException(`cannot choose the overload of ${name}() with ${a.length} argument(s) at run time (${found.size} candidates); give the receiver a declared type`);
+  return o[[...found][0]!](...a);
+}
+
+/** A method called through a method reference: works for strings, boxed numbers and booleans too. */
+export function vcall(x: unknown, name: string, a: unknown[]): unknown {
+  if (x === null || x === undefined) throw new NullPointerException(`Cannot invoke "${name}()" because value is null`);
+  const v = unbox(x);
+  if (typeof v === "string") {
+    const f = (S as Record<string, (...z: any[]) => unknown>)[name];
+    if (!f) throw new UnsupportedOperationException(`String.${name} is not supported`);
+    return f(v, ...a);
+  }
+  if (typeof v === "number" || typeof v === "boolean") {
+    switch (name) {
+      case "compareTo":
+        return naturalCompare(v, a[0]);
+      case "equals":
+        return objEquals(x, a[0]);
+      case "hashCode":
+        return objHash(x);
+      case "toString":
+        return objToString(x);
+      case "doubleValue":
+      case "floatValue":
+      case "booleanValue":
+        return v;
+      case "intValue":
+        return d2i(v as number);
+      case "longValue":
+        return d2l(v as number);
+      case "isNaN":
+        return Number.isNaN(v);
+    }
+    throw new UnsupportedOperationException(`${typeof v}.${name} is not supported`);
+  }
+  return (x as any)[name](...a);
+}
+
 export function lam(iface: (new () => unknown) | null, method: string, fn: (...a: any[]) => unknown): any {
   const o = Object.create(iface ? iface.prototype : JObject.prototype);
   o[method] = fn;
@@ -798,6 +1317,47 @@ export function mixDefaults(cls: { prototype: any }, ifaces: { prototype: any }[
       Object.defineProperty(cls.prototype, name, { value: i.prototype[name], writable: true, configurable: true });
     }
   }
+}
+
+const pendingMixins: (() => void)[] = [];
+
+/**
+ * mixDefaults once both classes exist: with import cycles between generated modules, an interface
+ * may still be uninitialized when an implementing class's module runs. Retried by flushMixins.
+ */
+export function mixDefaultsWhenReady(cls: () => { prototype: any }, ifaces: () => { prototype: any }[]): void {
+  const run = () => mixDefaults(cls(), ifaces());
+  try {
+    run();
+  } catch (e) {
+    if (!(e instanceof ReferenceError)) throw e;
+    pendingMixins.push(run);
+  }
+}
+
+/** Retries deferred mixins (called at the end of every generated module). */
+export function flushMixins(): void {
+  for (let i = 0; i < pendingMixins.length; ) {
+    try {
+      pendingMixins[i]!();
+      pendingMixins.splice(i, 1);
+    } catch (e) {
+      if (!(e instanceof ReferenceError)) throw e;
+      i++;
+    }
+  }
+}
+
+/** After all modules loaded: every deferred mixin must have run. */
+export function checkMixins(): void {
+  flushMixins();
+  if (pendingMixins.length) throw new Error(`internal error: ${pendingMixins.length} interface default-method mixin(s) never ran`);
+}
+
+/** An anonymous class with the default methods of the interfaces it implements. */
+export function withDefaults<C extends { prototype: any }>(cls: C, ifaces: { prototype: any }[]): C {
+  mixDefaults(cls, ifaces);
+  return cls;
 }
 
 /** Enclosing instance for the next inner-class construction (read by its `$outer` field initializer). */
@@ -924,8 +1484,17 @@ export const JDouble = {
   isFinite: Number.isFinite,
   max: Math.max,
   min: Math.min,
-  compare: (a: number, b: number) => (a < b ? -1 : a > b ? 1 : 0),
+  compare: (a: number, b: number) => {
+    if (a < b) return -1;
+    if (a > b) return 1;
+    const an = Number.isNaN(a);
+    const bn = Number.isNaN(b);
+    if (an || bn) return an === bn ? 0 : an ? 1 : -1;
+    if (a === 0 && b === 0) return Object.is(a, b) ? 0 : Object.is(a, -0) ? -1 : 1;
+    return 0;
+  },
   sum: (a: number, b: number) => a + b,
+  hashCode: (a: number) => objHash(box(a, "double")),
   MAX_VALUE: Number.MAX_VALUE,
   MIN_VALUE: Number.MIN_VALUE,
   POSITIVE_INFINITY: Infinity,
@@ -983,3 +1552,46 @@ export const JCharSequence = {};
 export const JComparable = {};
 export const JRunnable = {};
 export const JIterable = {};
+
+const NANOS: Record<string, number> = { NANOSECONDS: 1, MICROSECONDS: 1e3, MILLISECONDS: 1e6, SECONDS: 1e9, MINUTES: 6e10, HOURS: 3.6e12, DAYS: 8.64e13 };
+
+/** java.util.concurrent.TimeUnit: conversions truncate toward zero, like the JDK (long arithmetic). */
+export class TimeUnit extends JEnum {
+  static readonly NANOSECONDS = new TimeUnit("NANOSECONDS", 0);
+  static readonly MICROSECONDS = new TimeUnit("MICROSECONDS", 1);
+  static readonly MILLISECONDS = new TimeUnit("MILLISECONDS", 2);
+  static readonly SECONDS = new TimeUnit("SECONDS", 3);
+  static readonly MINUTES = new TimeUnit("MINUTES", 4);
+  static readonly HOURS = new TimeUnit("HOURS", 5);
+  static readonly DAYS = new TimeUnit("DAYS", 6);
+  static values(): TimeUnit[] {
+    return [TimeUnit.NANOSECONDS, TimeUnit.MICROSECONDS, TimeUnit.MILLISECONDS, TimeUnit.SECONDS, TimeUnit.MINUTES, TimeUnit.HOURS, TimeUnit.DAYS];
+  }
+  static valueOf(n: string): TimeUnit {
+    const v = TimeUnit.values().find((e) => e.name() === n);
+    if (!v) throw new IllegalArgumentException("No enum constant " + n);
+    return v;
+  }
+  private get ns(): number {
+    return NANOS[this.name()]!;
+  }
+  /** Converts `d` in `unit` to this unit. */
+  convert(d: number, unit: TimeUnit): number {
+    return d2l((d * unit.ns) / this.ns);
+  }
+  toNanos(d: number): number {
+    return TimeUnit.NANOSECONDS.convert(d, this);
+  }
+  toMicros(d: number): number {
+    return TimeUnit.MICROSECONDS.convert(d, this);
+  }
+  toMillis(d: number): number {
+    return TimeUnit.MILLISECONDS.convert(d, this);
+  }
+  toSeconds(d: number): number {
+    return TimeUnit.SECONDS.convert(d, this);
+  }
+  toMinutes(d: number): number {
+    return TimeUnit.MINUTES.convert(d, this);
+  }
+}

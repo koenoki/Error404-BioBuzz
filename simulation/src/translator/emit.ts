@@ -8,7 +8,7 @@
  */
 import { relative, dirname } from "node:path";
 import { API, parseMembers } from "../sdk/api.ts";
-import { apiMember, apiNested, errAt, JavaProject, TranslationError, type UClass, type UField, type UMethod, type Unit } from "./model.ts";
+import { apiMember, apiNested, classBody, errAt, JavaProject, TranslationError, type UClass, type UField, type UMethod, type Unit } from "./model.ts";
 import { fieldAll, named, type Node } from "./parser.ts";
 import { T, erasure, isBoolean, isIntegral, isLossy, isNumeric, isString, prim, promote, promote1, strTag, typeToString, type JType } from "./types.ts";
 
@@ -100,6 +100,9 @@ class Out {
 
 export class UnitEmitter {
   private out = new Out();
+  /** Anonymous classes being emitted: the enclosing locals they capture, and their super constructor. */
+  private anonCaptured = new Map<UClass, Map<string, Local>[]>();
+  private anonSuperCtor = new Map<UClass, UMethod | null>();
   private sdkImports = new Set<string>();
   private userImports = new Map<string, string>(); // tsName -> java path
   readonly errors: TranslationError[] = [];
@@ -129,8 +132,10 @@ export class UnitEmitter {
       const withDefaults = this.allInterfaces(c)
         .map((k) => this.project.classes.get(k))
         .filter((u): u is UClass => !!u && u.hasDefaults);
-      if (withDefaults.length) this.line(c.node, `__j.mixDefaults(${c.tsName}, [${withDefaults.map((u) => this.typeRefU(u, c.node)).join(", ")}]);`);
+      // deferred while an interface's module is still loading (import cycles)
+      if (withDefaults.length) this.line(c.node, `__j.mixDefaultsWhenReady(() => ${c.tsName}, () => [${withDefaults.map((u) => this.typeRefU(u, c.node)).join(", ")}]);`);
     }
+    this.line(null, "__j.flushMixins();");
     this.out = saved;
 
     const head = new Out();
@@ -184,12 +189,13 @@ export class UnitEmitter {
     else if (c.superKey) ext = ` extends ${this.typeRef(c.superKey, c.superNode!)}`;
     else ext = " extends __j.JObject";
     const abs = c.isAbstract && c.kind === "class" ? "abstract " : "";
-    this.line(ln, `export ${abs}class ${c.tsName}${ext} {`);
+    this.line(ln, `${c.anon ? "" : "export "}${abs}class ${c.tsName}${ext} {`);
     this.out.depth++;
 
     // runtime type info: interfaces, for instanceof against user interfaces
     const ifaces = this.allInterfaces(c);
     if (ifaces.length) this.line(ln, `static __ifaces = ${JSON.stringify(ifaces)};`);
+    if (c.anon) this.line(ln, "static __anon = true;");
 
     const ann = c.annotations;
     const opAnn = ann.get("Autonomous") ?? ann.get("TeleOp");
@@ -227,7 +233,7 @@ export class UnitEmitter {
     }
 
     // static initializer blocks
-    const body = c.node.childForFieldName("body")!;
+    const body = classBody(c);
     const members = c.kind === "enum" ? named(named(body).find((m) => m.type === "enum_body_declarations") ?? body) : named(body);
     for (const m of members) {
       if (m.type === "static_initializer") {
@@ -243,7 +249,17 @@ export class UnitEmitter {
 
     // constructors
     if (c.kind !== "interface") {
-      if (c.ctors.length === 0) {
+      const anonSuper = c.anon ? this.anonSuperCtor.get(c) : undefined;
+      if (anonSuper) {
+        // anonymous class with constructor arguments: they go to the chosen superclass constructor
+        this.line(ln, `$ctor(...a: any[]): this {`);
+        this.out.depth++;
+        this.line(ln, `(super.${anonSuper.tsName} as any)(...a);`);
+        this.emitInstanceInits(c);
+        this.line(ln, "return this;");
+        this.out.depth--;
+        this.line(ln, "}");
+      } else if (c.ctors.length === 0) {
         this.line(ln, `$ctor(): this {`);
         this.out.depth++;
         if (c.kind !== "enum") this.line(ln, `super.$ctor${this.superNoArgCtor(c, ln)}();`);
@@ -340,7 +356,7 @@ export class UnitEmitter {
   private emitCtor(c: UClass, k: UMethod): void {
     const ctx = this.newCtx(c, false, k);
     for (const p of k.params) this.declareLocal(ctx, p.name, p.type, k.node);
-    const params = k.params.map((p) => `${this.localName(ctx, p.name)}: ${this.tsType(p.type)}`).join(", ");
+    const params = k.params.map((p) => `${p.varargs ? "..." : ""}${this.localName(ctx, p.name)}: ${this.tsType(p.type)}`).join(", ");
     this.line(k.node, `${k.tsName}(${params}): this {`);
     this.out.depth++;
     const body = k.node.childForFieldName("body")!;
@@ -416,7 +432,11 @@ export class UnitEmitter {
   // ===================================================================================== scopes
 
   private newCtx(cls: UClass, isStatic: boolean, method: UMethod | null): Ctx {
-    return { cls, isStatic, scopes: [new Map()], method, typeParams: method?.typeParams ?? [] };
+    // an anonymous class sees the locals of the code that creates it (and of enclosing anonymous classes)
+    const captured: Map<string, Local>[] = [];
+    for (let c: UClass | null = cls; c?.anon; c = c.outer) captured.unshift(...(this.anonCaptured.get(c) ?? []));
+    const typeParams = [...(method?.typeParams ?? []), ...(cls.anon ? cls.typeParams : [])];
+    return { cls, isStatic, scopes: [...captured.map((m) => new Map(m)), new Map()], method, typeParams };
   }
 
   private declareLocal(ctx: Ctx, name: string, type: JType, n: Node): string {
@@ -1000,7 +1020,7 @@ export class UnitEmitter {
       if (uc) {
         for (let k: UClass | null = uc; k; k = this.project.superOf(k)) {
           const f = k.fields.get(name);
-          if (f) return { code: f.isStatic ? `${this.typeRefU(k, n)}.${f.tsName}` : `${recv.code}.${f.tsName}`, type: f.type };
+          if (f) return { code: f.isStatic ? `${this.typeRefU(k, n)}.${f.tsName}` : `${recv.code}.${f.tsName}`, type: f.isStatic ? f.type : this.substMember(f.type, t, k, []) };
           if (!this.project.superOf(k) && k.superKey) {
             const am = apiMember(k.superKey, name, false, true);
             if (am) return { code: `${recv.code}.${name}`, type: this.apiType(am.type, [], n) };
@@ -1059,14 +1079,15 @@ export class UnitEmitter {
         if (m.isStatic) return { code: `${this.typeRefU(m.owner, n)}.${m.tsName}(${this.userArgs(m, args)})`, type: this.substRet(m, args) };
         return { code: `${this.outerPath(ctx, depth, n, `non-static method ${name}()`)}.${m.tsName}(${this.userArgs(m, args)})`, type: this.substRet(m, args) };
       }
-      // API superclass of the hierarchy
+      // API superclass of the hierarchy (every class is an Object, so its methods are found here first)
       let k: UClass | null = c;
       while (k && this.project.superOf(k)) k = this.project.superOf(k);
-      if (k?.superKey && !k.superKey.startsWith("u:")) {
-        const am = apiMember(k.superKey, name, false, false);
+      const apiSuper = k?.superKey && !k.superKey.startsWith("u:") ? k.superKey : k && k.kind !== "enum" ? "Object" : null;
+      if (apiSuper) {
+        const am = apiMember(apiSuper, name, false, false);
         if (am && !am.isField)
           return { code: `${this.outerPath(ctx, depth, n, `non-static method ${name}()`)}.${name}(${this.apiArgs(am.owner, name, args)})`, type: this.apiType(am.type, [], n, args) };
-        const sm = apiMember(k.superKey, name, true, false);
+        const sm = apiMember(apiSuper, name, true, false);
         if (sm && !sm.isField) return { code: `${this.typeRef(sm.owner, n)}.${name}(${this.apiArgs(sm.owner, name, args)})`, type: this.apiType(sm.type, [], n, args) };
       }
     }
@@ -1142,7 +1163,10 @@ export class UnitEmitter {
       const uc = this.project.classes.get(t.key);
       if (uc) {
         const m = this.resolveUserMethod(uc, name, args, n, false);
-        if (m) return { code: `${recv.code}.${m.tsName}(${this.userArgs(m, args)})`, type: this.substRet(m, args) };
+        if (m) {
+          const ret = this.substRet(m, args);
+          return { code: `${recv.code}.${m.tsName}(${this.userArgs(m, args)})`, type: m.isStatic ? ret : this.substMember(m.ret.k === "tvar" && ret.k !== "unknown" ? ret : m.ret, t, m.owner, m.typeParams) };
+        }
         // inherited API method
         let k: UClass | null = uc;
         while (k && this.project.superOf(k)) k = this.project.superOf(k);
@@ -1164,6 +1188,8 @@ export class UnitEmitter {
     if (t.k === "tvar" || t.k === "unknown") {
       if (name === "equals") return { code: `__j.eq(${recv.code}, ${args[0]?.code})`, type: T.boolean };
       if (name === "toString") return { code: `__j.objToString(${recv.code})`, type: T.string };
+      // static type lost (raw or generic code): an overloaded user method is found by arity at run time
+      if (this.project.isOverloaded(name)) return { code: `__j.dcall(${recv.code}, ${JSON.stringify(name)}, [${args.map((a) => a.code).join(", ")}])`, type: T.unknown };
       return { code: `${recv.code}.${name}(${args.map((a) => a.code).join(", ")})`, type: T.unknown };
     }
     this.fail(n, `cannot call ${name}() on ${typeToString(t)}`);
@@ -1186,6 +1212,12 @@ export class UnitEmitter {
       return { code: `__j.str(${args[0]!.code}, ${JSON.stringify(tag)})`, type: T.string };
     }
     if ((owner === "Integer" || owner === "Double") && name === "valueOf") return { code: `(${args[0]!.code})`, type: { k: "ref", key: owner, args: [] } };
+    if (owner === "Arrays" && name === "toString" && args.length === 1) {
+      const a = args[0]!.type;
+      const p = a.k === "array" ? prim(a.e) : null;
+      const fmt = p === "double" || p === "float" ? p : a.k === "array" && a.e.k === "ref" ? strTag(a.e).replace(/^Object:?/, "") || null : null;
+      return { code: `__j.Arrays.toString(${args[0]!.code}${fmt ? `, ${JSON.stringify(fmt)}` : ""})`, type: T.string };
+    }
     return { code: `${this.typeRef(am.owner, n)}.${name}(${this.apiArgs(am.owner, name, args)})`, type: this.apiType(am.type, [], n, args) };
   }
 
@@ -1200,6 +1232,8 @@ export class UnitEmitter {
         })
         .join(", ");
     }
+    // JDK varargs methods given one array of objects: it is the varargs array (int[] stays one element)
+    if (VARARGS_API.has(`${owner}.${name}`) && args.length === 1 && args[0]!.type.k === "array" && !prim(args[0]!.type.e)) return `...${args[0]!.code}`;
     return args.map((a) => a.code).join(", ");
   }
 
@@ -1208,10 +1242,66 @@ export class UnitEmitter {
       .map((a, i) => {
         const p = m.params[Math.min(i, m.params.length - 1)];
         if (!p) return a.code;
-        const pt = p.varargs && !(i === m.params.length - 1 && args.length === m.params.length && a.type.k === "array") ? (p.type as any).e : p.type;
-        return this.coerce(a, pt);
+        const arrayAsVarargs = p.varargs && i === m.params.length - 1 && args.length === m.params.length && a.type.k === "array";
+        const pt = p.varargs && !arrayAsVarargs ? (p.type as any).e : p.type;
+        // an array passed for the varargs parameter is the varargs array itself (rest parameter in TS)
+        return arrayAsVarargs ? `...${this.coerce(a, pt)}` : this.coerce(a, pt);
       })
       .join(", ");
+  }
+
+  /**
+   * Type of a member declared in `owner` (with the given method type parameters), seen through a
+   * receiver of type `recv`: the owner's type variables are replaced by the receiver's type
+   * arguments, following generic superclasses and interfaces (`class Lut extends TreeMap<Double, Double>`).
+   */
+  private substMember(type: JType, recv: JType, owner: UClass, methodTypeParams: string[]): JType {
+    if (!this.hasTypeVars(type)) return type;
+    const map = this.bindings(recv, owner);
+    if (!map) return type;
+    const sub = (t: JType): JType => {
+      if (t.k === "tvar") return methodTypeParams.includes(t.n) ? T.unknown : (map.get(t.n) ?? T.unknown);
+      if (t.k === "ref" && t.args.length) return { ...t, args: t.args.map(sub) };
+      if (t.k === "array") return { k: "array", e: sub(t.e) };
+      return t;
+    };
+    return sub(type);
+  }
+
+  private hasTypeVars(t: JType): boolean {
+    if (t.k === "tvar") return true;
+    if (t.k === "ref") return t.args.some((a) => this.hasTypeVars(a));
+    if (t.k === "array") return this.hasTypeVars(t.e);
+    return false;
+  }
+
+  /** Type-variable bindings of `owner` for a receiver of type `recv` (null if unrelated or raw). */
+  private bindings(recv: JType, owner: UClass): Map<string, JType> | null {
+    if (recv.k !== "ref") return null;
+    const start = this.project.classes.get(recv.key);
+    if (!start) return null;
+    const seen = new Set<string>();
+    const visit = (c: UClass, args: JType[]): Map<string, JType> | null => {
+      if (seen.has(c.key)) return null;
+      seen.add(c.key);
+      const map = new Map<string, JType>();
+      c.typeParams.forEach((p, i) => map.set(p, args[i] ?? T.unknown));
+      if (c === owner) return map;
+      const sub = (t: JType): JType => {
+        if (t.k === "tvar") return map.get(t.n) ?? T.unknown;
+        if (t.k === "ref" && t.args.length) return { ...t, args: t.args.map(sub) };
+        if (t.k === "array") return { k: "array", e: sub(t.e) };
+        return t;
+      };
+      for (const st of this.project.superTypes(c)) {
+        const sc = st.k === "ref" ? this.project.classes.get(st.key) : null;
+        if (!sc) continue;
+        const r = visit(sc, (st as { args: JType[] }).args.map(sub));
+        if (r) return r;
+      }
+      return null;
+    };
+    return visit(start, recv.args);
   }
 
   private substRet(m: UMethod, args: Ex[]): JType {
@@ -1299,6 +1389,7 @@ export class UnitEmitter {
     if (from.k === "array" && to.k === "array") return this.convertCost(from.e, to.e);
     if (from.k === "classlit" && to.k === "ref" && to.key === "Class") return 0;
     if (to.k === "ref" && to.key === "Object") return 3;
+    if (from.k === "array" || to.k === "array") return Infinity;
     // lambdas and method references (unknown functional types)
     return 5;
   }
@@ -1329,7 +1420,7 @@ export class UnitEmitter {
   // ------------------------------------------------------------------ creation
 
   private newObject(ctx: Ctx, n: Node): Ex {
-    if (n.childForFieldName("body") || named(n).some((c) => c.type === "class_body")) this.fail(n, "anonymous classes are not supported; use a lambda or a named class");
+    if (named(n).some((c) => c.type === "class_body")) return this.newAnon(ctx, n);
     const tn = n.childForFieldName("type")!;
     const t = this.project.resolveType(ctx.cls, tn, ctx.typeParams);
     const args = named(n.childForFieldName("arguments")!).map((a) => this.expr(ctx, a));
@@ -1352,6 +1443,50 @@ export class UnitEmitter {
     const api = API[t.key];
     if (!api?.constructible) this.fail(n, `new ${t.key}(...) is not supported by the simulated SDK`);
     return { code: `new ${this.typeRef(t.key, n)}(${args.map((a) => a.code).join(", ")})`, type: t };
+  }
+
+  /**
+   * `new T(args) { body }`: the class is emitted inline as a class expression, so it closes over
+   * the locals it uses (Java requires them effectively final) and is created with its enclosing
+   * instance like any inner class.
+   */
+  private newAnon(ctx: Ctx, n: Node): Ex {
+    const c = [...this.project.classes.values()].find((x) => x.anon && x.anon.id === n.id && x.unit === this.unit);
+    if (!c) this.fail(n, "internal error: anonymous class was not declared");
+    const tn = n.childForFieldName("type")!;
+    const t = this.project.resolveType(ctx.cls, tn, ctx.typeParams);
+    const args = named(n.childForFieldName("arguments")!).map((a) => this.expr(ctx, a));
+    // captured locals, minus names the anonymous class's own members shadow
+    const shadowed = new Set<string>();
+    for (let k: UClass | null = c; k; k = this.project.superOf(k)) for (const f of k.fields.keys()) shadowed.add(f);
+    this.anonCaptured.set(
+      c,
+      ctx.scopes.map((m) => new Map([...m].filter(([name]) => !shadowed.has(name)))),
+    );
+    let ctorArgs = "";
+    if (args.length) {
+      const sup = this.project.superOf(c);
+      if (!sup) this.fail(n, `anonymous ${c.interfaces.length ? "interface implementations" : "subclasses of " + tn.text} cannot take constructor arguments here`);
+      const k = this.pickCtor(sup, args, n);
+      this.anonSuperCtor.set(c, k);
+      if (k) ctorArgs = this.userArgs(k, args);
+    } else this.anonSuperCtor.set(c, null);
+    const saved = this.out;
+    const sub = new Out();
+    this.out = sub;
+    try {
+      this.emitClass(c);
+    } finally {
+      this.out = saved;
+    }
+    let cls = sub.lines.join("\n");
+    const withDefaults = this.allInterfaces(c)
+      .map((k) => this.project.classes.get(k))
+      .filter((u): u is UClass => !!u && u.hasDefaults);
+    cls = withDefaults.length ? `__j.withDefaults(${cls}, [${withDefaults.map((u) => this.typeRefU(u, n)).join(", ")}])` : `(${cls})`;
+    const create = `new (${cls})().$ctor(${ctorArgs})`;
+    if (c.isStatic) return { code: create, type: t };
+    return { code: `(__j.setOuter(${this.outerPath(ctx, 0, n, "this")}), ${create})`, type: t };
   }
 
   private newArray(ctx: Ctx, n: Node): Ex {
@@ -1433,23 +1568,178 @@ export class UnitEmitter {
     return `(${code})`;
   }
 
+  /**
+   * A method reference (JLS 15.13): `this::m`, `expr::m` (receiver evaluated once), `Type::m`
+   * (a static method, or an instance method whose receiver is the first argument), `Type::new`.
+   * Overloads are chosen by the arity of the target functional interface when it is known.
+   */
   private methodRef(ctx: Ctx, n: Node): Ex {
-    const [target, nameNode] = [named(n)[0]!, named(n).at(-1)!];
-    const name = nameNode.text;
-    let fn: string;
-    if (target.type === "this") fn = `((...a: any[]) => (this as any).${name}(...a))`;
-    else {
-      const recv = this.expr(ctx, target);
-      fn = `((...a: any[]) => (${recv.code} as any).${name}(...a))`;
+    const kids = named(n);
+    const target = kids[0]!;
+    const isNew = n.children.some((c) => c?.type === "new");
+    const name = isNew ? "new" : kids.at(-1)!.text;
+    if (target.type === "super") this.fail(n, "super::method references are not supported");
+    // the receiver: `this`, a type, or a value
+    let recv: Ex | null = null;
+    let typeKey: string | null = null;
+    if (target.type !== "this") {
+      const asType = target.type === "identifier" || target.type === "type_identifier" || target.type === "scoped_identifier" || target.type === "scoped_type_identifier" || target.type === "generic_type"
+        ? this.typeOfRefTarget(ctx, target)
+        : null;
+      if (asType) typeKey = asType;
+      else recv = this.expr(ctx, target);
     }
+    const build = (ptypes: JType[] | null): string => {
+      const arity = ptypes ? ptypes.length : null;
+      if (isNew) return this.ctorRef(typeKey, arity, n);
+      if (target.type === "this") {
+        const m = this.pickRef(this.refCandidates(ctx.cls, name).filter((x) => !x.isStatic), ptypes, n, name);
+        if (ctx.isStatic) this.fail(n, "this cannot be referenced from a static context");
+        return `((...a: any[]) => (this as any).${m ? m.tsName : name}(...a))`;
+      }
+      if (typeKey) {
+        const uc = this.project.classes.get(typeKey);
+        if (uc) {
+          const all = this.refCandidates(uc, name);
+          const statics = all.filter((x) => x.isStatic && (arity === null || this.arityOk(x, arity)));
+          const insts = all.filter((x) => !x.isStatic && (arity === null || this.arityOk(x, arity - 1)));
+          if (statics.length && insts.length) this.fail(n, `reference to ${name} is ambiguous (static and instance methods match)`);
+          if (statics.length) {
+            const m = this.pickRef(statics, ptypes, n, name)!;
+            return `((...a: any[]) => ${this.typeRefU(m.owner, n)}.${m.tsName}(...a))`;
+          }
+          if (insts.length) return `((x: any, ...a: any[]) => __j.nn(x, ${JSON.stringify(name)}).${this.pickRef(insts, ptypes ? ptypes.slice(1) : null, n, name)!.tsName}(...a))`;
+          if (!all.length) {
+            // an API method inherited by a user class
+            if (apiMember(typeKey, name, false) || this.apiInheritedMember(uc, name)) return `((x: any, ...a: any[]) => __j.nn(x, ${JSON.stringify(name)}).${name}(...a))`;
+            this.fail(n, `cannot find symbol: method ${name} in ${uc.simple}`);
+          }
+          this.fail(n, `no method ${name} in ${uc.simple} matches the functional interface`);
+        }
+        const sm = apiMember(typeKey, name, true, false);
+        const im = apiMember(typeKey, name, false, false);
+        if (sm && !sm.isField)
+          return `((...a: any[]) => ${this.typeRef(sm.owner, n)}.${name}(...a))`;
+        if (im && !im.isField) return `((x: any, ...a: any[]) => __j.vcall(x, ${JSON.stringify(name)}, a))`;
+        this.fail(n, `${typeKey}::${name} is not supported by the simulated SDK`);
+      }
+      // bound receiver: evaluated once, when the reference is created
+      const r = recv!;
+      let ts = name;
+      if (r.type.k === "ref") {
+        const uc = this.project.classes.get(r.type.key);
+        if (uc) {
+          const m = this.pickRef(this.refCandidates(uc, name).filter((x) => !x.isStatic), ptypes, n, name);
+          if (m) ts = m.tsName;
+        }
+      }
+      return `((r: any) => (...a: any[]) => __j.vcall(r, ${JSON.stringify(ts)}, a))(${r.code})`;
+    };
     return {
-      code: fn,
+      // without a target type an overloaded name can't be resolved: only built (and checked) if used so
+      get code() {
+        return build(null);
+      },
       type: T.unknown,
       retarget: (to) => {
         const sam = this.samOf(to);
+        const fn = build(sam ? this.samParamTypes(sam, to) : null);
         return sam ? `__j.lam(${sam.proto}, ${JSON.stringify(sam.name)}, ${fn})` : fn;
       },
     };
+  }
+
+  /** The type a method reference names before `::`, or null when it is a value. */
+  private typeOfRefTarget(ctx: Ctx, target: Node): string | null {
+    if (target.type === "identifier" && this.findLocal(ctx, target.text)) return null;
+    if (target.type === "identifier" && this.lookupField(ctx, target.text, target)) return null;
+    const tn = target.type === "generic_type" ? named(target)[0]! : target;
+    const t = tn.type === "identifier" || tn.type === "type_identifier"
+      ? this.project.lookupTypeName(ctx.cls, this.unit, tn.text, ctx.typeParams)
+      : this.project.resolveType(ctx.cls, tn, ctx.typeParams);
+    return t && t.k === "ref" ? t.key : null;
+  }
+
+  private refCandidates(c: UClass, name: string): UMethod[] {
+    const out: UMethod[] = [];
+    const seen = new Set<string>();
+    const visit = (k: UClass) => {
+      for (const m of k.methods.get(name) ?? []) {
+        if (!seen.has(m.tsName)) {
+          seen.add(m.tsName);
+          out.push(m);
+        }
+      }
+      const s = this.project.superOf(k);
+      if (s) visit(s);
+      for (const i of k.interfaces) {
+        const ic = this.project.classes.get(i);
+        if (ic) visit(ic);
+      }
+    };
+    visit(c);
+    return out;
+  }
+
+  private arityOk(m: UMethod, arity: number): boolean {
+    const ps = m.params;
+    if (ps.length && ps[ps.length - 1]!.varargs) return arity >= ps.length - 1;
+    return ps.length === arity;
+  }
+
+  /** The overload a method reference names, given the functional interface's parameter types (when known). */
+  private pickRef(cands: UMethod[], ptypes: JType[] | null, n: Node, name: string): UMethod | null {
+    if (ptypes === null) {
+      if (new Set(cands.map((m) => m.tsName)).size > 1) this.fail(n, `reference to ${name} is ambiguous; use a lambda`);
+      return cands[0] ?? null;
+    }
+    const args: Ex[] = ptypes.map((t) => ({ code: "", type: t }));
+    const ranked = cands
+      .map((m) => ({ m, score: this.applicability(m, args) }))
+      .filter((x) => x.score < Infinity)
+      .sort((a, b) => a.score - b.score);
+    if (ranked.length === 0) return cands.length ? this.fail(n, `no method ${name} matches this method reference`) : null;
+    if (ranked.length > 1 && ranked[0]!.score === ranked[1]!.score && ranked[0]!.m.tsName !== ranked[1]!.m.tsName)
+      this.fail(n, `reference to ${name} is ambiguous; use a lambda`);
+    return ranked[0]!.m;
+  }
+
+  private apiInheritedMember(c: UClass, name: string): boolean {
+    for (let k: UClass | null = c; k; k = this.project.superOf(k)) {
+      if (k.superKey && !k.superKey.startsWith("u:") && apiMember(k.superKey, name, false)) return true;
+      for (const i of k.interfaces) if (!i.startsWith("u:") && apiMember(i, name, false)) return true;
+    }
+    return apiMember("Object", name, false) !== null;
+  }
+
+  private ctorRef(typeKey: string | null, arity: number | null, n: Node): string {
+    if (!typeKey) this.fail(n, "array constructor references are not supported");
+    const uc = this.project.classes.get(typeKey);
+    if (uc) {
+      if (uc.isAbstract) this.fail(n, `${uc.simple} is abstract; cannot be instantiated`);
+      if (!uc.isStatic && uc.kind === "class") this.fail(n, `constructor references to inner class ${uc.simple} are not supported`);
+      if (uc.ctors.length === 0) return `((): any => new ${this.typeRefU(uc, n)}().$ctor())`;
+      const ok = arity === null ? uc.ctors : uc.ctors.filter((k) => this.arityOk(k, arity));
+      if (ok.length !== 1) this.fail(n, `reference to ${uc.simple}::new is ambiguous; use a lambda`);
+      return `((...a: any[]): any => new ${this.typeRefU(uc, n)}().${ok[0]!.tsName}(...a))`;
+    }
+    const api = API[typeKey];
+    if (!api?.constructible) this.fail(n, `new ${typeKey}(...) is not supported by the simulated SDK`);
+    return `((...a: any[]): any => new ${this.typeRef(typeKey, n)}(...a))`;
+  }
+
+  /** Parameter types of a functional interface's method (unknown where generic and unbound). */
+  private samParamTypes(sam: Sam, t: JType): JType[] | null {
+    if (sam.params) return sam.params;
+    if (t.k !== "ref") return null;
+    const api = API[t.key];
+    if (api?.sam === undefined) return null;
+    if (api.sam === "") return [];
+    return api.sam.split(",").map((s) => {
+      const i = api.typeParams?.indexOf(s) ?? -1;
+      if (i >= 0) return t.args[i] ?? T.unknown;
+      return parseApiType(s, []);
+    });
   }
 
   // ------------------------------------------------------------------ operators
@@ -1731,12 +2021,16 @@ export class UnitEmitter {
       return a?.k === "classlit" ? a.of : T.unknown;
     }
     if (s === "$numeric0") return args[0] ? promote1(args[0].type) : T.unknown;
+    if (s === "$arg0") return args[0]?.type ?? T.unknown;
     if (s === "$numeric01") return args.length >= 2 ? promote(args[0]!.type, args[1]!.type) : T.unknown;
     if (s === "$round0") return prim(args[0]?.type ?? T.unknown) === "float" ? T.int : T.long;
     if (s === "$listRemove") return args[0] && isIntegral(args[0].type) ? (recvArgs[0] ?? T.unknown) : T.boolean;
     return parseApiType(s, recvArgs, n);
   }
 }
+
+/** JDK static methods whose only parameter is varargs (T...). */
+const VARARGS_API = new Set(["Arrays.asList", "List.of", "Objects.hash"]);
 
 const WIDEN_RANK: Record<string, number> = { byte: 0, short: 1, char: 1, int: 2, long: 3, float: 4, double: 5 };
 const PRIMS = new Set(["int", "long", "short", "byte", "char", "float", "double", "boolean"]);

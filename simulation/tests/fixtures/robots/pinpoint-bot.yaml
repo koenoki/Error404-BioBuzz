@@ -1,0 +1,4 @@
+# The starter bot with a goBILDA Pinpoint odometry computer (for Pedro Pathing tests).
+extends: ../../../configs/robots/starter-bot.yaml
+name: pinpoint-bot
+pinpoint: { name: pinpoint, hub: control, port: 1, xPodOffsetIn: -3.0, yPodOffsetIn: -6.5 }

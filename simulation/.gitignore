@@ -5,3 +5,4 @@ runs/
 *.sqlite
 *.sqlite-*
 viewer/dist/
+libs/*/[0-9]*/

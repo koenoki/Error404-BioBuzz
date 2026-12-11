@@ -81,6 +81,15 @@ export interface UClass {
   instanceInits: Node[];
   /** Interface methods with bodies (default methods). */
   hasDefaults: boolean;
+  /** Anonymous classes: the `new T(...) { ... }` expression that declares it. */
+  anon?: Node;
+  /** Anonymous classes declared in this class's code (not in its nested classes). */
+  anons: UClass[];
+}
+
+/** The class_body node of a class, enum, interface or anonymous class. */
+export function classBody(c: UClass): Node {
+  return c.node.childForFieldName("body") ?? named(c.node).find((x) => x.type === "class_body")!;
 }
 
 export interface StaticImport {
@@ -134,6 +143,7 @@ export class JavaProject {
     }
     for (const unit of this.units.values()) this.resolveSupers(unit);
     for (const unit of this.units.values()) for (const c of allClasses(unit.classes)) this.collectMembers(c);
+    for (const unit of this.units.values()) for (const c of allClasses(unit.classes)) this.renameHiddenFields(c);
     this.computeOverloads();
     const entry = this.classes.get("u:" + entryFqn);
     if (!entry) throw new TranslationError(`class ${entryFqn} not found`, path, 0, 0);
@@ -191,6 +201,7 @@ export class JavaProject {
       annotations: annotations(n),
       instanceInits: [],
       hasDefaults: false,
+      anons: [],
     };
     const tps = n.childForFieldName("type_parameters");
     if (tps) for (const tp of named(tps)) c.typeParams.push(named(tp)[0]!.text);
@@ -205,7 +216,84 @@ export class JavaProject {
             c.nested.set(mm.childForFieldName("name")!.text, this.declareClass(unit, mm, c));
       }
     }
+    this.declareAnons(unit, c, body);
     return c;
+  }
+
+  /**
+   * Anonymous classes (`new T(...) { ... }`) in a class body, numbered like javac ($1, $2, ...).
+   * Each becomes an inner class of the class whose code contains it; it has an enclosing instance
+   * unless it appears in a static context.
+   */
+  private declareAnons(unit: Unit, owner: UClass, body: Node): void {
+    const MEMBER = new Set(["method_declaration", "constructor_declaration", "field_declaration", "constant_declaration", "static_initializer", "block"]);
+    const walk = (n: Node, member: Node | null, typeParams: string[]) => {
+      for (const ch of named(n)) {
+        if (ch.type === "class_declaration" || ch.type === "interface_declaration" || ch.type === "enum_declaration") continue;
+        if (ch.type === "enum_body_declarations") {
+          walk(ch, null, []);
+          continue;
+        }
+        let m = member;
+        let tps = typeParams;
+        if (member === null && MEMBER.has(ch.type)) {
+          m = ch;
+          if (ch.type === "method_declaration" || ch.type === "constructor_declaration") tps = typeParamsOf(ch);
+        }
+        if (ch.type === "object_creation_expression" && named(ch).some((x) => x.type === "class_body")) {
+          // arguments may hold anonymous classes too; the body belongs to the new class
+          for (const a of named(ch)) if (a.type !== "class_body") walk(a, m, tps);
+          this.declareAnon(unit, owner, ch, m, tps);
+          continue;
+        }
+        walk(ch, m, tps);
+      }
+    };
+    walk(body, null, []);
+  }
+
+  private declareAnon(unit: Unit, owner: UClass, n: Node, member: Node | null, typeParams: string[]): void {
+    const mods = member ? modifiers(member) : new Set<string>();
+    const inInterface = owner.kind === "interface";
+    const isStatic =
+      !member ||
+      member.type === "static_initializer" ||
+      member.type === "constant_declaration" ||
+      mods.has("static") ||
+      (inInterface && !(member.type === "method_declaration" && mods.has("default")));
+    const index = owner.anons.length + 1;
+    const c: UClass = {
+      key: owner.key + "$" + index,
+      simple: "$" + index,
+      tsName: owner.tsName + "$" + index,
+      kind: "class",
+      node: n,
+      unit,
+      outer: owner,
+      isStatic,
+      isAbstract: false,
+      superKey: null,
+      superNode: null,
+      interfaces: [],
+      fields: new Map(),
+      methods: new Map(),
+      ctors: [],
+      nested: new Map(),
+      enumConstants: [],
+      typeParams: [...typeParams],
+      annotations: new Map(),
+      instanceInits: [],
+      hasDefaults: false,
+      anon: n,
+      anons: [],
+    };
+    owner.anons.push(c);
+    this.classes.set(c.key, c);
+    const body = classBody(c);
+    for (const m of named(body))
+      if (m.type === "class_declaration" || m.type === "interface_declaration" || m.type === "enum_declaration")
+        this.errors.push(errAt(unit, m, "classes declared inside an anonymous class are not supported"));
+    this.declareAnons(unit, c, body);
   }
 
   private addImport(unit: Unit, n: Node): void {
@@ -289,6 +377,24 @@ export class JavaProject {
 
   private resolveSupers(unit: Unit): void {
     for (const c of allClasses(unit.classes)) {
+      if (c.anon) {
+        const tn = c.anon.childForFieldName("type")!;
+        const t = this.resolveType(c.outer, tn, c.typeParams, unit);
+        if (t.k !== "ref") {
+          this.errors.push(errAt(unit, tn, `cannot resolve type ${tn.text}`));
+          continue;
+        }
+        const uc = this.classes.get(t.key);
+        const isIface = uc ? uc.kind === "interface" : API[t.key]?.kind === "interface";
+        if (isIface) c.interfaces.push(t.key);
+        else {
+          c.superKey = t.key;
+          c.superNode = tn;
+          if (uc?.kind === "enum") this.errors.push(errAt(unit, tn, "enum types may not be instantiated"));
+          else if (!uc && !API[t.key]?.extensible) this.errors.push(errAt(unit, tn, `extending ${t.key} is not supported in the simulator`));
+        }
+        continue;
+      }
       const sc = c.node.childForFieldName("superclass");
       if (sc) {
         const tn = named(sc)[0]!;
@@ -315,7 +421,7 @@ export class JavaProject {
 
   private collectMembers(c: UClass): void {
     const unit = c.unit;
-    const body = c.node.childForFieldName("body")!;
+    const body = classBody(c);
     let members = named(body);
     if (c.kind === "enum") {
       for (const m of members) if (m.type === "enum_constant") c.enumConstants.push(m.childForFieldName("name")!.text);
@@ -398,6 +504,23 @@ export class JavaProject {
     for (const f of c.fields.values()) if (c.methods.has(f.name)) f.tsName = f.name + "$f";
   }
 
+  /**
+   * A field with the name of a superclass field hides it: Java keeps both, TypeScript would share
+   * one property, so the hiding field gets its own name.
+   */
+  private renameHiddenFields(c: UClass): void {
+    for (const f of c.fields.values()) {
+      if (f.isStatic) continue;
+      for (let s = this.superOf(c); s; s = this.superOf(s)) {
+        const sf = s.fields.get(f.name);
+        if (sf && !sf.isStatic) {
+          f.tsName = f.tsName + "$" + c.tsName;
+          break;
+        }
+      }
+    }
+  }
+
   private params(c: UClass, m: Node, typeParams: string[]): UParam[] {
     const ps = m.childForFieldName("parameters");
     if (!ps) return [];
@@ -452,17 +575,49 @@ export class JavaProject {
     }
   }
 
-  /** Does an API superclass of c (anywhere up the chain) declare a method with this name? */
-  apiHasMethod(c: UClass, name: string): boolean {
-    let k: string | null = c.superKey;
-    while (k) {
-      if (k.startsWith("u:")) {
-        k = this.classes.get(k)?.superKey ?? null;
-        continue;
-      }
-      return apiMember(k, name, false) !== null;
+  /** Was a method name declared with more than one signature anywhere in the project (mangled names)? */
+  isOverloaded(name: string): boolean {
+    return this.overloaded.has(name);
+  }
+
+  /** Direct supertypes of a user class with their type arguments (superclass first, then interfaces). */
+  superTypes(c: UClass): JType[] {
+    const memo = this.superTypeMemo.get(c.key);
+    if (memo) return memo;
+    const out: JType[] = [];
+    const errs = this.errors.length;
+    if (c.anon) {
+      out.push(this.resolveType(c.outer, c.anon.childForFieldName("type")!, c.typeParams, c.unit));
+    } else {
+      const sc = c.node.childForFieldName("superclass");
+      if (sc) out.push(this.resolveType(c, named(sc)[0]!, []));
+      const ifs = c.node.childForFieldName("interfaces") ?? named(c.node).find((x) => x.type === "super_interfaces" || x.type === "extends_interfaces");
+      if (ifs) for (const tn of named(named(ifs).find((x) => x.type === "type_list") ?? ifs)) out.push(this.resolveType(c, tn, []));
     }
-    return false;
+    this.errors.length = errs; // already reported when the class was declared
+    this.superTypeMemo.set(c.key, out);
+    return out;
+  }
+  private superTypeMemo = new Map<string, JType[]>();
+
+  /**
+   * Does an API supertype of c (a superclass or an interface, anywhere up the hierarchy) declare a
+   * method with this name? Such methods keep their Java name, since API code calls them by it.
+   */
+  apiHasMethod(c: UClass, name: string): boolean {
+    const seen = new Set<string>();
+    const visit = (key: string | null): boolean => {
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      if (!key.startsWith("u:")) {
+        if (apiMember(key, name, false) !== null) return true;
+        return (API[key]?.supers ?? []).some((s) => visit(s));
+      }
+      const u = this.classes.get(key);
+      if (!u) return false;
+      return visit(u.superKey) || u.interfaces.some((i) => visit(i));
+    };
+    return visit(c.key);
   }
 
   // ------------------------------------------------------------------------------- name lookup
@@ -612,6 +767,7 @@ export function allClasses(cs: Iterable<UClass>): UClass[] {
   const rec = (c: UClass) => {
     out.push(c);
     for (const n of c.nested.values()) rec(n);
+    for (const a of c.anons) rec(a);
   };
   for (const c of cs) rec(c);
   return out;

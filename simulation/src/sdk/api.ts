@@ -34,6 +34,11 @@ export interface ApiClass {
   module?: "sdk" | "rt";
   /** Export name in the module when it differs from the dotted Java simple name. */
   exportName?: string;
+  /**
+   * Functional interfaces: parameter types of the abstract method, comma-separated ("" for none);
+   * type variables refer to the interface's typeParams (used to resolve method references).
+   */
+  sam?: string;
 }
 
 const RC = "com.qualcomm.robotcore";
@@ -251,6 +256,18 @@ export const API: Record<string, ApiClass> = {
     members: "fromRadians:double fromDegrees:double toRadians:double toDegrees:double normalize:double fromUnit:double",
     statics: "normalizeRadians:double normalizeDegrees:double",
   },
+  UnnormalizedAngleUnit: {
+    fqn: `${EXT}.navigation.UnnormalizedAngleUnit`,
+    kind: "enum",
+    constants: "DEGREES RADIANS",
+    members: "fromRadians:double fromDegrees:double toRadians:double toDegrees:double getNormalized:AngleUnit",
+  },
+  CurrentUnit: {
+    fqn: `${EXT}.navigation.CurrentUnit`,
+    kind: "enum",
+    constants: "AMPS MILLIAMPS",
+    members: "toAmps:double toMilliAmps:double",
+  },
   DistanceUnit: {
     fqn: `${EXT}.navigation.DistanceUnit`,
     kind: "enum",
@@ -443,14 +460,14 @@ export const API: Record<string, ApiClass> = {
   Class: { fqn: "java.lang.Class", kind: "class", module: "rt", exportName: "JClass", members: "getSimpleName:String getName:String" },
   Number: { fqn: "java.lang.Number", kind: "class", module: "rt", exportName: "JNumber", members: "intValue:int doubleValue:double longValue:long floatValue:float" },
   CharSequence: { fqn: "java.lang.CharSequence", kind: "interface", module: "rt", exportName: "JCharSequence" },
-  Comparable: { fqn: "java.lang.Comparable", kind: "interface", module: "rt", exportName: "JComparable", typeParams: ["T"], members: "compareTo:int" },
-  Runnable: { fqn: "java.lang.Runnable", kind: "interface", module: "rt", exportName: "JRunnable", members: "run:void" },
+  Comparable: { fqn: "java.lang.Comparable", kind: "interface", module: "rt", exportName: "JComparable", typeParams: ["T"], members: "compareTo:int", sam: "T" },
+  Runnable: { fqn: "java.lang.Runnable", kind: "interface", module: "rt", exportName: "JRunnable", members: "run:void", sam: "" },
   Iterable: { fqn: "java.lang.Iterable", kind: "interface", module: "rt", exportName: "JIterable", typeParams: ["T"], members: "iterator:Iterator<T> forEach:void" },
   System: {
     fqn: "java.lang.System",
     kind: "class",
     exportName: "JSystem",
-    statics: "currentTimeMillis:long nanoTime:long .out:PrintStream .err:PrintStream",
+    statics: "currentTimeMillis:long nanoTime:long arraycopy:void .out:PrintStream .err:PrintStream",
   },
   File: {
     fqn: "java.io.File",
@@ -497,6 +514,8 @@ export const API: Record<string, ApiClass> = {
   SuppressWarnings: { fqn: "java.lang.SuppressWarnings", kind: "annotation", module: "rt" },
   Deprecated: { fqn: "java.lang.Deprecated", kind: "annotation", module: "rt" },
   FunctionalInterface: { fqn: "java.lang.FunctionalInterface", kind: "annotation", module: "rt" },
+  SafeVarargs: { fqn: "java.lang.SafeVarargs", kind: "annotation", module: "rt" },
+  SuppressLint: { fqn: "android.annotation.SuppressLint", kind: "annotation", module: "rt" },
 
   List: {
     fqn: "java.util.List",
@@ -506,25 +525,83 @@ export const API: Record<string, ApiClass> = {
     typeParams: ["E"],
     supers: ["Iterable"],
     members:
-      "add:boolean addAll:boolean get:E set:E remove:$listRemove size:int isEmpty:boolean clear:void contains:boolean indexOf:int iterator:Iterator<E> forEach:void toArray:Object[] toString:String",
+      "add:boolean addAll:boolean get:E set:E remove:$listRemove size:int isEmpty:boolean clear:void contains:boolean indexOf:int iterator:Iterator<E> forEach:void toArray:Object[] toString:String equals:boolean hashCode:int",
     statics: "of:List",
   },
   ArrayList: { fqn: "java.util.ArrayList", kind: "class", module: "rt", typeParams: ["E"], supers: ["List"], constructible: true },
   LinkedList: { fqn: "java.util.LinkedList", kind: "class", module: "rt", typeParams: ["E"], supers: ["List"], constructible: true, exportName: "ArrayList" },
   Collection: { fqn: "java.util.Collection", kind: "interface", module: "rt", typeParams: ["E"], supers: ["Iterable"], exportName: "ArrayList", members: "size:int isEmpty:boolean contains:boolean" },
   Iterator: { fqn: "java.util.Iterator", kind: "interface", module: "rt", exportName: "Iterator_", typeParams: ["E"], members: "hasNext:boolean next:E" },
-  Arrays: { fqn: "java.util.Arrays", kind: "class", module: "rt", statics: "asList:List fill:void toString:String sort:void" },
-  Collections: { fqn: "java.util.Collections", kind: "class", module: "rt", statics: "emptyList:List unmodifiableList:List" },
-  Map: { fqn: "java.util.Map", kind: "interface", module: "rt", exportName: "HashMap", typeParams: ["K", "V"], members: "put:V get:V getOrDefault:V containsKey:boolean remove:V size:int isEmpty:boolean clear:void keySet:List<K> values:List<V>" },
+  Arrays: { fqn: "java.util.Arrays", kind: "class", module: "rt", statics: "asList:List fill:void toString:String sort:void copyOf:$arg0 copyOfRange:$arg0 equals:boolean hashCode:int" },
+  Collections: { fqn: "java.util.Collections", kind: "class", module: "rt", statics: "emptyList:List unmodifiableList:List singletonList:List" },
+  Map: {
+    fqn: "java.util.Map",
+    kind: "interface",
+    module: "rt",
+    exportName: "HashMap",
+    typeParams: ["K", "V"],
+    members:
+      "put:V get:V getOrDefault:V containsKey:boolean remove:V size:int isEmpty:boolean clear:void keySet:List<K> values:List<V> " +
+      "entrySet:List<Map.Entry<K,V>> putIfAbsent:V computeIfAbsent:V forEach:void",
+  },
+  "Map.Entry": { fqn: "java.util.Map.Entry", kind: "interface", module: "rt", exportName: "MapEntry", typeParams: ["K", "V"], members: "getKey:K getValue:V equals:boolean hashCode:int" },
+  NavigableMap: {
+    fqn: "java.util.NavigableMap",
+    kind: "interface",
+    module: "rt",
+    exportName: "TreeMap",
+    typeParams: ["K", "V"],
+    supers: ["Map"],
+    members:
+      "firstKey:K lastKey:K firstEntry:Map.Entry<K,V> lastEntry:Map.Entry<K,V> floorEntry:Map.Entry<K,V> floorKey:K ceilingEntry:Map.Entry<K,V> ceilingKey:K " +
+      "lowerEntry:Map.Entry<K,V> lowerKey:K higherEntry:Map.Entry<K,V> higherKey:K",
+  },
+  SortedMap: { fqn: "java.util.SortedMap", kind: "interface", module: "rt", exportName: "TreeMap", typeParams: ["K", "V"], supers: ["Map"], members: "firstKey:K lastKey:K" },
+  TreeMap: { fqn: "java.util.TreeMap", kind: "class", module: "rt", typeParams: ["K", "V"], supers: ["NavigableMap", "SortedMap"], constructible: true, extensible: true },
+  Queue: { fqn: "java.util.Queue", kind: "interface", module: "rt", exportName: "ArrayDeque", typeParams: ["E"], supers: ["Collection"], members: "add:boolean offer:boolean remove:E poll:E peek:E element:E" },
+  Deque: {
+    fqn: "java.util.Deque",
+    kind: "interface",
+    module: "rt",
+    exportName: "ArrayDeque",
+    typeParams: ["E"],
+    supers: ["Queue"],
+    members:
+      "addFirst:void addLast:void offerFirst:boolean offerLast:boolean push:void pop:E removeFirst:E removeLast:E pollFirst:E pollLast:E " +
+      "peekFirst:E peekLast:E getFirst:E getLast:E addAll:boolean clear:void iterator:Iterator<E> forEach:void toString:String",
+  },
+  ArrayDeque: { fqn: "java.util.ArrayDeque", kind: "class", module: "rt", typeParams: ["E"], supers: ["Deque"], constructible: true },
+  Objects: {
+    fqn: "java.util.Objects",
+    kind: "class",
+    module: "rt",
+    statics: "equals:boolean hashCode:int hash:int isNull:boolean nonNull:boolean toString:String requireNonNull:$arg0 requireNonNullElse:$arg0",
+  },
+  OptionalDouble: { fqn: "java.util.OptionalDouble", kind: "class", module: "rt", statics: "empty:OptionalDouble of:OptionalDouble", members: "isPresent:boolean isEmpty:boolean getAsDouble:double orElse:double toString:String" },
+  TimeUnit: {
+    fqn: "java.util.concurrent.TimeUnit",
+    kind: "enum",
+    module: "rt",
+    constants: "NANOSECONDS MICROSECONDS MILLISECONDS SECONDS MINUTES HOURS DAYS",
+    members: "convert:long toNanos:long toMicros:long toMillis:long toSeconds:long toMinutes:long",
+  },
   HashMap: { fqn: "java.util.HashMap", kind: "class", module: "rt", typeParams: ["K", "V"], supers: ["Map"], constructible: true },
   LinkedHashMap: { fqn: "java.util.LinkedHashMap", kind: "class", module: "rt", typeParams: ["K", "V"], supers: ["Map"], constructible: true, exportName: "HashMap" },
   Locale: { fqn: "java.util.Locale", kind: "class", module: "rt", exportName: "JLocale", statics: ".US:Locale .ENGLISH:Locale .ROOT:Locale getDefault:Locale" },
   Random: { fqn: "java.util.Random", kind: "class", exportName: "JRandom", constructible: true, members: "nextDouble:double nextFloat:float nextInt:int nextLong:long nextBoolean:boolean nextGaussian:double setSeed:void" },
-  Supplier: { fqn: "java.util.function.Supplier", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "get:T" },
-  Function: { fqn: "java.util.function.Function", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T", "R"], members: "apply:R" },
-  Consumer: { fqn: "java.util.function.Consumer", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "accept:void" },
-  BooleanSupplier: { fqn: "java.util.function.BooleanSupplier", kind: "interface", module: "rt", exportName: "JFunctional", members: "getAsBoolean:boolean" },
-  DoubleSupplier: { fqn: "java.util.function.DoubleSupplier", kind: "interface", module: "rt", exportName: "JFunctional", members: "getAsDouble:double" },
+  Supplier: { fqn: "java.util.function.Supplier", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "get:T", sam: "" },
+  Function: { fqn: "java.util.function.Function", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T", "R"], members: "apply:R", sam: "T" },
+  BiFunction: { fqn: "java.util.function.BiFunction", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T", "U", "R"], members: "apply:R", sam: "T,U" },
+  UnaryOperator: { fqn: "java.util.function.UnaryOperator", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "apply:T", sam: "T" },
+  Consumer: { fqn: "java.util.function.Consumer", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "accept:void", sam: "T" },
+  BiConsumer: { fqn: "java.util.function.BiConsumer", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T", "U"], members: "accept:void", sam: "T,U" },
+  Predicate: { fqn: "java.util.function.Predicate", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "test:boolean", sam: "T" },
+  BooleanSupplier: { fqn: "java.util.function.BooleanSupplier", kind: "interface", module: "rt", exportName: "JFunctional", members: "getAsBoolean:boolean", sam: "" },
+  DoubleSupplier: { fqn: "java.util.function.DoubleSupplier", kind: "interface", module: "rt", exportName: "JFunctional", members: "getAsDouble:double", sam: "" },
+  DoubleUnaryOperator: { fqn: "java.util.function.DoubleUnaryOperator", kind: "interface", module: "rt", exportName: "JFunctional", members: "applyAsDouble:double", sam: "double" },
+  DoubleBinaryOperator: { fqn: "java.util.function.DoubleBinaryOperator", kind: "interface", module: "rt", exportName: "JFunctional", members: "applyAsDouble:double", sam: "double,double" },
+  ToDoubleFunction: { fqn: "java.util.function.ToDoubleFunction", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "applyAsDouble:double", sam: "T" },
+  Comparator: { fqn: "java.util.Comparator", kind: "interface", module: "rt", exportName: "JFunctional", typeParams: ["T"], members: "compare:int", sam: "T,T" },
 };
 
 /** Lookup by fully qualified name. Nested types are registered with a dotted FQN. */

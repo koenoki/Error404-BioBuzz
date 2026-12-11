@@ -13,6 +13,7 @@ import type { RobotConfig } from "../robot/config.ts";
 import type { Scenario } from "./scenario.ts";
 import type { Replay } from "../replay/format.ts";
 import { isSimSignal } from "../translator/runtime.ts";
+import { installPedro, pedroRoots } from "../libs/pedro.ts";
 
 export const SIM_ROOT = resolve(import.meta.dir, "../..");
 export const REPO_ROOT = resolve(SIM_ROOT, "..");
@@ -59,8 +60,27 @@ export class TranslationFailed extends Error {
   }
 }
 
+let pedroWarned = false;
+
+/**
+ * Library source roots searched after the code's own: Pedro Pathing (installed on first use; see
+ * src/libs/pedro.ts). Without network on first use, code that doesn't use Pedro still runs.
+ */
+export async function libraryRoots(): Promise<string[]> {
+  const ready = pedroRoots();
+  if (ready) return ready;
+  try {
+    return await installPedro((s) => console.error(s));
+  } catch (e) {
+    if (!pedroWarned) console.error(`warning: Pedro Pathing is not available (${(e as Error).message}); OpModes that use it will not translate`);
+    pedroWarned = true;
+    return [];
+  }
+}
+
 /** Translates and imports an OpMode. Generated code goes to simulation/generated/<hash>/. */
-export async function compileOpMode(entry: string, roots: string[] = [TEAMCODE_ROOT]): Promise<CompiledOpMode> {
+export async function compileOpMode(entry: string, codeRoots: string[] = [TEAMCODE_ROOT]): Promise<CompiledOpMode> {
+  const roots = [...codeRoots, ...(await libraryRoots())];
   const key = sourceHash(roots, entry + translatorHash);
   const outDir = join(SIM_ROOT, "generated", key);
   const res = await translate({ roots, entry, outDir });

@@ -614,15 +614,18 @@ export class Simulation implements Host {
     const e = pp.est;
     const eh = e.h + dh * port.yawScalar;
     const mid = e.h + (dh * port.yawScalar) / 2;
-    e.x += Math.cos(mid) * fwd - Math.sin(mid) * lat;
-    e.y += Math.sin(mid) * fwd + Math.cos(mid) * lat;
+    const ex = Math.cos(mid) * fwd - Math.sin(mid) * lat;
+    const ey = Math.sin(mid) * fwd + Math.cos(mid) * lat;
+    e.x += ex;
+    e.y += ey;
     e.h = wrapAngle(eh);
     port.x = e.x * 1000;
     port.y = e.y * 1000;
     port.h = e.h;
-    port.vx = (fwd / h) * 1000;
-    port.vy = (lat / h) * 1000;
-    port.vh = dh / h;
+    // the device reports velocity in its own (field) coordinate frame, like its position
+    port.vx = (ex / h) * 1000;
+    port.vy = (ey / h) * 1000;
+    port.vh = (dh * port.yawScalar) / h;
     port.encX += fwd * 1000 * port.ticksPerMm * port.dirX;
     port.encY += lat * 1000 * port.ticksPerMm * port.dirY;
   }

@@ -1,5 +1,5 @@
 /** Utilities, telemetry, navigation units and java.lang system classes backed by simulation time. */
-import { Exception, IllegalArgumentException, JEnum, objToString, Boxed, format, formatWithLocale } from "../translator/runtime.ts";
+import { ArrayIndexOutOfBoundsException, Exception, IllegalArgumentException, JEnum, NullPointerException, objToString, Boxed, format, formatWithLocale } from "../translator/runtime.ts";
 import { host, parentOf } from "./host.ts";
 import { enumValueOf, setPose2DFactory, YawPitchRollAngles } from "./hardware.ts";
 
@@ -263,6 +263,51 @@ export class AngleUnit extends JEnum {
   }
 }
 
+/** Angle units for rates and accumulated angles (no normalization). */
+export class UnnormalizedAngleUnit extends JEnum {
+  static readonly DEGREES = new UnnormalizedAngleUnit("DEGREES", 0);
+  static readonly RADIANS = new UnnormalizedAngleUnit("RADIANS", 1);
+  static values(): UnnormalizedAngleUnit[] {
+    return [UnnormalizedAngleUnit.DEGREES, UnnormalizedAngleUnit.RADIANS];
+  }
+  static valueOf(n: string): UnnormalizedAngleUnit {
+    return enumValueOf(UnnormalizedAngleUnit.values(), n);
+  }
+  fromRadians(r: number): number {
+    return this === UnnormalizedAngleUnit.DEGREES ? (r * 180) / Math.PI : r;
+  }
+  fromDegrees(d: number): number {
+    return this === UnnormalizedAngleUnit.RADIANS ? (d * Math.PI) / 180 : d;
+  }
+  toRadians(v: number): number {
+    return this === UnnormalizedAngleUnit.DEGREES ? (v * Math.PI) / 180 : v;
+  }
+  toDegrees(v: number): number {
+    return this === UnnormalizedAngleUnit.RADIANS ? (v * 180) / Math.PI : v;
+  }
+  getNormalized(): AngleUnit {
+    return this === UnnormalizedAngleUnit.DEGREES ? AngleUnit.DEGREES : AngleUnit.RADIANS;
+  }
+}
+
+/** Electric current units (DcMotorEx.getCurrent). */
+export class CurrentUnit extends JEnum {
+  static readonly AMPS = new CurrentUnit("AMPS", 0);
+  static readonly MILLIAMPS = new CurrentUnit("MILLIAMPS", 1);
+  static values(): CurrentUnit[] {
+    return [CurrentUnit.AMPS, CurrentUnit.MILLIAMPS];
+  }
+  static valueOf(n: string): CurrentUnit {
+    return enumValueOf(CurrentUnit.values(), n);
+  }
+  toAmps(v: number): number {
+    return this === CurrentUnit.MILLIAMPS ? v / 1000 : v;
+  }
+  toMilliAmps(v: number): number {
+    return this === CurrentUnit.AMPS ? v * 1000 : v;
+  }
+}
+
 const MM_PER: Record<string, number> = { METER: 1000, CM: 10, MM: 1, INCH: 25.4 };
 
 export class DistanceUnit extends JEnum {
@@ -399,6 +444,14 @@ export class JPrintStream {
 
 export const JSystem = {
   currentTimeMillis: (): number => Math.floor(host().time() * 1000) + 1_800_000_000_000,
+  /** System.arraycopy (overlapping copies within one array behave as if through a temporary copy). */
+  arraycopy(src: unknown[], srcPos: number, dst: unknown[], dstPos: number, length: number): void {
+    if (src === null || dst === null) throw new NullPointerException("arraycopy: null array");
+    if (srcPos < 0 || dstPos < 0 || length < 0 || srcPos + length > src.length || dstPos + length > dst.length)
+      throw new ArrayIndexOutOfBoundsException(`arraycopy: last source index ${srcPos + length} out of bounds for length ${src.length}`);
+    const tmp = src.slice(srcPos, srcPos + length);
+    for (let i = 0; i < length; i++) dst[dstPos + i] = tmp[i];
+  },
   nanoTime: (): number => Math.round(host().time() * 1e9),
   out: new JPrintStream("OUT"),
   err: new JPrintStream("ERR"),

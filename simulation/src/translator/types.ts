@@ -129,9 +129,18 @@ export function strTag(t: JType): string {
   if (isString(t)) return "String";
   // collections and maps of Double/Float print their numbers as doubles/floats
   if (t.k === "ref" && t.args.length) {
-    const last = prim(t.args[t.args.length - 1]!);
-    if (last === "double") return "Object:double";
-    if (last === "float") return "Object:float";
+    const fmt = (a: JType | undefined) => {
+      const p = a ? prim(a) : null;
+      return p === "double" || p === "float" ? p : "";
+    };
+    if (t.args.length === 2) {
+      const k = fmt(t.args[0]);
+      const v = fmt(t.args[1]);
+      if (k || v) return k === v ? `Object:${k}` : `Object:${k}|${v}`;
+      return "Object";
+    }
+    const last = fmt(t.args[t.args.length - 1]);
+    if (last) return `Object:${last}`;
   }
   return "Object";
 }
