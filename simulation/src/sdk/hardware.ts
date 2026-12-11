@@ -264,6 +264,9 @@ export class DcMotorImplEx extends DcMotorEx {
     if (Number.isNaN(power)) throw new IllegalArgumentException("power must be a number");
     p.power = power * this.sign();
     p.velocityCommand = false;
+    // the controller skips writes that would not change the hub's power
+    if (p.power === p.lastPowerSent) return;
+    p.lastPowerSent = p.power;
     write(p.hub);
   }
   getPower(): number {
@@ -287,6 +290,7 @@ export class DcMotorImplEx extends DcMotorEx {
     }
     if (p.mode !== m) p.modeGeneration++;
     p.mode = m;
+    p.lastPowerSent = Number.NaN;
     write(p.hub);
   }
   getMode(): RunMode {
@@ -336,6 +340,7 @@ export class DcMotorImplEx extends DcMotorEx {
   // ---- DcMotorEx
   setMotorEnable(): void {
     this.port.enabled = true;
+    this.port.lastPowerSent = Number.NaN;
     write(this.port.hub);
   }
   setMotorDisable(): void {
@@ -359,6 +364,7 @@ export class DcMotorImplEx extends DcMotorEx {
     }
     p.velocityTarget = Math.max(-32767, Math.min(32767, Math.round(tps * this.sign())));
     p.velocityCommand = true;
+    p.lastPowerSent = Number.NaN;
     write(p.hub);
   }
   getVelocity(unit?: { fromDegrees(x: number): number } | null): number {

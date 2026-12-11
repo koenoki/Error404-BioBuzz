@@ -1,0 +1,15 @@
+# A stand-in for the real robot in calibration tests: the starter bot with "true" parameters the
+# fitter does not know. `sim sysid run --robot` on this produces a log as if from a real robot.
+extends: ../../../configs/robots/starter-bot.yaml
+name: perturbed-starter-bot
+yawInertia: 0.45
+battery: { internalOhm: 0.05 }
+drivetrain:
+  calib: { torqueScale: 0.85, speedScale: 0.92 }
+  rollingResistance: 0.03
+  rollerDrag: 8
+  friction: 0.75
+motors:
+  - { name: pollen_launcher, calib: { speedScale: 0.95, frictionScale: 3 } }
+launchers:
+  - { name: pollen, flywheelInertia: 0.0007 }

@@ -8,10 +8,11 @@
  */
 import { initPhysics, PhysicsWorld, quatZ, yawOf, RAPIER } from "../physics/world.ts";
 import { Battery, MotorUnit, motorSpec } from "../physics/motor.ts";
-import { MecanumDrive, rollerSign, type WheelState } from "../physics/drivetrain.ts";
-import { wheelPositions, type RobotConfig, type CameraConfig } from "../robot/config.ts";
+import type { MecanumDrive, WheelState } from "../physics/drivetrain.ts";
+import { buildDrive, motorScales, yawInertiaOf } from "../physics/robot-model.ts";
+import type { RobotConfig, CameraConfig } from "../robot/config.ts";
 import { encoderPosition, newHub, newMotorPort, newServoPort, type CameraPort, type DevicePort, type Hub, type ImuPort, type MotorPort, type PinpointPort, type ServoPort } from "../sdk/ports.ts";
-import { OpModeStopped, type CostModel, type Host, type TelemetryFrame } from "../sdk/host.ts";
+import { OpModeStopped, VirtualFiles, type CostModel, type Host, type TelemetryFrame } from "../sdk/host.ts";
 import { Launcher, stepServo } from "../mechanisms/launcher.ts";
 import { makeProjectile, stepProjectile, type Projectile } from "../mechanisms/projectile.ts";
 import { cellBox, cellFrame, crossesOpening, hivePivot, pointInBox, restTilt, type CellFrame } from "../field/hive.ts";
@@ -36,6 +37,14 @@ export interface SimOptions {
   samplePeriod?: number;
   /** Seconds after STOP that robot code may keep running before it is force-stopped. */
   stopGraceS?: number;
+  /**
+   * "match" (default): the BIOBUZZ field, game elements, rules and the 30 s AUTO timer.
+   * "open": an empty floor and no match timer, like running an OpMode in the shop (system
+   * identification); the OpMode runs until it returns or maxS after START.
+   */
+  environment?: "match" | "open";
+  /** Open environment: STOP is pressed this many seconds after START. */
+  maxS?: number;
 }
 
 type ElementState = "field" | "held" | "flight" | "cell" | "out" | "staged";
@@ -99,6 +108,12 @@ export class Simulation implements Host {
   private codeEnded = false;
   private tCodeEnded = 0;
   readonly costs: CostModel = { loop: 2e-6, check: 5e-5, telemetry: 1e-4 };
+  readonly files = new VirtualFiles();
+  /** STOP time after START (30 s AUTO in a match, maxS in the open environment). */
+  private readonly autoS: number;
+  /** End of the recorded period after START (AUTO + transition in a match). */
+  private readonly endS: number;
+  readonly open: boolean;
 
   // ---- world
   physics!: PhysicsWorld;
@@ -166,6 +181,9 @@ export class Simulation implements Host {
     this.rngField = this.rng.fork("field");
     this.rngCode = this.rng.fork("code");
     this.alliance = scenario.start.alliance;
+    this.open = opts.environment === "open";
+    this.autoS = this.open ? opts.maxS : AUTO_S;
+    this.endS = this.open ? opts.maxS + 1 : END_S;
     this.camNoise = { rangeNoise: scenario.camera.rangeNoise, angleNoiseDeg: scenario.camera.angleNoiseDeg, dropout: scenario.camera.dropout, extraLatency: scenario.camera.extraLatencyS };
     this.hives = {
       red: { alliance: "red", upCell: scenario.hiveUp.red, tilt: restTilt(scenario.hiveUp.red), tipping: null, tips: [] },
@@ -181,6 +199,8 @@ export class Simulation implements Host {
       record: opts.record ?? true,
       samplePeriod: opts.samplePeriod ?? 0.02,
       stopGraceS: opts.stopGraceS ?? 0.5,
+      environment: opts.environment ?? "match",
+      maxS: opts.maxS ?? 300,
     });
     s.build();
     return s;
@@ -191,7 +211,7 @@ export class Simulation implements Host {
   private build(): void {
     const r = this.robot;
     const sc = this.scenario;
-    this.physics = new PhysicsWorld(this.opts.dt);
+    this.physics = new PhysicsWorld(this.opts.dt, !this.open);
     this.battery = new Battery(sc.batteryV, r.battery.internalOhm);
     for (const [name, h] of Object.entries(r.hubs)) {
       const hub = newHub(name, h.transactionMs / 1000);
@@ -200,34 +220,26 @@ export class Simulation implements Host {
       this.ports.set(name === "control" ? "Control Hub" : name === "expansion" ? "Expansion Hub 2" : name, { kind: "voltage", name, hub });
     }
     const hub = (n: string) => this.hubs.get(n)!;
-    const variation = (name: string) => sc.motorVariation[name] ?? { torqueScale: 1, speedScale: 1 };
+    const variation = (name: string) => sc.motorVariation[name];
 
     // drivetrain
-    const dt = r.drivetrain;
-    const spec = motorSpec(dt.motorModel);
-    const pos = wheelPositions(r);
-    for (const key of ["leftFront", "rightFront", "leftBack", "rightBack"] as const) {
-      const w = dt.wheels[key];
-      const port = newMotorPort(w.name, hub(w.hub), w.port, spec.ticksPerRev, spec.freeRpm);
-      this.ports.set(w.name, port);
-      const unit = new MotorUnit(port, spec, variation(w.name));
-      this.motorUnits.set(w.name, unit);
-      this.wheels.push({ key, x: pos[key].x, y: pos[key].y, s: rollerSign(key), forwardSign: w.forwardSign, motor: unit, omega: 0, angle: 0 });
-    }
+    const built = buildDrive(
+      r,
+      (key, name, ticks, rpm) => {
+        const w = r.drivetrain.wheels[key];
+        const port = newMotorPort(name, hub(w.hub), w.port, ticks, rpm);
+        this.ports.set(name, port);
+        return port;
+      },
+      variation,
+      sc.frictionScale,
+    );
+    this.drive = built.drive;
+    this.wheels = built.wheels;
+    for (const w of this.wheels) this.motorUnits.set(w.motor.port.name, w.motor);
     const L = m(r.lengthIn);
     const W = m(r.widthIn);
-    const yawInertia = r.yawInertia ?? (r.massKg * (L * L + W * W)) / 12;
-    this.drive = new MecanumDrive(this.wheels, {
-      mass: r.massKg,
-      yawInertia,
-      wheelRadius: m(dt.wheelRadiusIn),
-      wheelInertia: dt.wheelInertia + spec.reflectedInertia,
-      friction: dt.friction * sc.frictionScale,
-      slipSpeed: dt.slipSpeed,
-      rollerDrag: dt.rollerDrag,
-      gravity: 9.81,
-      rollingResistance: 0.015,
-    });
+    const yawInertia = yawInertiaOf(r);
 
     // other motors
     const launcherMotors = new Set((r.launchers ?? []).map((l) => l.motor.name));
@@ -235,7 +247,7 @@ export class Simulation implements Host {
       const ms = motorSpec(mc.model);
       const port = newMotorPort(mc.name, hub(mc.hub), mc.port, ms.ticksPerRev, ms.freeRpm);
       this.ports.set(mc.name, port);
-      const unit = new MotorUnit(port, ms, variation(mc.name));
+      const unit = new MotorUnit(port, ms, motorScales(mc.calib, variation(mc.name)));
       this.motorUnits.set(mc.name, unit);
       if (!launcherMotors.has(mc.name)) this.freeMotors.push({ unit, omega: 0, inertia: 2e-4 + ms.reflectedInertia });
     }
@@ -274,8 +286,10 @@ export class Simulation implements Host {
     this.robotBody = this.physics.addRobot(start.x, start.y, start.h, L, W, m(r.heightIn), r.massKg, yawInertia);
     if (this.imu) this.imu.yaw = 0; // the IMU's yaw is relative to its power-on orientation
 
-    this.stageElements();
-    this.checkStart();
+    if (!this.open) {
+      this.stageElements();
+      this.checkStart();
+    }
     this.event(-Infinity, "init", { alliance: this.alliance });
   }
 
@@ -287,6 +301,12 @@ export class Simulation implements Host {
     if (this.startPoseCache) return this.startPoseCache;
     const s = this.scenario.start;
     const e = this.scenario.startError;
+    if (this.open) {
+      // open floor: the given pose, or the origin facing +x
+      const h = typeof s.heading === "number" ? s.heading : 0;
+      this.startPoseCache = { x: m((s.xIn === "wall" ? 0 : s.xIn) + e.xIn), y: m(s.yIn + e.yIn), h: ((h + e.headingDeg) * Math.PI) / 180 };
+      return this.startPoseCache;
+    }
     const r = this.robot;
     const y = s.yIn + e.yIn;
     const wallX = (h: number) => {
@@ -393,12 +413,12 @@ export class Simulation implements Host {
   }
 
   get stopRequested(): boolean {
-    return this.tCode >= this.tStart + AUTO_S;
+    return this.tCode >= this.tStart + this.autoS;
   }
 
   charge(seconds: number): void {
     this.tCode += seconds;
-    if (this.stopRequested && this.tCode > this.tStart + AUTO_S + this.opts.stopGraceS)
+    if (this.stopRequested && this.tCode > this.tStart + this.autoS + this.opts.stopGraceS)
       throw new OpModeStopped("robot code did not stop within the grace period after AUTO ended");
     this.advance(this.tCode);
   }
@@ -483,9 +503,9 @@ export class Simulation implements Host {
     }
   }
 
-  /** Runs physics to the end of the AUTO->TELEOP transition. */
+  /** Runs physics to the end of the AUTO->TELEOP transition (open environment: shortly after the code ends). */
   finishMatch(): void {
-    const end = this.tStart + END_S;
+    const end = this.open ? Math.min(this.tStart + this.endS, Math.max(this.tCode, this.tStart) + 0.5) : this.tStart + END_S;
     if (this.tCode < end) this.tCode = end;
     this.advance(end);
   }
@@ -501,12 +521,12 @@ export class Simulation implements Host {
     const t = this.tPhys + h;
     const matchT = t - this.tStart;
     // AUTO over: the SDK stops the OpMode; actuators go to zero power
-    if (matchT >= AUTO_S && !this.autoSnapshot) {
+    if (matchT >= this.autoS && !this.autoSnapshot) {
       this.autoSnapshot = this.assessAuto();
       this.stopActuators();
       this.event(t, "auto_end", { leave: this.autoSnapshot.leave, park: this.autoSnapshot.park });
     }
-    const afterAuto = matchT >= AUTO_S;
+    const afterAuto = matchT >= this.autoS;
     if (afterAuto) this.stopActuators();
 
     for (const s of this.servos) stepServo(s, h);
@@ -541,8 +561,10 @@ export class Simulation implements Host {
     this.updateSensors(h);
     if (Number.isFinite(this.tStart) && matchT >= 0 && !afterAuto) this.stepMechanisms(h);
     this.stepProjectiles(h);
-    this.stepHives(t);
-    this.stepRules(t, matchT);
+    if (!this.open) {
+      this.stepHives(t);
+      this.stepRules(t, matchT);
+    }
     if (this.opts.record && t >= this.nextSample) {
       this.sample(t);
       this.nextSample = t + this.opts.samplePeriod;
@@ -560,7 +582,7 @@ export class Simulation implements Host {
       this.imu.yawRate = body.angvel().z;
     }
     if (this.pinpoint) this.updatePinpoint(h, p.x, p.y, yaw);
-    for (const cam of this.cameras) this.updateCamera(cam, p.x, p.y, yaw);
+    if (!this.open) for (const cam of this.cameras) this.updateCamera(cam, p.x, p.y, yaw);
   }
 
   private startYawCache: number | null = null;
@@ -995,7 +1017,7 @@ export class Simulation implements Host {
     const autoPoints = (snap.leave ? POINTS.leave : 0) + (snap.park ? POINTS.autoPark : 0) + tips.length * POINTS.tip;
     let cellElements = 0;
     for (const e of this.elements.values()) if (e.state === "cell" && e.cell?.alliance === this.alliance && e.cell.side === hv.upCell) cellElements++;
-    const runFor = Math.max(1e-9, Math.min(this.tCodeEnded || this.tCode, this.tStart + AUTO_S) - this.tStart);
+    const runFor = Math.max(1e-9, Math.min(this.tCodeEnded || this.tCode, this.tStart + this.autoS) - this.tStart);
     return {
       ok: this.crash === null && this.startViolations.length === 0,
       crashed: this.crash,
@@ -1036,7 +1058,7 @@ export class Simulation implements Host {
     }
     return {
       version: REPLAY_VERSION,
-      meta: { ...meta, scenario: this.scenario, seed: this.scenario.seed, robot: this.robot.name, createdAt: new Date().toISOString(), durationS: END_S, simVersion: SIM_VERSION },
+      meta: { ...meta, scenario: this.scenario, seed: this.scenario.seed, robot: this.robot.name, createdAt: new Date().toISOString(), durationS: this.open ? Math.round((this.tPhys - this.tStart) * 100) / 100 : END_S, simVersion: SIM_VERSION, environment: this.open ? "open" : "match" },
       scene: { field: "biobuzz-2026", objects },
       tracks,
       hiveTilt: this.hiveTilt,
@@ -1071,6 +1093,11 @@ export class Simulation implements Host {
   }
 
   /** True robot pose (m, rad) for tests and tools. */
+  /** Battery voltage as the hubs measure it (V). */
+  batteryVoltage(): number {
+    return this.battery.voltage;
+  }
+
   truePose(): { x: number; y: number; h: number } {
     const p = this.robotBody.translation();
     return { x: p.x, y: p.y, h: yawOf(this.robotBody.rotation()) };

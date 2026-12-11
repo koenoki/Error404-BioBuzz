@@ -75,6 +75,8 @@ export interface Replay {
     createdAt: string;
     durationS: number;
     simVersion: string;
+    /** "open" = empty floor, no match timer (system identification); default "match". */
+    environment?: "match" | "open";
   };
   scene: { field: string; objects: SceneObject[] };
   tracks: Record<string, Track>;
@@ -82,6 +84,12 @@ export interface Replay {
   hiveTilt: Record<"red" | "blue", { t: number[]; v: number[] }>;
   /** The robot's own pose estimate (odometry / follower), field frame, if available. */
   ghost?: { t: number[]; x: number[]; y: number[]; h: number[]; source: string };
+  /**
+   * A path measured on the real robot, drawn over the simulated one (sim-vs-real overlay,
+   * Phase 2 calibration). Field frame (m, rad). Channels named "real:<name>" are its measured
+   * counterparts of the simulated channels.
+   */
+  overlay?: { t: number[]; x: number[]; y: number[]; h: number[]; source: string; label: string };
   /** Planned path drawn by the robot code (Pedro), field frame (m). */
   planned?: { t: number; points: [number, number][] }[];
   events: ReplayEvent[];

@@ -43,6 +43,11 @@ export interface MotorPort {
   power: number;
   /** True when the last command was setVelocity (ticks/s target in velocityTarget). */
   velocityCommand: boolean;
+  /**
+   * The power last sent to the hub (NaN = unknown). LynxDcMotorController keeps the last known
+   * power and skips a write that would not change it, so repeated setPower(x) calls are free.
+   */
+  lastPowerSent: number;
   velocityTarget: number;
   mode: RunMode;
   /** Incremented on every mode change; the firmware resets its PID state on change. */
@@ -204,6 +209,7 @@ export function newMotorPort(name: string, hub: Hub, port: number, ticksPerRev: 
     maxRpm,
     power: 0,
     velocityCommand: false,
+    lastPowerSent: Number.NaN,
     velocityTarget: 0,
     mode: "RUN_WITHOUT_ENCODER",
     modeGeneration: 0,

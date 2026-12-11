@@ -60,10 +60,14 @@ export function motorSpec(name: string): MotorSpec {
   return s;
 }
 
-/** Per-unit variation (scenario randomization): multiplies torque and free speed. */
+/**
+ * Multipliers on the datasheet model: robot calibration (system identification) times scenario
+ * variation. frictionScale multiplies the gearbox friction (default 1).
+ */
 export interface MotorVariation {
   torqueScale: number;
   speedScale: number;
+  frictionScale?: number;
 }
 
 const NOMINAL_V = 12;
@@ -115,8 +119,11 @@ export class MotorUnit {
       this.batteryCurrent = d * winding + (v !== 0 ? Math.abs(d) * this.spec.freeCurrentA : 0);
       this.port.appliedDuty = d;
     }
-    // gearbox friction: viscous plus smoothed Coulomb
-    tau -= 0.01 * (stall / free) * omega + 0.01 * stall * Math.tanh(omega / 0.5);
+    // gearbox friction: viscous plus smoothed Coulomb, from the nominal datasheet torque/speed
+    const fs = this.variation.frictionScale ?? 1;
+    const stall0 = this.spec.stallTorqueNm;
+    const free0 = (this.spec.freeRpm * 2 * Math.PI) / 60;
+    tau -= fs * (0.01 * (stall0 / free0) * omega + 0.01 * stall0 * Math.tanh(omega / 0.5));
     this.port.current = current;
     return tau;
   }

@@ -9,6 +9,8 @@
   --series-1: #338ced;
   --series-2: #e76624;
   --reference: #9c9c9c;
+  --real: #00a888;
+  --ghost: #d28e05;
   --red: #e5484d;
   --blue: #3e83f7;
   --good: #0aac23;
@@ -57,3 +59,8 @@ figcaption { color: var(--text-secondary); font-size: 11px; display: inline; }
 .legend i.dash { background: repeating-linear-gradient(90deg, var(--reference) 0 3px, transparent 3px 5px) !important; }
 figure canvas { width: 100%; height: 110px; display: block; }
 #tooltip { position: fixed; pointer-events: none; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; font-size: 12px; font-variant-numeric: tabular-nums; z-index: 10; }
+i.swatch { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 2px; }
+i.swatch.real { border-color: var(--real); }
+i.swatch.ghost { border-color: var(--ghost); border-top-style: dashed; }
+#fly-pick { margin-left: 8px; padding: 0 4px; font-size: 11px; }
+[hidden] { display: none !important; }

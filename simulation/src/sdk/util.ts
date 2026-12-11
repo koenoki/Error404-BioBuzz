@@ -1,6 +1,6 @@
 /** Utilities, telemetry, navigation units and java.lang system classes backed by simulation time. */
-import { IllegalArgumentException, JEnum, objToString, Boxed, format } from "../translator/runtime.ts";
-import { host } from "./host.ts";
+import { Exception, IllegalArgumentException, JEnum, objToString, Boxed, format, formatWithLocale } from "../translator/runtime.ts";
+import { host, parentOf } from "./host.ts";
 import { enumValueOf, setPose2DFactory, YawPitchRollAngles } from "./hardware.ts";
 
 // ------------------------------------------------------------------------------- ElapsedTime
@@ -384,11 +384,11 @@ export class JPrintStream {
   print(x: unknown): void {
     this.emit(valueText(x));
   }
-  printf(fmt: string, ...a: unknown[]): JPrintStream {
-    this.emit(format(fmt, ...a));
+  printf(fmt: unknown, ...a: unknown[]): JPrintStream {
+    this.emit(formatWithLocale(fmt, ...a));
     return this;
   }
-  format(fmt: string, ...a: unknown[]): JPrintStream {
+  format(fmt: unknown, ...a: unknown[]): JPrintStream {
     return this.printf(fmt, ...a);
   }
   flush(): void {
@@ -478,5 +478,163 @@ export class JRandom {
     const m = Math.sqrt((-2 * Math.log(s)) / s);
     this.nextNextGaussian = v2 * m;
     return v1 * m;
+  }
+}
+
+// ------------------------------------------------------------------------------- java.io
+
+/** java.io.IOException */
+export class IOException extends Exception {}
+
+/** Seconds charged per write that reaches the file system (Android flash, buffered by the OS). */
+const FILE_WRITE_COST = 2e-5;
+
+/** java.io.File: a path in the robot's file system (relative paths resolve under /sdcard). */
+export class JFile {
+  readonly path: string;
+  constructor(a: JFile | string, b?: string) {
+    const base = a instanceof JFile ? a.path : String(a);
+    const p = b === undefined ? base : `${base.replace(/\/+$/, "")}/${b}`;
+    this.path = p.startsWith("/") ? p : `/sdcard/${p}`;
+  }
+  mkdirs(): boolean {
+    if (host().files.exists(this.path)) return false;
+    host().files.mkdirs(this.path);
+    return true;
+  }
+  mkdir(): boolean {
+    const fs = host().files;
+    if (fs.exists(this.path) || !fs.isDirectory(parentOf(this.path))) return false;
+    fs.mkdirs(this.path);
+    return true;
+  }
+  exists(): boolean {
+    return host().files.exists(this.path);
+  }
+  getPath(): string {
+    return this.path;
+  }
+  getAbsolutePath(): string {
+    return this.path;
+  }
+  getName(): string {
+    return this.path.slice(this.path.lastIndexOf("/") + 1);
+  }
+  getParent(): string {
+    return parentOf(this.path);
+  }
+  toString(): string {
+    return this.path;
+  }
+}
+
+/** java.io.Writer: text sink. Subclasses implement sink(). */
+export abstract class JWriter {
+  protected closed = false;
+  protected abstract sink(text: string): void;
+  write(x: string | number, off?: number, len?: number): void {
+    if (this.closed) throw new IOException("Stream closed");
+    let text = typeof x === "number" ? String.fromCharCode(x & 0xffff) : String(x);
+    if (off !== undefined) text = text.substr(off, len);
+    this.sink(text);
+  }
+  append(x: unknown): JWriter {
+    this.write(x === null ? "null" : valueText(x));
+    return this;
+  }
+  flush(): void {}
+  close(): void {
+    if (this.closed) return;
+    this.flush();
+    this.closed = true;
+  }
+}
+
+/** java.io.FileWriter: writes straight to the robot file system. */
+export class JFileWriter extends JWriter {
+  private readonly path: string;
+  constructor(f: JFile | string, append = false) {
+    super();
+    this.path = f instanceof JFile ? f.path : new JFile(f).path;
+    const fs = host().files;
+    if (!fs.isDirectory(parentOf(this.path))) throw new IOException(`${this.path}: open failed: ENOENT (No such file or directory)`);
+    if (fs.isDirectory(this.path)) throw new IOException(`${this.path}: open failed: EISDIR (Is a directory)`);
+    fs.write(this.path, "", append);
+  }
+  protected sink(text: string): void {
+    host().charge(FILE_WRITE_COST);
+    host().files.write(this.path, text, true);
+  }
+}
+
+/** java.io.BufferedWriter: collects text and passes it on at flush/close (or every 8 KiB). */
+export class JBufferedWriter extends JWriter {
+  private buf = "";
+  constructor(private readonly out: JWriter) {
+    super();
+  }
+  protected sink(text: string): void {
+    this.buf += text;
+    if (this.buf.length >= 8192) this.flushBuffer();
+  }
+  private flushBuffer(): void {
+    if (this.buf) this.out.write(this.buf);
+    this.buf = "";
+  }
+  newLine(): void {
+    this.write("\n");
+  }
+  override flush(): void {
+    this.flushBuffer();
+    this.out.flush();
+  }
+  override close(): void {
+    if (this.closed) return;
+    this.flush();
+    this.out.close();
+    this.closed = true;
+  }
+}
+
+/** java.io.PrintWriter: println/printf over a Writer, a File or a path. Never throws IOException. */
+export class JPrintWriter extends JWriter {
+  private readonly out: JWriter;
+  private error = false;
+  constructor(target: JWriter | JFile | string) {
+    super();
+    this.out = target instanceof JWriter ? target : new JBufferedWriter(new JFileWriter(target));
+  }
+  protected sink(text: string): void {
+    try {
+      this.out.write(text);
+    } catch (e) {
+      if (e instanceof IOException) this.error = true;
+      else throw e;
+    }
+  }
+  print(x: unknown): void {
+    this.write(x === null ? "null" : valueText(x));
+  }
+  println(x: unknown = ""): void {
+    this.write((x === null ? "null" : valueText(x)) + "\n");
+  }
+  printf(fmt: unknown, ...a: unknown[]): JPrintWriter {
+    this.write(formatWithLocale(fmt, ...a));
+    return this;
+  }
+  format(fmt: unknown, ...a: unknown[]): JPrintWriter {
+    return this.printf(fmt, ...a);
+  }
+  checkError(): boolean {
+    this.flush();
+    return this.error;
+  }
+  override flush(): void {
+    this.out.flush();
+  }
+  override close(): void {
+    if (this.closed) return;
+    this.out.close();
+    this.closed = true;
   }
 }

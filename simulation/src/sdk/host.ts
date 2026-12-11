@@ -38,6 +38,32 @@ export interface Host {
   readonly costs: CostModel;
   /** Counts main-loop iterations (loop-rate metric): opModeIsActive() calls, or loop() calls. */
   noteLoop?(): void;
+  /** Robot file system (java.io): files the OpMode wrote, by absolute path. */
+  readonly files: VirtualFiles;
+}
+
+/** In-memory robot file system. Directories exist implicitly once created or written into. */
+export class VirtualFiles {
+  readonly files = new Map<string, string>();
+  readonly dirs = new Set<string>(["/", "/sdcard", "/sdcard/FIRST"]);
+  write(path: string, text: string, append: boolean): void {
+    this.files.set(path, (append ? (this.files.get(path) ?? "") : "") + text);
+    this.mkdirs(parentOf(path));
+  }
+  mkdirs(path: string): void {
+    for (let p = path; p && p !== "/" && !this.dirs.has(p); p = parentOf(p)) this.dirs.add(p);
+  }
+  exists(path: string): boolean {
+    return this.files.has(path) || this.dirs.has(path);
+  }
+  isDirectory(path: string): boolean {
+    return this.dirs.has(path);
+  }
+}
+
+export function parentOf(path: string): string {
+  const i = path.replace(/\/+$/, "").lastIndexOf("/");
+  return i <= 0 ? "/" : path.slice(0, i);
 }
 
 export interface CostModel {

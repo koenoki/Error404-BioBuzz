@@ -258,7 +258,8 @@ simulation/
 ```
 
 Outside `simulation/`, the only changes are a shared base autonomous with a swappable strategy
-section, and the winning OpMode, both in `TeamCode/.../autonomous/`.
+section, and the winning OpMode, both in `TeamCode/.../autonomous/`, plus the system-identification
+logger that runs on the robot (`TeamCode/.../sysid/SimSysId.java`, Phase 2; see CALIBRATION.md).
 
 ## 6. Reuse of existing projects
 

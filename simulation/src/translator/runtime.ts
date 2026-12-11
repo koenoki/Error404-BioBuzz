@@ -873,9 +873,7 @@ export const JMath = {
 
 export const JString = {
   format(fmtOrLocale: unknown, ...args: unknown[]): string {
-    if (typeof fmtOrLocale === "string") return format(fmtOrLocale, ...args);
-    // String.format(Locale, fmt, args...)
-    return format(args[0] as string, ...args.slice(1));
+    return formatWithLocale(fmtOrLocale, ...args);
   },
   valueOf(x: unknown): string {
     return x instanceof Boxed ? x.toString() : objToString(x);
@@ -960,7 +958,22 @@ export const JCharacter = {
   toLowerCase: (c: number) => String.fromCharCode(c).toLowerCase().charCodeAt(0),
 };
 
-export const JLocale = { US: "en_US", ENGLISH: "en", ROOT: "", getDefault: () => "en_US" };
+/** A java.util.Locale value. Formatting is always Locale.US-like (the robot's default too). */
+export class LocaleValue {
+  constructor(readonly tag: string) {}
+  toString(): string {
+    return this.tag;
+  }
+}
+
+const LOCALE_US = new LocaleValue("en_US");
+/** format(fmt, args...) or format(Locale, fmt, args...), as String.format and printf accept. */
+export function formatWithLocale(fmtOrLocale: unknown, ...args: unknown[]): string {
+  if (fmtOrLocale instanceof LocaleValue || fmtOrLocale === null) return format(args[0] as string, ...args.slice(1));
+  return format(fmtOrLocale as string, ...args);
+}
+
+export const JLocale = { US: LOCALE_US, ENGLISH: new LocaleValue("en"), ROOT: new LocaleValue(""), getDefault: () => LOCALE_US };
 
 /** Placeholders so the manifest's interface entries have an export (never instantiated). */
 export const JFunctional = {};

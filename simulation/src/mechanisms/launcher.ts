@@ -39,10 +39,7 @@ export class Launcher {
 
   /** Advances the flywheel. */
   stepRotor(battery: number, dt: number): void {
-    const tau = this.motor.torque(this.omega, battery, dt);
-    const inertia = this.cfg.flywheelInertia + this.motor.spec.reflectedInertia;
-    this.omega += (tau / inertia) * dt;
-    this.motor.integrate(this.omega, dt);
+    this.omega = stepRotor(this.motor, this.cfg.flywheelInertia, this.omega, battery, dt);
   }
 
   gateOpen(): boolean {
@@ -78,6 +75,17 @@ export class Launcher {
     const IN = 0.0254;
     return { launcher: this.cfg.name, element: this.cfg.element, speed, elevation, yaw, ex: this.cfg.exit.xIn * IN, ey: this.cfg.exit.yIn * IN, ez: this.cfg.exit.zIn * IN };
   }
+}
+
+/**
+ * One step of a motor-driven rotor (flywheel, free intake roller): returns the new shaft speed
+ * (rad/s, hardware direction). `load` is the inertia on the output shaft besides the motor's own.
+ */
+export function stepRotor(motor: MotorUnit, load: number, omega: number, battery: number, dt: number): number {
+  const tau = motor.torque(omega, battery, dt);
+  const w = omega + (tau / (load + motor.spec.reflectedInertia)) * dt;
+  motor.integrate(w, dt);
+  return w;
 }
 
 /** Servo physical position follows the command at the servo's speed (PWM off: stays). */

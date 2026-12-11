@@ -1,6 +1,7 @@
 package equiv;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import java.util.Locale;
 
 /** String.format (Java's HALF_UP rounding), String methods, StringBuilder, parsing, print. */
 public class Strings extends LinearOpMode {
@@ -57,6 +58,11 @@ public class Strings extends LinearOpMode {
         char[] chars = {'h', 'i'};
         System.out.println(chars.length);
         System.out.println(chars[0]);
+        System.out.println(String.format(Locale.US, "%.1f|%d", 0.25, 3));
+        System.out.printf(Locale.US, "%.2f%n", 1.5);
+        StringBuilder nums = new StringBuilder();
+        nums.append(-0.0).append(',').append(1e-5).append(',').append(1.0 / 3).append(',').append(Double.NaN).append(',').append(123456789.0);
+        System.out.println(nums);
     }
 }
 /* EXPECT
@@ -105,4 +111,7 @@ line1
 line2
 2
 h
+0.3|3
+1.50
+-0.0,1.0E-5,0.3333333333333333,NaN,1.23456789E8
 */

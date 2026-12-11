@@ -38,10 +38,15 @@ export class PhysicsWorld {
   readonly flowerHandles = new Set<number>();
   readonly wallHandles = new Set<number>();
 
-  constructor(readonly dt: number) {
+  /** `field: false` builds only a large empty floor (shop-floor tests such as system identification). */
+  constructor(
+    readonly dt: number,
+    field = true,
+  ) {
     this.world = new RAPIER.World({ x: 0, y: 0, z: -9.81 });
     this.world.timestep = dt;
-    this.buildField();
+    if (field) this.buildField();
+    else this.fixed(RAPIER.ColliderDesc.cuboid(50, 50, 0.05).setTranslation(0, 0, -0.05).setFriction(0.9).setRestitution(0.3));
   }
 
   private fixed(desc: RAPIER.ColliderDesc, set?: Set<number>): RAPIER.Collider {

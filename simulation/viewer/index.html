@@ -17,15 +17,16 @@
       <section class="field-wrap">
         <canvas id="field" aria-label="Field, top view"></canvas>
         <div class="toggles">
-          <label><input type="checkbox" id="opt-paths" checked /> shot paths</label>
+          <label id="toggle-paths"><input type="checkbox" id="opt-paths" checked /> shot paths</label>
           <label><input type="checkbox" id="opt-trail" checked /> robot trail</label>
-          <label><input type="checkbox" id="opt-ghost" checked /> odometry ghost</label>
-          <label><input type="checkbox" id="opt-camera" checked /> camera view</label>
+          <label><input type="checkbox" id="opt-ghost" checked /> <i class="swatch dash ghost"></i><span id="ghost-label">odometry ghost</span></label>
+          <label id="overlay-toggle" hidden><input type="checkbox" id="opt-overlay" checked /> <i class="swatch real"></i><span id="overlay-label">real robot</span></label>
+          <label id="toggle-camera"><input type="checkbox" id="opt-camera" checked /> camera view</label>
         </div>
       </section>
       <aside>
         <div class="clock"><span id="clock">–</span><span id="phase"></span></div>
-        <div class="score"><span class="red" id="score-red">0</span><span class="sep">:</span><span class="blue" id="score-blue">0</span></div>
+        <div class="score" id="score"><span class="red" id="score-red">0</span><span class="sep">:</span><span class="blue" id="score-blue">0</span></div>
         <h3>Result</h3>
         <dl id="result"></dl>
         <h3>Telemetry</h3>
@@ -51,8 +52,8 @@
         <span id="time-label">0.00 s</span>
       </div>
       <div class="charts">
-        <figure><figcaption>Flywheel speed (ticks/s)</figcaption><div class="legend" id="fly-legend"></div><canvas id="chart-fly"></canvas></figure>
-        <figure><figcaption>Battery (V)</figcaption><div class="legend"></div><canvas id="chart-batt"></canvas></figure>
+        <figure><figcaption>Flywheel speed (ticks/s)</figcaption><select id="fly-pick" aria-label="Launcher" hidden></select><div class="legend" id="fly-legend"></div><canvas id="chart-fly"></canvas></figure>
+        <figure><figcaption>Battery (V)</figcaption><div class="legend" id="batt-legend"></div><canvas id="chart-batt"></canvas></figure>
       </div>
       <div id="tooltip" role="tooltip" hidden></div>
     </footer>

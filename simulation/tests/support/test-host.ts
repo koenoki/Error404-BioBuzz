@@ -1,5 +1,5 @@
 /** A Host with no physics: time advances only by charges. For translator and SDK unit tests. */
-import type { Host, CostModel, TelemetryFrame } from "../../src/sdk/host.ts";
+import { VirtualFiles, type Host, type CostModel, type TelemetryFrame } from "../../src/sdk/host.ts";
 import type { DevicePort } from "../../src/sdk/ports.ts";
 import { Rng } from "../../src/sim/rng.ts";
 
@@ -10,6 +10,7 @@ export class TestHost implements Host {
   out: string[] = [];
   frames: TelemetryFrame[] = [];
   ports = new Map<string, DevicePort>();
+  readonly files = new VirtualFiles();
   private rng = new Rng(1);
   readonly costs: CostModel = { loop: 1e-6, check: 1e-5, telemetry: 1e-4 };
   time(): number {

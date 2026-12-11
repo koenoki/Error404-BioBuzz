@@ -6,7 +6,11 @@
  *   bun sim translate <OpMode>           translate only; report errors
  *   bun sim run <OpMode> [options]       run one match, write a replay, print the result
  *   bun sim view [--port 5173]           replay viewer in the browser
+ *   bun sim starts                       named start poses
+ *   bun sim sysid run|fit|overlay ...    system identification (doc/simulation/CALIBRATION.md)
+ *   bun sim shots fit <shots.yaml>       launcher calibration from measured shots
  *
+ * --robot takes a config path or a name under configs/robots (starter-bot, starter-bot.fitted).
  * <OpMode> is a class name (AutonomousUseThisCode), a fully qualified name, or a path to a .java file.
  */
 import { parseArgs } from "node:util";
@@ -18,8 +22,8 @@ import { loadRobotConfig } from "./robot/config.ts";
 import { defaultScenario } from "./sim/scenario.ts";
 import { defaultStartFor, loadStarts, resolveStart } from "./sim/starts.ts";
 import { slug, writeReplay } from "./replay/io.ts";
+import { robotPath } from "./cli/sysid.ts";
 
-const DEFAULT_ROBOT = join(SIM_ROOT, "configs/robots/starter-bot.yaml");
 export const RUNS_DIR = join(SIM_ROOT, "runs");
 
 function die(msg: string): never {
@@ -117,7 +121,7 @@ async function cmdRun(args: string[]): Promise<void> {
   });
   if (!positionals[0]) die("usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--out file] [--json]");
   const { fqn, roots } = resolveOpMode(positionals[0]);
-  const robot = loadRobotConfig(values.robot ?? DEFAULT_ROBOT);
+  const robot = loadRobotConfig(robotPath(values.robot));
   const startName = values.start ?? defaultStartFor(fqn) ?? "red-pos1";
   const start = resolveStart(startName);
   const seed = Number(values.seed);
@@ -178,6 +182,10 @@ async function main(): Promise<void> {
       return cmdRun(rest);
     case "view":
       return cmdView(rest);
+    case "sysid":
+      return (await import("./cli/sysid.ts")).cmdSysid(rest);
+    case "shots":
+      return (await import("./cli/sysid.ts")).cmdShots(rest);
     case "starts":
       for (const [k, v] of Object.entries(loadStarts())) console.log(`${k.padEnd(12)} ${v.description ?? ""}`);
       return;

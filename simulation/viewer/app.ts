@@ -77,6 +77,14 @@ function setReplay(r: Replay): void {
   renderResult();
   renderEvents();
   renderMarkers();
+  computeView(r);
+  const ghostLabel = $("ghost-label");
+  ghostLabel.textContent = r.ghost ? (r.overlay ? `simulated, as measured (${r.ghost.source.replace(/^simulated /, "")})` : `odometry ghost (${r.ghost.source})`) : "odometry ghost";
+  $("overlay-toggle").hidden = !r.overlay;
+  $("score").hidden = r.meta.environment === "open";
+  $("toggle-paths").hidden = r.shots.length === 0;
+  $("toggle-camera").hidden = r.camera.length === 0;
+  $("overlay-label").textContent = r.overlay ? `real robot (${r.overlay.source})` : "";
   setupCharts();
   const t0 = Number(new URLSearchParams(location.search).get("t"));
   if (Number.isFinite(t0) && t0 !== 0) now = Math.max(tMin, Math.min(tMax, t0));
@@ -126,6 +134,31 @@ const ctx = fieldCanvas.getContext("2d")!;
 let ppm = 100; // pixels per metre
 let ox = 0;
 let oy = 0;
+/** Area shown (m): the field for matches, the area the robot used for open-floor runs. */
+let view = { cx: 0, cy: 0, size: m(FIELD.sizeIn) };
+const isOpen = () => replay?.meta.environment === "open";
+
+function computeView(r: Replay): void {
+  if (r.meta.environment !== "open") {
+    view = { cx: 0, cy: 0, size: m(FIELD.sizeIn) };
+    return;
+  }
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  const add = (x: number, y: number) => {
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  };
+  const rt = r.tracks.robot!;
+  for (let i = 0; i < rt.t.length; i++) add(rt.p[i * 7]! / 1000, rt.p[i * 7 + 1]! / 1000);
+  for (const p of [r.overlay, r.ghost]) if (p) p.x.forEach((x, i) => add(x, p.y[i]!));
+  const pad = 0.5;
+  view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(2.5, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad) };
+}
 
 function fit(): void {
   const r = fieldCanvas.getBoundingClientRect();
@@ -133,9 +166,59 @@ function fit(): void {
   fieldCanvas.width = Math.round(r.width * dpr);
   fieldCanvas.height = Math.round(r.height * dpr);
   const size = Math.min(fieldCanvas.width, fieldCanvas.height) - 40 * dpr;
-  ppm = size / m(FIELD.sizeIn);
-  ox = fieldCanvas.width / 2;
-  oy = fieldCanvas.height / 2 - 8 * dpr;
+  ppm = size / view.size;
+  ox = fieldCanvas.width / 2 - view.cx * ppm;
+  oy = fieldCanvas.height / 2 - 8 * dpr + view.cy * ppm;
+}
+
+/** Open floor: foam tiles around the area used, no field elements. */
+function drawOpenFloor(): void {
+  const tile = m(FIELD.tileIn);
+  const half = view.size / 2;
+  const x0 = Math.floor((view.cx - half) / tile) * tile;
+  const y0 = Math.floor((view.cy - half) / tile) * tile;
+  ctx.fillStyle = "#2a2c30";
+  ctx.fillRect(X(view.cx - half), Y(view.cy + half), view.size * ppm, view.size * ppm);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(X(view.cx - half), Y(view.cy + half), view.size * ppm, view.size * ppm);
+  ctx.clip();
+  ctx.strokeStyle = "#3a3d42";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = x0; x <= view.cx + half; x += tile) {
+    ctx.moveTo(X(x), Y(view.cy - half));
+    ctx.lineTo(X(x), Y(view.cy + half));
+  }
+  for (let y = y0; y <= view.cy + half; y += tile) {
+    ctx.moveTo(X(view.cx - half), Y(y));
+    ctx.lineTo(X(view.cx + half), Y(y));
+  }
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = css("--text-secondary");
+  ctx.font = `${Math.round(11 * (window.devicePixelRatio || 1))}px system-ui`;
+  ctx.textAlign = "left";
+  ctx.fillText("open floor (24 in tiles)", X(view.cx - half) + 6, Y(view.cy - half) - 6);
+}
+
+/** A path as a polyline up to time t (solid) with the rest faint. */
+function drawPath(p: { t: number[]; x: number[]; y: number[] }, t: number, color: string, dash: number[]): void {
+  const end = idx(p.t, t);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.setLineDash(dash);
+  ctx.globalAlpha = 0.25;
+  ctx.beginPath();
+  p.x.forEach((x, i) => (i ? ctx.lineTo(X(x), Y(p.y[i]!)) : ctx.moveTo(X(x), Y(p.y[i]!))));
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  if (end > 0) {
+    ctx.beginPath();
+    for (let i = 0; i <= end; i++) i ? ctx.lineTo(X(p.x[i]!), Y(p.y[i]!)) : ctx.moveTo(X(p.x[i]!), Y(p.y[i]!));
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
 }
 
 /** Field metres -> canvas pixels (+Y up, audience at the bottom). */
@@ -318,10 +401,11 @@ function drawRobotShape(x: number, y: number, yaw: number, l: number, w: number,
 function draw(): void {
   fit();
   ctx.clearRect(0, 0, fieldCanvas.width, fieldCanvas.height);
-  drawStaticField();
+  if (isOpen()) drawOpenFloor();
+  else drawStaticField();
   if (!replay) return;
   const t = now;
-  drawHive(t);
+  if (!isOpen()) drawHive(t);
   const robotObj = replay.scene.objects.find((o) => o.type === "robot")!;
   const allianceColor = css(robotObj.alliance === "blue" ? "--blue" : "--red");
   // trail
@@ -418,7 +502,15 @@ function draw(): void {
   if ($<HTMLInputElement>("opt-ghost").checked && replay.ghost) {
     const g = replay.ghost;
     const i = idx(g.t, t);
-    if (i >= 0) drawRobotShape(g.x[i]!, g.y[i]!, g.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, "#c9a227", true);
+    if (replay.overlay) drawPath(g, t, css("--ghost"), [5, 4]);
+    if (i >= 0) drawRobotShape(g.x[i]!, g.y[i]!, g.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--ghost"), true);
+  }
+  // real robot (sim-vs-real overlay)
+  if (replay.overlay && $<HTMLInputElement>("opt-overlay").checked) {
+    const o = replay.overlay;
+    drawPath(o, t, css("--real"), []);
+    const i = idx(o.t, t);
+    if (i >= 0) drawRobotShape(o.x[i]!, o.y[i]!, o.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--real"));
   }
   // robot
   const rp = poseAt(rt, Math.max(t, rt.t[0]!));
@@ -433,7 +525,7 @@ function updatePanel(): void {
   if (!replay) return;
   const t = now;
   $("clock").textContent = t < 0 ? `INIT` : `${t.toFixed(1)} s`;
-  $("phase").textContent = t < 0 ? "waiting for START" : t <= 30 ? "AUTO" : t <= 38 ? "transition" : "";
+  $("phase").textContent = t < 0 ? "waiting for START" : isOpen() ? "" : t <= 30 ? "AUTO" : t <= 38 ? "transition" : "";
   $("time-label").textContent = `${t.toFixed(2)} s`;
   $<HTMLInputElement>("slider").value = String(t);
   const si = idx(replay.score.map((s) => s.t), t);
@@ -457,6 +549,17 @@ function renderResult(): void {
     if (bad) dd.className = "bad";
     dl.append(dt, dd);
   };
+  if (isOpen()) {
+    row("environment", "open floor (no field, no match timer)");
+    const s = r.sysid;
+    if (s) {
+      row("sim vs real", `${Math.round(s.passRate * 100)}% of tests within tolerance`, !s.pass);
+      row("measured by", s.reference);
+      row("tolerance", `max(${s.tolerance.in} in, ${s.tolerance.pct}%) / max(${s.tolerance.deg} deg, ${s.tolerance.pct}%)`);
+    } else row("loop rate", `${Math.round(r.loopHz)} Hz`);
+    if (r.crashed) row("crashed", r.crashed.split("\n")[0], true);
+    return;
+  }
   row("AUTO points", String(r.autoPoints));
   row("LEAVE / PARK", `${r.leave ? "yes" : "no"} / ${r.park ? "yes" : "no"}`);
   row("TIPs", r.tips ? `${r.tips} (${r.tipTimes.join(", ")} s)` : "0");
@@ -482,6 +585,7 @@ const EVENT_LABEL: Record<string, string> = {
   opmode_end: "OpMode ended",
   crash: "CRASH",
   crossed_center: "crossed center",
+  test: "test:",
   hive_contact: "touched HIVE",
 };
 
@@ -492,7 +596,8 @@ function renderEvents(): void {
     if (e.t < -50) continue;
     const li = document.createElement("li");
     li.dataset.t = String(e.t);
-    const extra = e.type === "shot" ? ` ${e.element} @ ${Number(e.speed).toFixed(1)} m/s` : e.type === "cell" || e.type === "tip" ? ` ${e.alliance}` : e.type === "crash" ? ` ${e.message}` : "";
+    const extra =
+      e.type === "shot" ? ` ${e.element} @ ${Number(e.speed).toFixed(1)} m/s` : e.type === "cell" || e.type === "tip" ? ` ${e.alliance}` : e.type === "crash" ? ` ${e.message}` : e.type === "test" ? ` ${e.name}` : "";
     li.innerHTML = `<span class="t">${e.t.toFixed(2)}</span><span></span>`;
     li.lastElementChild!.textContent = (EVENT_LABEL[e.type] ?? e.type) + extra;
     li.onclick = () => seek(e.t);
@@ -534,6 +639,8 @@ interface Chart {
 }
 const charts: Chart[] = [];
 
+let flyLauncher: string | null = null;
+
 function setupCharts(): void {
   charts.length = 0;
   const ch = replay!.channels;
@@ -543,20 +650,43 @@ function setupCharts(): void {
     .map((k) => k.slice("flywheel.".length))
     // only launchers that did something
     .filter((n) => ch[`flywheel.${n}`]!.v.some((v) => Math.abs(v) > 20));
-  const colors = [css("--series-1"), css("--series-2")];
-  launchers.slice(0, 2).forEach((n, i) => {
-    fly.push({ label: n, t: ch[`flywheel.${n}`]!.t, v: ch[`flywheel.${n}`]!.v, color: colors[i]! });
+  const hasReal = launchers.some((n) => ch[`real:flywheel.${n}`]);
+  const pick = $<HTMLSelectElement>("fly-pick");
+  if (hasReal) {
+    // sim vs real: one launcher at a time (simulated, measured, target)
+    if (!flyLauncher || !launchers.includes(flyLauncher)) flyLauncher = launchers[0] ?? null;
+    pick.innerHTML = launchers.map((n) => `<option${n === flyLauncher ? " selected" : ""}>${n}</option>`).join("");
+    pick.hidden = launchers.length < 2;
+    const n = flyLauncher!;
+    fly.push({ label: "simulated", t: ch[`flywheel.${n}`]!.t, v: ch[`flywheel.${n}`]!.v, color: css("--series-1") });
+    const real = ch[`real:flywheel.${n}`];
+    if (real) fly.push({ label: "real robot", t: real.t, v: real.v, color: css("--real") });
     const tgt = ch[`flywheelTarget.${n}`];
-    if (tgt) fly.push({ label: `${n} target`, t: tgt.t, v: tgt.v, color: css("--reference"), dash: true });
-  });
-  const legend = $("fly-legend");
-  legend.innerHTML = fly.length
-    ? fly.map((s) => `<span><i class="${s.dash ? "dash" : ""}" style="background:${s.color}"></i>${s.label}</span>`).join("")
-    : "<span>no launcher activity</span>";
+    if (tgt) fly.push({ label: "target", t: tgt.t, v: tgt.v, color: css("--reference"), dash: true });
+  } else {
+    pick.hidden = true;
+    const colors = [css("--series-1"), css("--series-2")];
+    launchers.slice(0, 2).forEach((n, i) => {
+      fly.push({ label: n, t: ch[`flywheel.${n}`]!.t, v: ch[`flywheel.${n}`]!.v, color: colors[i]! });
+      const tgt = ch[`flywheelTarget.${n}`];
+      if (tgt) fly.push({ label: `${n} target`, t: tgt.t, v: tgt.v, color: css("--reference"), dash: true });
+    });
+  }
+  const legend = (s: Series[]) => s.map((x) => `<span><i class="${x.dash ? "dash" : ""}" style="background:${x.color}"></i>${x.label}</span>`).join("");
+  $("fly-legend").innerHTML = fly.length ? legend(fly) : "<span>no launcher activity</span>";
   charts.push(makeChart($<HTMLCanvasElement>("chart-fly"), fly, "ticks/s"));
-  const batt = ch["battery"];
-  charts.push(makeChart($<HTMLCanvasElement>("chart-batt"), batt ? [{ label: "battery", t: batt.t, v: batt.v, color: css("--series-1") }] : [], "V"));
+  const batt: Series[] = [];
+  if (ch["battery"]) batt.push({ label: "simulated", t: ch["battery"].t, v: ch["battery"].v, color: css("--series-1") });
+  if (ch["real:battery"]) batt.push({ label: "real robot", t: ch["real:battery"].t, v: ch["real:battery"].v, color: css("--real") });
+  $("batt-legend").innerHTML = batt.length > 1 ? legend(batt) : "";
+  charts.push(makeChart($<HTMLCanvasElement>("chart-batt"), batt, "V"));
 }
+
+$<HTMLSelectElement>("fly-pick").onchange = (e) => {
+  flyLauncher = (e.target as HTMLSelectElement).value;
+  setupCharts();
+  drawCharts();
+};
 
 function makeChart(canvas: HTMLCanvasElement, series: Series[], unit: string): Chart {
   let yMin = Infinity;
@@ -626,7 +756,9 @@ function drawCharts(): void {
       g.fillText(fmt(v), L - 4, py(v) + 3);
     }
     g.textAlign = "center";
-    for (const tt of [0, 10, 20, 30]) g.fillText(`${tt}`, px(tt), H - 3);
+    const span = tMax - Math.max(0, tMin);
+    const step = span <= 40 ? 10 : span <= 100 ? 20 : span <= 250 ? 50 : 100;
+    for (let tt = 0; tt <= tMax; tt += step) g.fillText(`${tt}`, px(tt), H - 3);
     // series: 2px lines
     for (const s of c.series) {
       g.strokeStyle = s.color;
@@ -705,7 +837,7 @@ $<HTMLInputElement>("file-input").onchange = (e) => {
   const f = (e.target as HTMLInputElement).files?.[0];
   if (f) loadFile(f);
 };
-for (const id of ["opt-paths", "opt-trail", "opt-ghost", "opt-camera"]) $(id).onchange = draw;
+for (const id of ["opt-paths", "opt-trail", "opt-ghost", "opt-camera", "opt-overlay"]) $(id).onchange = draw;
 window.addEventListener("resize", draw);
 window.addEventListener("keydown", (e) => {
   if ((e.target as HTMLElement).tagName === "SELECT") return;

@@ -4,6 +4,7 @@
  * are converted to SI when the robot is built. See configs/robots/starter-bot.yaml.
  */
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
 export type HubName = string;
 
@@ -19,6 +20,16 @@ export interface WheelConfig extends DeviceRef {
   yIn?: number;
   /** +1 if positive hardware power drives this wheel forward, -1 if it drives it backward (mirrored mount). */
   forwardSign: 1 | -1;
+}
+
+/**
+ * Calibration multipliers on a motor's datasheet model (fitted by system identification):
+ * torque (stall torque), free speed, and gearbox friction. Missing = 1.
+ */
+export interface MotorCalib {
+  torqueScale?: number;
+  speedScale?: number;
+  frictionScale?: number;
 }
 
 export interface LauncherConfig {
@@ -95,6 +106,14 @@ export interface PinpointConfig extends DeviceRef {
 export interface RobotConfig {
   name: string;
   description?: string;
+  /**
+   * Another robot config (path relative to this file) that this one starts from; fields given
+   * here replace the parent's (objects merge key by key; lists of named items merge by name).
+   * Fitted calibrations use this to override only what system identification measured.
+   */
+  extends?: string;
+  /** Provenance of fitted values (written by `sim sysid fit`). */
+  calibration?: Record<string, unknown>;
   lengthIn: number;
   widthIn: number;
   heightIn: number;
@@ -116,9 +135,13 @@ export interface RobotConfig {
     slipSpeed: number;
     /** Viscous drag along the free roller direction, N per m/s per wheel. */
     rollerDrag: number;
+    /** Rolling resistance as a fraction of each wheel's normal force (default 0.015). */
+    rollingResistance?: number;
+    /** Calibration of the four drive motors. */
+    calib?: MotorCalib;
     wheels: { leftFront: WheelConfig; rightFront: WheelConfig; leftBack: WheelConfig; rightBack: WheelConfig };
   };
-  motors?: (DeviceRef & { model: string })[];
+  motors?: (DeviceRef & { model: string; calib?: MotorCalib })[];
   servos?: (DeviceRef & { fullTravelS: number })[];
   crservos?: DeviceRef[];
   digital?: DeviceRef[];
@@ -134,9 +157,44 @@ export interface RobotConfig {
 }
 
 export function loadRobotConfig(path: string): RobotConfig {
-  const raw = Bun.YAML.parse(readFileSync(path, "utf8")) as RobotConfig;
+  const raw = readRaw(path, []);
   validateRobot(raw, path);
   return raw;
+}
+
+function readRaw(path: string, seen: string[]): RobotConfig {
+  const abs = resolve(path);
+  if (seen.includes(abs)) throw new Error(`robot config: "extends" cycle: ${[...seen, abs].join(" -> ")}`);
+  const raw = Bun.YAML.parse(readFileSync(abs, "utf8")) as RobotConfig;
+  if (!raw.extends) return raw;
+  const parent = readRaw(resolve(dirname(abs), raw.extends), [...seen, abs]);
+  const merged = mergeConfig(parent, raw) as RobotConfig;
+  delete merged.extends;
+  return merged;
+}
+
+/**
+ * Deep merge for config overlays: objects merge key by key, lists whose items all have a `name`
+ * merge item by item (new names are appended), anything else is replaced.
+ */
+export function mergeConfig(base: unknown, over: unknown): unknown {
+  if (over === undefined) return base;
+  const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  const named = (v: unknown): v is { name: string }[] => Array.isArray(v) && v.every((e) => isObj(e) && typeof e.name === "string");
+  if (named(base) && named(over)) {
+    const out = base.map((b) => {
+      const o = over.find((e) => e.name === b.name);
+      return o ? mergeConfig(b, o) : b;
+    });
+    for (const o of over) if (!base.some((b) => b.name === o.name)) out.push(o);
+    return out;
+  }
+  if (isObj(base) && isObj(over)) {
+    const out: Record<string, unknown> = { ...base };
+    for (const [k, v] of Object.entries(over)) out[k] = mergeConfig(base[k], v);
+    return out;
+  }
+  return over;
 }
 
 export function validateRobot(r: RobotConfig, where = "robot config"): void {
