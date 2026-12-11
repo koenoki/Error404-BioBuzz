@@ -1,0 +1,1127 @@
+/**
+ * One simulated match for one robot: physics world, robot, field state, rules and recording,
+ * plus the Host interface the simulated SDK runs on.
+ *
+ * Clocks: `tCode` is the OpMode's clock (advanced by SDK calls); `tPhys` is the physics clock.
+ * Whenever code time advances, physics steps until it catches up, so sensor reads always see the
+ * world as of the current code time (to within one physics step).
+ */
+import { initPhysics, PhysicsWorld, quatZ, yawOf, RAPIER } from "../physics/world.ts";
+import { Battery, MotorUnit, motorSpec } from "../physics/motor.ts";
+import { MecanumDrive, rollerSign, type WheelState } from "../physics/drivetrain.ts";
+import { wheelPositions, type RobotConfig, type CameraConfig } from "../robot/config.ts";
+import { encoderPosition, newHub, newMotorPort, newServoPort, type CameraPort, type DevicePort, type Hub, type ImuPort, type MotorPort, type PinpointPort, type ServoPort } from "../sdk/ports.ts";
+import { OpModeStopped, type CostModel, type Host, type TelemetryFrame } from "../sdk/host.ts";
+import { Launcher, stepServo } from "../mechanisms/launcher.ts";
+import { makeProjectile, stepProjectile, type Projectile } from "../mechanisms/projectile.ts";
+import { cellBox, cellFrame, crossesOpening, hivePivot, pointInBox, restTilt, type CellFrame } from "../field/hive.ts";
+import { ELEMENT, FIELD, FLOWER, HIVE, POINTS, ROBOT_RULES, ZONES, flowerAxis, m, type Alliance, type CellSide, type ElementKind } from "../field/spec.ts";
+import { footprint, polyOverlapsRect, quatYaw, wrapAngle, type V3 } from "../field/geometry.ts";
+import { cameraPose, detectTags, type CameraNoise } from "../sensors/camera.ts";
+import { Rng } from "./rng.ts";
+import type { Scenario } from "./scenario.ts";
+import type { Replay, ReplayEvent, SceneObject, ShotRecord, Track } from "../replay/format.ts";
+import { REPLAY_VERSION } from "../replay/format.ts";
+
+export const SIM_VERSION = "0.1.0";
+
+export interface SimOptions {
+  /** Physics step (s). */
+  dt?: number;
+  /** Drivetrain substeps per physics step. */
+  driveSubsteps?: number;
+  /** Record a replay (default true). */
+  record?: boolean;
+  /** Replay sample period (s). */
+  samplePeriod?: number;
+  /** Seconds after STOP that robot code may keep running before it is force-stopped. */
+  stopGraceS?: number;
+}
+
+type ElementState = "field" | "held" | "flight" | "cell" | "out" | "staged";
+
+interface Element {
+  id: number;
+  kind: ElementKind;
+  state: ElementState;
+  body: RAPIER.RigidBody | null;
+  cell: { alliance: Alliance; side: CellSide } | null;
+  /** Which launcher queue holds it. */
+  holder: string | null;
+  track: Track;
+  lastRec: number[] | null;
+  hiddenSince: number | null;
+}
+
+interface HiveState {
+  alliance: Alliance;
+  upCell: CellSide;
+  tilt: number;
+  tipping: { start: number; from: number; to: number; newUp: CellSide } | null;
+  tips: number[];
+}
+
+export interface MatchResult {
+  ok: boolean;
+  crashed: string | null;
+  /** AUTO points earned by our alliance (LEAVE + PARK + TIPs completed before TELEOP). */
+  autoPoints: number;
+  leave: boolean;
+  park: boolean;
+  tips: number;
+  tipTimes: number[];
+  /** Elements in our up cell at the end of the transition (scored 2 each only at match end; informational). */
+  cellElements: number;
+  shotsFired: number;
+  shotsInCell: number;
+  dropped: number;
+  collisions: number;
+  hiveContacts: number;
+  crossedCenter: boolean;
+  violations: string[];
+  startViolations: string[];
+  maxHeld: number;
+  /** Final robot pose (in, deg). */
+  final: { xIn: number; yIn: number; headingDeg: number };
+  loopHz: number;
+  timeline: { t: number; type: string }[];
+}
+
+const AUTO_S = ROBOT_RULES.autoSeconds;
+const END_S = ROBOT_RULES.autoSeconds + ROBOT_RULES.transitionSeconds;
+
+export class Simulation implements Host {
+  // ---- clocks
+  private tCode = 0;
+  private tPhys = 0;
+  private tStart = Number.POSITIVE_INFINITY;
+  private tInitDone: number | null = null;
+  private codeEnded = false;
+  private tCodeEnded = 0;
+  readonly costs: CostModel = { loop: 2e-6, check: 5e-5, telemetry: 1e-4 };
+
+  // ---- world
+  physics!: PhysicsWorld;
+  robotBody!: RAPIER.RigidBody;
+  private drive!: MecanumDrive;
+  private wheels: WheelState[] = [];
+  private battery!: Battery;
+  private hubs = new Map<string, Hub>();
+  private ports = new Map<string, DevicePort>();
+  private motorUnits = new Map<string, MotorUnit>();
+  private launchers: Launcher[] = [];
+  private freeMotors: { unit: MotorUnit; omega: number; inertia: number }[] = [];
+  private servos: ServoPort[] = [];
+  private imu: ImuPort | null = null;
+  private pinpoint: { port: PinpointPort; est: { x: number; y: number; h: number }; prev: { x: number; y: number; h: number } } | null = null;
+  private cameras: { cfg: CameraConfig; port: CameraPort; nextFrame: number; pending: { publishAt: number; dets: any[]; t: number }[] }[] = [];
+  private intake: { capturing: Map<number, number> } = { capturing: new Map() };
+  private elements = new Map<number, Element>();
+  private projectiles: Projectile[] = [];
+  private hives: Record<Alliance, HiveState>;
+  private rng: Rng;
+  private rngShots: Rng;
+  private rngSensors: Rng;
+  private rngField: Rng;
+  private rngCode: Rng;
+  private camNoise: CameraNoise;
+
+  // ---- match bookkeeping
+  private events: ReplayEvent[] = [];
+  private telemetryFrames: { t: number; lines: string[] }[] = [];
+  private logs: { t: number; level: string; msg: string }[] = [];
+  private shots: ShotRecord[] = [];
+  private robotTrack: Track = { t: [], p: [] };
+  private ghost: { t: number[]; x: number[]; y: number[]; h: number[]; source: string } | null = null;
+  private channels: Record<string, { unit: string; t: number[]; v: number[] }> = {};
+  private camFrames: Replay["camera"] = [];
+  private hiveTilt: Replay["hiveTilt"] = { red: { t: [], v: [] }, blue: { t: [], v: [] } };
+  private scoreSamples: Replay["score"] = [];
+  private nextSample = -Infinity;
+  private autoSnapshot: { leave: boolean; park: boolean } | null = null;
+  private shotsFired = 0;
+  private shotsInCell = 0;
+  private dropped = 0;
+  private collisions = 0;
+  private hiveContacts = 0;
+  private wasTouchingHive = false;
+  private crossedCenter = false;
+  private violations: string[] = [];
+  private startViolations: string[] = [];
+  private maxHeld = 0;
+  private crash: string | null = null;
+  private loopCount = 0;
+  private lastLoopCountT = 0;
+  private alliance: Alliance;
+  private nextElementId = 1;
+
+  private constructor(
+    readonly robot: RobotConfig,
+    readonly scenario: Scenario,
+    private readonly opts: Required<SimOptions>,
+  ) {
+    this.rng = new Rng(scenario.seed);
+    this.rngShots = this.rng.fork("shots");
+    this.rngSensors = this.rng.fork("sensors");
+    this.rngField = this.rng.fork("field");
+    this.rngCode = this.rng.fork("code");
+    this.alliance = scenario.start.alliance;
+    this.camNoise = { rangeNoise: scenario.camera.rangeNoise, angleNoiseDeg: scenario.camera.angleNoiseDeg, dropout: scenario.camera.dropout, extraLatency: scenario.camera.extraLatencyS };
+    this.hives = {
+      red: { alliance: "red", upCell: scenario.hiveUp.red, tilt: restTilt(scenario.hiveUp.red), tipping: null, tips: [] },
+      blue: { alliance: "blue", upCell: scenario.hiveUp.blue, tilt: restTilt(scenario.hiveUp.blue), tipping: null, tips: [] },
+    };
+  }
+
+  static async create(robot: RobotConfig, scenario: Scenario, opts: SimOptions = {}): Promise<Simulation> {
+    await initPhysics();
+    const s = new Simulation(robot, scenario, {
+      dt: opts.dt ?? 0.002,
+      driveSubsteps: opts.driveSubsteps ?? 4,
+      record: opts.record ?? true,
+      samplePeriod: opts.samplePeriod ?? 0.02,
+      stopGraceS: opts.stopGraceS ?? 0.5,
+    });
+    s.build();
+    return s;
+  }
+
+  // =============================================================================== construction
+
+  private build(): void {
+    const r = this.robot;
+    const sc = this.scenario;
+    this.physics = new PhysicsWorld(this.opts.dt);
+    this.battery = new Battery(sc.batteryV, r.battery.internalOhm);
+    for (const [name, h] of Object.entries(r.hubs)) {
+      const hub = newHub(name, h.transactionMs / 1000);
+      this.hubs.set(name, hub);
+      // each hub is also a LynxModule / voltage sensor in the hardware map
+      this.ports.set(name === "control" ? "Control Hub" : name === "expansion" ? "Expansion Hub 2" : name, { kind: "voltage", name, hub });
+    }
+    const hub = (n: string) => this.hubs.get(n)!;
+    const variation = (name: string) => sc.motorVariation[name] ?? { torqueScale: 1, speedScale: 1 };
+
+    // drivetrain
+    const dt = r.drivetrain;
+    const spec = motorSpec(dt.motorModel);
+    const pos = wheelPositions(r);
+    for (const key of ["leftFront", "rightFront", "leftBack", "rightBack"] as const) {
+      const w = dt.wheels[key];
+      const port = newMotorPort(w.name, hub(w.hub), w.port, spec.ticksPerRev, spec.freeRpm);
+      this.ports.set(w.name, port);
+      const unit = new MotorUnit(port, spec, variation(w.name));
+      this.motorUnits.set(w.name, unit);
+      this.wheels.push({ key, x: pos[key].x, y: pos[key].y, s: rollerSign(key), forwardSign: w.forwardSign, motor: unit, omega: 0, angle: 0 });
+    }
+    const L = m(r.lengthIn);
+    const W = m(r.widthIn);
+    const yawInertia = r.yawInertia ?? (r.massKg * (L * L + W * W)) / 12;
+    this.drive = new MecanumDrive(this.wheels, {
+      mass: r.massKg,
+      yawInertia,
+      wheelRadius: m(dt.wheelRadiusIn),
+      wheelInertia: dt.wheelInertia + spec.reflectedInertia,
+      friction: dt.friction * sc.frictionScale,
+      slipSpeed: dt.slipSpeed,
+      rollerDrag: dt.rollerDrag,
+      gravity: 9.81,
+      rollingResistance: 0.015,
+    });
+
+    // other motors
+    const launcherMotors = new Set((r.launchers ?? []).map((l) => l.motor.name));
+    for (const mc of r.motors ?? []) {
+      const ms = motorSpec(mc.model);
+      const port = newMotorPort(mc.name, hub(mc.hub), mc.port, ms.ticksPerRev, ms.freeRpm);
+      this.ports.set(mc.name, port);
+      const unit = new MotorUnit(port, ms, variation(mc.name));
+      this.motorUnits.set(mc.name, unit);
+      if (!launcherMotors.has(mc.name)) this.freeMotors.push({ unit, omega: 0, inertia: 2e-4 + ms.reflectedInertia });
+    }
+    for (const s of r.servos ?? []) {
+      const port = newServoPort(s.name, hub(s.hub), s.port, s.fullTravelS, 0.5);
+      this.ports.set(s.name, port);
+      this.servos.push(port);
+    }
+    for (const c of r.crservos ?? []) this.ports.set(c.name, { kind: "crservo", name: c.name, hub: hub(c.hub), port: c.port, power: 0 });
+    for (const d of r.digital ?? []) this.ports.set(d.name, { kind: "digital", name: d.name, hub: hub(d.hub), mode: "INPUT", state: false });
+    for (const l of r.launchers ?? []) {
+      const gate = this.ports.get(l.gate.servo.name) as ServoPort;
+      // gates start where the robot was set up: assume closed (first value of the closed side)
+      this.launchers.push(new Launcher(l, this.motorUnits.get(l.motor.name)!, gate, sc.launcherSpreadScale, sc.launcherEfficiencyScale));
+    }
+    if (r.imu) {
+      this.imu = { kind: "imu", name: r.imu.name, hub: hub(r.imu.hub), yaw: 0, pitch: 0, roll: 0, yawRate: 0, yawZero: 0, drift: 0, initialized: false };
+      this.ports.set(r.imu.name, this.imu);
+    }
+    if (r.pinpoint) {
+      const pp: PinpointPort = {
+        kind: "pinpoint", name: r.pinpoint.name, hub: hub(r.pinpoint.hub), x: 0, y: 0, h: 0, vx: 0, vy: 0, vh: 0, encX: 0, encY: 0,
+        offsetX: 0, offsetY: 0, ticksPerMm: 19.89436789, dirX: 1, dirY: 1, yawScalar: 1, pendingSet: null, pendingReset: false, status: "READY",
+      };
+      this.ports.set(pp.name, pp);
+      this.pinpoint = { port: pp, est: { x: 0, y: 0, h: 0 }, prev: { x: 0, y: 0, h: 0 } };
+    }
+    for (const c of r.cameras ?? []) {
+      const port: CameraPort = { kind: "camera", name: c.name, width: c.width, height: c.height, streaming: false, detections: [], frameSeq: 0, consumedSeq: 0, aprilTagEnabled: false, framePeriod: 1 / c.fps };
+      this.ports.set(c.name, port);
+      this.cameras.push({ cfg: c, port, nextFrame: 0, pending: [] });
+    }
+
+    // robot body at the start pose
+    const start = this.startPose();
+    this.robotBody = this.physics.addRobot(start.x, start.y, start.h, L, W, m(r.heightIn), r.massKg, yawInertia);
+    if (this.imu) this.imu.yaw = 0; // the IMU's yaw is relative to its power-on orientation
+
+    this.stageElements();
+    this.checkStart();
+    this.event(-Infinity, "init", { alliance: this.alliance });
+  }
+
+  /**
+   * Start pose (m, rad) including placement error. `xIn: "wall"` places the robot flush against
+   * its alliance wall for the resolved heading (placement error can only move it away from the wall).
+   */
+  startPose(): { x: number; y: number; h: number } {
+    if (this.startPoseCache) return this.startPoseCache;
+    const s = this.scenario.start;
+    const e = this.scenario.startError;
+    const r = this.robot;
+    const y = s.yIn + e.yIn;
+    const wallX = (h: number) => {
+      const fp = footprint(0, 0, h, r.lengthIn, r.widthIn);
+      return this.alliance === "red" ? -FIELD.halfIn - Math.min(...fp.map((q) => q.x)) : FIELD.halfIn - Math.max(...fp.map((q) => q.x));
+    };
+    const headingAt = (x: number) => {
+      if (typeof s.heading === "number") return (s.heading * Math.PI) / 180;
+      const target = s.heading.startsWith("aim:") ? (s.heading.slice(4) as Alliance) : this.alliance;
+      const up = this.hives[target];
+      const f = cellFrame(target, up.upCell, up.tilt);
+      return Math.atan2(f.openingCenter.y - m(y), f.openingCenter.x - m(x));
+    };
+    let x: number;
+    let h: number;
+    if (s.xIn === "wall") {
+      // heading and wall position depend on each other: iterate to a fixed point
+      x = this.alliance === "red" ? -FIELD.halfIn + r.lengthIn / 2 : FIELD.halfIn - r.lengthIn / 2;
+      h = headingAt(x);
+      for (let i = 0; i < 6; i++) {
+        x = wallX(h);
+        h = headingAt(x);
+      }
+      const away = this.alliance === "red" ? Math.abs(e.xIn) : -Math.abs(e.xIn);
+      x += away;
+    } else {
+      x = s.xIn + e.xIn;
+      h = headingAt(x);
+    }
+    this.startPoseCache = { x: m(x), y: m(y), h: h + (e.headingDeg * Math.PI) / 180 };
+    return this.startPoseCache;
+  }
+  private startPoseCache: { x: number; y: number; h: number } | null = null;
+
+  private newElement(kind: ElementKind, state: ElementState): Element {
+    const el: Element = { id: this.nextElementId++, kind, state, body: null, cell: null, holder: null, track: { t: [], p: [] }, lastRec: null, hiddenSince: null };
+    this.elements.set(el.id, el);
+    return el;
+  }
+
+  /** Field setup per manual 10.3.1. */
+  private stageElements(): void {
+    const IN = 0.0254;
+    const pr = (ELEMENT.pollen.diaIn / 2) * IN;
+    // 4 POLLEN in each FLOWER: stacked in the flower column (not reachable by our model's intake;
+    // they sit in the flower's retrieval stack). Modelled as staged (not physical) for now.
+    for (let i = 0; i < FLOWER.positions.length; i++) for (let k = 0; k < 4; k++) this.newElement("pollen", "staged");
+    // 4 POLLEN in each GARDEN, in a line from the corner nearest the alliance area, touching the wall
+    for (const a of ["red", "blue"] as Alliance[]) {
+      const g = ZONES.garden[a];
+      for (let k = 0; k < 4; k++) {
+        const el = this.newElement("pollen", "field");
+        const x = a === "red" ? (g.xMin + ELEMENT.pollen.diaIn * (k + 0.5)) * IN : (g.xMax - ELEMENT.pollen.diaIn * (k + 0.5)) * IN;
+        const y = a === "red" ? -m(FIELD.halfIn) + pr : m(FIELD.halfIn) - pr;
+        el.body = this.physics.addBall(el.id, "pollen", x, y, pr).body;
+      }
+    }
+    // 3 NECTAR in each up-facing CELL
+    for (const a of ["red", "blue"] as Alliance[]) {
+      for (let k = 0; k < 3; k++) {
+        const el = this.newElement(a === "red" ? "nectarRed" : "nectarBlue", "cell");
+        el.cell = { alliance: a, side: this.hives[a].upCell };
+      }
+    }
+    // 4 POLLEN preloaded in our robot (control limit allows 4)
+    const pollenLauncher = this.launchers.find((l) => l.cfg.element === "pollen");
+    for (let k = 0; k < 4; k++) {
+      const el = this.newElement("pollen", "held");
+      el.holder = pollenLauncher?.cfg.name ?? "storage";
+    }
+    // 5 NECTAR per alliance staged in the alliance area (enter after tips; not on the field in AUTO)
+    for (const a of ["red", "blue"] as Alliance[]) for (let k = 0; k < 5; k++) this.newElement(a === "red" ? "nectarRed" : "nectarBlue", "staged");
+  }
+
+  /** G304 starting-configuration checks. */
+  private checkStart(): void {
+    const r = this.robot;
+    const p = this.robotBody.translation();
+    const h = yawOf(this.robotBody.rotation());
+    const fp = footprint(p.x / 0.0254, p.y / 0.0254, h, r.lengthIn, r.widthIn);
+    const v: string[] = [];
+    if (Math.max(r.lengthIn, r.widthIn, r.heightIn) > ROBOT_RULES.startCubeIn + 1e-9) v.push("G304.F: robot exceeds the 18 in starting cube");
+    const own = this.alliance === "red" ? fp.every((q) => q.x <= 0) : fp.every((q) => q.x >= 0);
+    if (!own) v.push("G304.A: robot not fully on its own alliance side");
+    const half = FIELD.halfIn;
+    if (fp.some((q) => Math.abs(q.x) > half + 0.01 || Math.abs(q.y) > half + 0.01)) v.push("G304.A: robot outside the field perimeter");
+    if (!this.touchingWall()) v.push("G304.C: robot not touching the field perimeter wall");
+    if (polyOverlapsRect(fp, ZONES.loading[this.alliance])) v.push("G304.E: robot starts in the LOADING ZONE");
+    for (let i = 0; i < FLOWER.positions.length; i++) {
+      const a = flowerAxis(i);
+      if (distPointPoly(a.x, a.y, fp) < FLOWER.footprintRadiusIn) v.push("G304.D: robot contacts a FLOWER");
+    }
+    this.startViolations = v;
+  }
+
+  // =============================================================================== Host
+
+  time(): number {
+    return this.tCode;
+  }
+
+  get started(): boolean {
+    return this.tCode >= this.tStart;
+  }
+
+  get stopRequested(): boolean {
+    return this.tCode >= this.tStart + AUTO_S;
+  }
+
+  charge(seconds: number): void {
+    this.tCode += seconds;
+    if (this.stopRequested && this.tCode > this.tStart + AUTO_S + this.opts.stopGraceS)
+      throw new OpModeStopped("robot code did not stop within the grace period after AUTO ended");
+    this.advance(this.tCode);
+  }
+
+  /** INIT code finished: the START press comes initWaitS later. Idempotent. */
+  markInitDone(): void {
+    if (this.tInitDone !== null) return;
+    this.tInitDone = this.tCode;
+    this.tStart = this.tCode + this.scenario.initWaitS;
+    this.event(this.tCode, "init_done");
+  }
+
+  waitForStart(): void {
+    if (this.started) return;
+    this.markInitDone();
+    while (this.tCode < this.tStart) this.charge(Math.min(0.01, this.tStart - this.tCode));
+  }
+
+  sleep(seconds: number): void {
+    let left = seconds;
+    while (left > 1e-12 && !this.stopRequested) {
+      const c = Math.min(left, 0.005);
+      this.charge(c);
+      left -= c;
+    }
+    if (this.stopRequested) this.charge(this.costs.check);
+  }
+
+  device(name: string): DevicePort | undefined {
+    return this.ports.get(name);
+  }
+
+  devices(): Iterable<[string, DevicePort]> {
+    return this.ports.entries();
+  }
+
+  telemetry(frame: TelemetryFrame): void {
+    this.telemetryFrames.push({ t: this.mt(frame.t), lines: frame.lines });
+  }
+
+  log(level: string, msg: string): void {
+    this.logs.push({ t: this.mt(this.tCode), level, msg });
+  }
+
+  random(): number {
+    return this.rngCode.next();
+  }
+
+  /** Counts loop iterations for the loop-rate metric. */
+  noteLoop(): void {
+    this.loopCount++;
+  }
+
+  // =============================================================================== match control
+
+  /** Match time (0 = START). Before START is known, times are relative to the INIT-done estimate. */
+  private mt(t: number): number {
+    return Number.isFinite(this.tStart) ? t - this.tStart : t - (this.tInitDone ?? 0) - this.scenario.initWaitS;
+  }
+
+  /** Called when the OpMode's code returns or is stopped. */
+  codeFinished(error: unknown): void {
+    if (error && !(error instanceof OpModeStopped)) this.crash = error instanceof Error ? `${error.name}: ${error.message}\n${error.stack ?? ""}` : String(error);
+    if (!Number.isFinite(this.tStart)) {
+      // the OpMode ended during INIT: the match still starts
+      this.tInitDone = this.tCode;
+      this.tStart = this.tCode + this.scenario.initWaitS;
+    }
+    this.codeEnded = true;
+    this.tCodeEnded = this.tCode;
+    this.event(this.tCode, this.crash ? "crash" : "opmode_end", this.crash ? { message: this.crash.split("\n")[0] } : {});
+    this.stopActuators();
+  }
+
+  private stopActuators(): void {
+    for (const p of this.ports.values()) {
+      if (p.kind === "motor") {
+        p.power = 0;
+        p.velocityCommand = false;
+        p.velocityTarget = 0;
+      } else if (p.kind === "crservo") p.power = 0;
+    }
+  }
+
+  /** Runs physics to the end of the AUTO->TELEOP transition. */
+  finishMatch(): void {
+    const end = this.tStart + END_S;
+    if (this.tCode < end) this.tCode = end;
+    this.advance(end);
+  }
+
+  // =============================================================================== physics loop
+
+  private advance(target: number): void {
+    const h = this.opts.dt;
+    while (this.tPhys + h <= target + 1e-12) this.step(h);
+  }
+
+  private step(h: number): void {
+    const t = this.tPhys + h;
+    const matchT = t - this.tStart;
+    // AUTO over: the SDK stops the OpMode; actuators go to zero power
+    if (matchT >= AUTO_S && !this.autoSnapshot) {
+      this.autoSnapshot = this.assessAuto();
+      this.stopActuators();
+      this.event(t, "auto_end", { leave: this.autoSnapshot.leave, park: this.autoSnapshot.park });
+    }
+    const afterAuto = matchT >= AUTO_S;
+    if (afterAuto) this.stopActuators();
+
+    for (const s of this.servos) stepServo(s, h);
+
+    // drivetrain (robot frame)
+    const body = this.robotBody;
+    const lv = body.linvel();
+    const yaw = yawOf(body.rotation());
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const v = { vx: c * lv.x + s * lv.y, vy: -s * lv.x + c * lv.y, w: body.angvel().z };
+    const sub = this.opts.driveSubsteps;
+    for (let k = 0; k < sub; k++) this.drive.step(v, this.battery.voltage, h / sub);
+    body.setLinvel({ x: c * v.vx - s * v.vy, y: s * v.vx + c * v.vy, z: 0 }, true);
+    body.setAngvel({ x: 0, y: 0, z: v.w }, true);
+
+    // other rotors
+    for (const l of this.launchers) l.stepRotor(this.battery.voltage, h);
+    for (const fm of this.freeMotors) {
+      const tau = fm.unit.torque(fm.omega, this.battery.voltage, h);
+      fm.omega += (tau / fm.inertia) * h;
+      fm.unit.integrate(fm.omega, h);
+    }
+    let current = 0;
+    for (const u of this.motorUnits.values()) current += u.batteryCurrent;
+    this.battery.update(Math.max(0, current), h);
+    for (const hub of this.hubs.values()) hub.voltage = this.battery.voltage;
+
+    this.physics.step();
+    this.tPhys = t;
+
+    this.updateSensors(h);
+    if (Number.isFinite(this.tStart) && matchT >= 0 && !afterAuto) this.stepMechanisms(h);
+    this.stepProjectiles(h);
+    this.stepHives(t);
+    this.stepRules(t, matchT);
+    if (this.opts.record && t >= this.nextSample) {
+      this.sample(t);
+      this.nextSample = t + this.opts.samplePeriod;
+    }
+  }
+
+  private updateSensors(h: number): void {
+    const body = this.robotBody;
+    const p = body.translation();
+    const yaw = yawOf(body.rotation());
+    if (this.imu) {
+      const drift = ((this.scenario.imuDriftDegPerMin * Math.PI) / 180 / 60) * h;
+      this.imu.drift += drift;
+      this.imu.yaw = wrapAngle(yaw - this.startYaw());
+      this.imu.yawRate = body.angvel().z;
+    }
+    if (this.pinpoint) this.updatePinpoint(h, p.x, p.y, yaw);
+    for (const cam of this.cameras) this.updateCamera(cam, p.x, p.y, yaw);
+  }
+
+  private startYawCache: number | null = null;
+  private startYaw(): number {
+    if (this.startYawCache === null) this.startYawCache = this.startPose().h;
+    return this.startYawCache;
+  }
+
+  private updatePinpoint(h: number, x: number, y: number, yaw: number): void {
+    const pp = this.pinpoint!;
+    const port = pp.port;
+    // motion since the last step, in the robot frame
+    const dx = x - pp.prev.x;
+    const dy = y - pp.prev.y;
+    const dh = wrapAngle(yaw - pp.prev.h);
+    pp.prev = { x, y, h: yaw };
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const fwd = (c * dx + s * dy) * (1 + this.scenario.odometryScaleError.x);
+    const lat = (-s * dx + c * dy) * (1 + this.scenario.odometryScaleError.y);
+    if (port.pendingReset) {
+      pp.est = { x: 0, y: 0, h: 0 };
+      port.pendingReset = false;
+    }
+    if (port.pendingSet) {
+      pp.est = { x: port.pendingSet.x / 1000, y: port.pendingSet.y / 1000, h: port.pendingSet.h };
+      port.pendingSet = null;
+    }
+    const e = pp.est;
+    const eh = e.h + dh * port.yawScalar;
+    const mid = e.h + (dh * port.yawScalar) / 2;
+    e.x += Math.cos(mid) * fwd - Math.sin(mid) * lat;
+    e.y += Math.sin(mid) * fwd + Math.cos(mid) * lat;
+    e.h = wrapAngle(eh);
+    port.x = e.x * 1000;
+    port.y = e.y * 1000;
+    port.h = e.h;
+    port.vx = (fwd / h) * 1000;
+    port.vy = (lat / h) * 1000;
+    port.vh = dh / h;
+    port.encX += fwd * 1000 * port.ticksPerMm * port.dirX;
+    port.encY += lat * 1000 * port.ticksPerMm * port.dirY;
+  }
+
+  private updateCamera(cam: Simulation["cameras"][number], x: number, y: number, yaw: number): void {
+    const port = cam.port;
+    const now = this.tPhys;
+    // publish frames whose processing finished
+    while (cam.pending.length && cam.pending[0]!.publishAt <= now) {
+      const f = cam.pending.shift()!;
+      port.detections = f.dets;
+      port.frameSeq++;
+    }
+    const openAt = (port as any).openAt as number | undefined;
+    if (!port.streaming || !port.aprilTagEnabled || openAt === undefined || now < openAt) return;
+    if (now < cam.nextFrame) return;
+    cam.nextFrame = now + port.framePeriod;
+    const cp = cameraPose(cam.cfg, x, y, yaw);
+    const tags = (["red", "blue"] as Alliance[]).flatMap((a) => (["audience", "far"] as CellSide[]).flatMap((sd) => cellFrame(a, sd, this.hives[a].tilt).tags));
+    const dets = detectTags(cam.cfg, port, cp, tags, this.camNoise, this.rngSensors, now);
+    cam.pending.push({ publishAt: now + cam.cfg.latencyMs / 1000 + this.camNoise.extraLatency, dets, t: now });
+    if (this.opts.record && this.camFrames.length < 5000)
+      this.camFrames.push({
+        t: this.mt(now),
+        cam: cam.cfg.name,
+        pose: [cp.pos.x, cp.pos.y, cp.pos.z, cp.fwd.x, cp.fwd.y, cp.fwd.z],
+        tags: dets.map((d) => ({ id: d.id, cx: d.cx, cy: d.cy, corners: d.corners.flat(), range: d.range })),
+        width: port.width,
+        height: port.height,
+        hfovDeg: (2 * Math.atan(cam.cfg.width / 2 / cam.cfg.fx) * 180) / Math.PI,
+      });
+  }
+
+  // =============================================================================== mechanisms
+
+  private heldBy(holder: string): Element[] {
+    const out: Element[] = [];
+    for (const e of this.elements.values()) if (e.state === "held" && e.holder === holder) out.push(e);
+    return out;
+  }
+
+  private heldCount(): number {
+    let n = 0;
+    for (const e of this.elements.values()) if (e.state === "held") n++;
+    return n;
+  }
+
+  private stepMechanisms(h: number): void {
+    const body = this.robotBody;
+    const p = body.translation();
+    const yaw = yawOf(body.rotation());
+    const lv = body.linvel();
+    for (const l of this.launchers) {
+      const queue = this.heldBy(l.cfg.name);
+      const shot = l.stepFeed(queue.length > 0, h, this.rngShots);
+      if (!shot) continue;
+      const el = queue[0]!;
+      if (shot === "dropped") {
+        this.dropped++;
+        const fx = p.x + Math.cos(yaw) * m(this.robot.lengthIn / 2 + 2);
+        const fy = p.y + Math.sin(yaw) * m(this.robot.lengthIn / 2 + 2);
+        this.releaseToField(el, fx, fy, m(4), Math.cos(yaw) * 0.3, Math.sin(yaw) * 0.3, 0);
+        this.event(this.tPhys, "drop", { element: el.kind, launcher: l.cfg.name });
+        continue;
+      }
+      // launch
+      const c = Math.cos(yaw);
+      const s = Math.sin(yaw);
+      const ex = p.x + shot.ex * c - shot.ey * s;
+      const ey = p.y + shot.ex * s + shot.ey * c;
+      const dir = yaw + shot.yaw;
+      const horiz = shot.speed * Math.cos(shot.elevation);
+      const vel = { x: horiz * Math.cos(dir) + lv.x, y: horiz * Math.sin(dir) + lv.y, z: shot.speed * Math.sin(shot.elevation) };
+      el.state = "flight";
+      el.holder = null;
+      this.hide(el, this.tPhys);
+      const pr = makeProjectile(el.id, el.kind, { x: ex, y: ey, z: shot.ez }, vel, this.tPhys, l.cfg.name);
+      this.projectiles.push(pr);
+      this.shotsFired++;
+      this.shots.push({ id: el.id, t: this.mt(this.tPhys), launcher: l.cfg.name, element: el.kind, path: [], result: "flying" });
+      this.event(this.tPhys, "shot", { element: el.kind, launcher: l.cfg.name, speed: round3(shot.speed), flywheelTps: Math.round(l.omega * l.motor.ticksPerRad * l.cfg.launchSign) });
+    }
+    this.stepIntake(h, p.x, p.y, yaw);
+  }
+
+  private stepIntake(h: number, x: number, y: number, yaw: number): void {
+    const ic = this.robot.intake;
+    if (!ic) return;
+    // intake runs if the average "in" power is above the threshold
+    let power = 0;
+    for (const im of ic.motors) {
+      const port = this.ports.get(im.name) as MotorPort;
+      power += port.appliedDuty * im.inSign;
+    }
+    power /= ic.motors.length;
+    if (power < ic.minPower) {
+      this.intake.capturing.clear();
+      return;
+    }
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const z = ic.zone;
+    for (const el of this.elements.values()) {
+      if (el.state !== "field" || !el.body) continue;
+      const bp = el.body.translation();
+      const rx = (bp.x - x) * c + (bp.y - y) * s;
+      const ry = -(bp.x - x) * s + (bp.y - y) * c;
+      const inZone = rx >= m(z.xMinIn) && rx <= m(z.xMaxIn) && ry >= m(z.yMinIn) && ry <= m(z.yMaxIn) && bp.z < m(6);
+      if (!inZone) {
+        this.intake.capturing.delete(el.id);
+        continue;
+      }
+      const since = (this.intake.capturing.get(el.id) ?? 0) + h;
+      this.intake.capturing.set(el.id, since);
+      if (since < ic.captureTimeS) continue;
+      this.intake.capturing.delete(el.id);
+      const isPollen = el.kind === "pollen";
+      const route = isPollen ? ic.routes.pollen : ic.routes.nectar;
+      if (!route) continue;
+      const ok = this.rngField.next() < ic.successProb * this.scenario.intakeSuccessScale;
+      if (!ok) {
+        // failed grab: the element is pushed away a little
+        el.body.applyImpulse({ x: c * 0.004, y: s * 0.004, z: 0 }, true);
+        continue;
+      }
+      if (this.heldCount() >= this.robot.capacity) continue;
+      this.physics.removeBody(el.body);
+      el.body = null;
+      el.state = "held";
+      el.holder = route;
+      this.hide(el, this.tPhys);
+      this.event(this.tPhys, "intake", { element: el.kind });
+    }
+  }
+
+  private releaseToField(el: Element, x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+    el.state = "field";
+    el.holder = null;
+    el.cell = null;
+    el.body = this.physics.addBall(el.id, el.kind, x, y, z, vx, vy, vz).body;
+    this.unhide(el, this.tPhys);
+  }
+
+  private stepProjectiles(h: number): void {
+    if (!this.projectiles.length) return;
+    const keep: Projectile[] = [];
+    for (const pr of this.projectiles) {
+      const el = this.elements.get(pr.id)!;
+      const rec = this.shots.find((s) => s.id === pr.id)!;
+      let done = false;
+      const n = 2;
+      for (let k = 0; k < n && !done; k++) {
+        const prev = stepProjectile(pr, h / n);
+        // cell entry: any raised (up) cell of either hive, not while it is tipping
+        for (const a of ["red", "blue"] as Alliance[]) {
+          const hv = this.hives[a];
+          if (hv.tipping) continue;
+          const f = cellFrame(a, hv.upCell, hv.tilt);
+          if (crossesOpening(f, prev, pr.pos, pr.radius)) {
+            el.state = "cell";
+            el.cell = { alliance: a, side: hv.upCell };
+            rec.result = "cell";
+            rec.cell = `${a}-${hv.upCell}`;
+            if (a === this.alliance) this.shotsInCell++;
+            this.event(this.tPhys, "cell", { element: el.kind, alliance: a, cell: hv.upCell, shot: pr.id });
+            done = true;
+            break;
+          }
+          // hit the outside of a cell (either one): bounce off and fall
+          for (const side of ["audience", "far"] as CellSide[]) {
+            const box = cellBox(cellFrame(a, side, hv.tilt));
+            if (pointInBox(pr.pos, box)) {
+              rec.result = "hive";
+              this.releaseToField(el, prev.x, prev.y, prev.z, -pr.vel.x * 0.25, -pr.vel.y * 0.25, pr.vel.z * 0.1);
+              this.event(this.tPhys, "hive_hit", { element: el.kind, alliance: a, shot: pr.id });
+              done = true;
+              break;
+            }
+          }
+          if (done) break;
+        }
+        if (done) break;
+        const half = m(FIELD.halfIn);
+        if (Math.abs(pr.pos.x) > half || Math.abs(pr.pos.y) > half) {
+          if (pr.pos.z > m(FIELD.wallHeightIn)) {
+            rec.result = "out";
+            el.state = "out";
+            this.event(this.tPhys, "out", { element: el.kind, shot: pr.id });
+          } else {
+            rec.result = "miss";
+            this.releaseToField(el, clampAbs(prev.x, half - pr.radius), clampAbs(prev.y, half - pr.radius), Math.max(prev.z, pr.radius), -pr.vel.x * 0.3, -pr.vel.y * 0.3, pr.vel.z);
+          }
+          done = true;
+        } else if (pr.pos.z <= pr.radius) {
+          rec.result = "miss";
+          this.releaseToField(el, pr.pos.x, pr.pos.y, pr.radius, pr.vel.x * 0.6, pr.vel.y * 0.6, Math.abs(pr.vel.z) * 0.4);
+          this.event(this.tPhys, "land", { element: el.kind, shot: pr.id });
+          done = true;
+        }
+      }
+      if (this.opts.record && (rec.path.length === 0 || this.tPhys - pr.launchedAt >= (rec.path.length / 3) * 0.01)) rec.path.push(Math.round(pr.pos.x * 1000), Math.round(pr.pos.y * 1000), Math.round(pr.pos.z * 1000));
+      if (!done && this.tPhys - pr.launchedAt > 5) {
+        rec.result = "miss";
+        done = true;
+      }
+      if (!done) keep.push(pr);
+    }
+    this.projectiles = keep;
+  }
+
+  // =============================================================================== hive
+
+  cellMass(a: Alliance, side: CellSide): number {
+    let kg = 0;
+    for (const e of this.elements.values()) if (e.state === "cell" && e.cell?.alliance === a && e.cell.side === side) kg += ELEMENT[e.kind].massKg;
+    return kg;
+  }
+
+  private stepHives(t: number): void {
+    for (const a of ["red", "blue"] as Alliance[]) {
+      const hv = this.hives[a];
+      if (!hv.tipping) {
+        if (this.cellMass(a, hv.upCell) >= this.scenario.tipMassKg) {
+          const newUp: CellSide = hv.upCell === "audience" ? "far" : "audience";
+          hv.tipping = { start: t, from: hv.tilt, to: restTilt(newUp), newUp };
+          this.event(t, "tip_start", { alliance: a });
+        }
+        continue;
+      }
+      const k = Math.min(1, (t - hv.tipping.start) / HIVE.tipDurationS);
+      // ease: slow release from the detent, faster swing, damped landing
+      const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      hv.tilt = hv.tipping.from + (hv.tipping.to - hv.tipping.from) * e;
+      // contents pour out once the cell passes horizontal
+      if (k > 0.45) this.spillCell(a, hv.upCell, hv.tilt);
+      if (k >= 1) {
+        const oldUp = hv.upCell;
+        this.spillCell(a, oldUp, hv.tilt);
+        hv.upCell = hv.tipping.newUp;
+        hv.tipping = null;
+        hv.tips.push(t);
+        const mt = this.mt(t);
+        this.event(t, "tip", { alliance: a, points: mt <= END_S ? POINTS.tip : 0 });
+      }
+    }
+  }
+
+  private spillCell(a: Alliance, side: CellSide, tilt: number): void {
+    const f = cellFrame(a, side, tilt);
+    for (const e of this.elements.values()) {
+      if (e.state !== "cell" || e.cell?.alliance !== a || e.cell.side !== side) continue;
+      const jitter = () => (this.rngField.next() - 0.5) * 0.15;
+      const p = f.floorCenterAtOpening;
+      this.releaseToField(e, p.x + jitter(), p.y + jitter(), p.z - 0.05, f.along.x * 0.5 + jitter(), f.along.y * 0.5 + jitter(), -0.5);
+    }
+  }
+
+  // =============================================================================== rules
+
+  private touchingWall(): boolean {
+    const p = this.robotBody.translation();
+    const h = yawOf(this.robotBody.rotation());
+    const fp = footprint(p.x / 0.0254, p.y / 0.0254, h, this.robot.lengthIn, this.robot.widthIn);
+    const tol = 0.35; // in
+    return fp.some((q) => Math.abs(q.x) >= FIELD.halfIn - tol || Math.abs(q.y) >= FIELD.halfIn - tol);
+  }
+
+  private assessAuto(): { leave: boolean; park: boolean } {
+    const p = this.robotBody.translation();
+    const h = yawOf(this.robotBody.rotation());
+    const fp = footprint(p.x / 0.0254, p.y / 0.0254, h, this.robot.lengthIn, this.robot.widthIn);
+    return { leave: !this.touchingWall(), park: polyOverlapsRect(fp, ZONES.loading[this.alliance]) };
+  }
+
+  private stepRules(t: number, matchT: number): void {
+    if (!Number.isFinite(this.tStart) || matchT < 0) return;
+    // control limit
+    const held = this.heldCount();
+    if (held > this.maxHeld) this.maxHeld = held;
+    if (held > ROBOT_RULES.controlLimit && !this.violations.includes("G407: controlled more than 4 scoring elements"))
+      this.violations.push("G407: controlled more than 4 scoring elements");
+    if (matchT > AUTO_S) return;
+    // AUTO side rule (G402 risk): leaving our side
+    if (!this.crossedCenter) {
+      const p = this.robotBody.translation();
+      const h = yawOf(this.robotBody.rotation());
+      const fp = footprint(p.x / 0.0254, p.y / 0.0254, h, this.robot.lengthIn, this.robot.widthIn);
+      const crossed = this.alliance === "red" ? fp.some((q) => q.x > 0) : fp.some((q) => q.x < 0);
+      if (crossed) {
+        this.crossedCenter = true;
+        this.event(t, "crossed_center", {});
+      }
+    }
+    // contacts, checked at 50 Hz
+    if (Math.round(t / this.opts.dt) % Math.max(1, Math.round(0.02 / this.opts.dt)) === 0) {
+      const hive = this.physics.touching(this.robotBody, this.physics.hiveLegHandles);
+      if (hive && !this.wasTouchingHive) {
+        this.hiveContacts++;
+        this.event(t, "hive_contact", {});
+      }
+      this.wasTouchingHive = hive;
+    }
+  }
+
+  // =============================================================================== recording
+
+  private event(t: number, type: string, extra: Record<string, unknown> = {}): void {
+    this.events.push({ t: Number.isFinite(t) ? this.mt(t) : -Infinity, type, ...extra });
+  }
+
+  private hide(el: Element, t: number): void {
+    if (el.hiddenSince === null) el.hiddenSince = this.mt(t);
+  }
+
+  private unhide(el: Element, t: number): void {
+    if (el.hiddenSince !== null) {
+      (el.track.hidden ??= []).push([el.hiddenSince, this.mt(t)]);
+      el.hiddenSince = null;
+      el.lastRec = null;
+    }
+  }
+
+  private sample(t: number): void {
+    const mt = round3(this.mt(t));
+    const b = this.robotBody;
+    const p = b.translation();
+    const q = b.rotation();
+    pushPose(this.robotTrack, mt, p, q, null);
+    for (const el of this.elements.values()) {
+      if (!el.body) continue;
+      if (el.body.isSleeping() && el.lastRec) continue;
+      const bp = el.body.translation();
+      const rec = [Math.round(bp.x * 1000), Math.round(bp.y * 1000), Math.round(bp.z * 1000)];
+      if (el.lastRec && Math.abs(rec[0]! - el.lastRec[0]!) + Math.abs(rec[1]! - el.lastRec[1]!) + Math.abs(rec[2]! - el.lastRec[2]!) < 3) continue;
+      el.lastRec = rec;
+      pushPose(el.track, mt, bp, el.body.rotation(), rec);
+    }
+    for (const a of ["red", "blue"] as Alliance[]) {
+      const ht = this.hiveTilt[a];
+      const v = round3(this.hives[a].tilt);
+      if (ht.v.length === 0 || ht.v[ht.v.length - 1] !== v) {
+        ht.t.push(mt);
+        ht.v.push(v);
+      }
+    }
+    // channels
+    const ch = (name: string, unit: string, v: number) => {
+      const c = (this.channels[name] ??= { unit, t: [], v: [] });
+      c.t.push(mt);
+      c.v.push(round3(v));
+    };
+    ch("battery", "V", this.battery.voltage);
+    for (const w of this.wheels) ch(`power.${w.motor.port.name}`, "duty", w.motor.port.appliedDuty);
+    for (const l of this.launchers) {
+      ch(`flywheel.${l.cfg.name}`, "ticks/s", l.omega * l.motor.ticksPerRad * l.cfg.launchSign);
+      const port = l.motor.port;
+      ch(`flywheelTarget.${l.cfg.name}`, "ticks/s", port.velocityCommand ? port.velocityTarget * l.cfg.launchSign : port.power * ((port.maxRpm * port.ticksPerRev) / 60) * 0.85 * l.cfg.launchSign);
+      ch(`gate.${l.cfg.name}`, "pos", l.gate.actual);
+    }
+    if (this.pinpoint) {
+      this.ghost ??= { t: [], x: [], y: [], h: [], source: "pinpoint" };
+      // pinpoint pose is relative to where it was reset; map it into the field using the start pose
+      const sp = this.startPose();
+      const e = this.pinpoint.est;
+      const c = Math.cos(sp.h);
+      const s = Math.sin(sp.h);
+      this.ghost.t.push(mt);
+      this.ghost.x.push(round3(sp.x + c * e.x - s * e.y));
+      this.ghost.y.push(round3(sp.y + s * e.x + c * e.y));
+      this.ghost.h.push(round3(sp.h + e.h));
+    }
+    const sc = this.liveScore();
+    const last = this.scoreSamples[this.scoreSamples.length - 1];
+    if (!last || last.red !== sc.red || last.blue !== sc.blue) this.scoreSamples.push({ t: mt, ...sc });
+  }
+
+  private liveScore(): { red: number; blue: number } {
+    const s = { red: 0, blue: 0 };
+    for (const a of ["red", "blue"] as Alliance[]) for (const tt of this.hives[a].tips) if (this.mt(tt) <= END_S) s[a] += POINTS.tip;
+    if (this.autoSnapshot) s[this.alliance] += (this.autoSnapshot.leave ? POINTS.leave : 0) + (this.autoSnapshot.park ? POINTS.autoPark : 0);
+    return s;
+  }
+
+  // =============================================================================== results
+
+  result(): MatchResult {
+    const snap = this.autoSnapshot ?? { leave: false, park: false };
+    const hv = this.hives[this.alliance];
+    const tips = hv.tips.filter((t) => this.mt(t) <= END_S);
+    const p = this.robotBody.translation();
+    const h = yawOf(this.robotBody.rotation());
+    const autoPoints = (snap.leave ? POINTS.leave : 0) + (snap.park ? POINTS.autoPark : 0) + tips.length * POINTS.tip;
+    let cellElements = 0;
+    for (const e of this.elements.values()) if (e.state === "cell" && e.cell?.alliance === this.alliance && e.cell.side === hv.upCell) cellElements++;
+    const runFor = Math.max(1e-9, Math.min(this.tCodeEnded || this.tCode, this.tStart + AUTO_S) - this.tStart);
+    return {
+      ok: this.crash === null && this.startViolations.length === 0,
+      crashed: this.crash,
+      autoPoints,
+      leave: snap.leave,
+      park: snap.park,
+      tips: tips.length,
+      tipTimes: tips.map((t) => round3(this.mt(t))),
+      cellElements,
+      shotsFired: this.shotsFired,
+      shotsInCell: this.shotsInCell,
+      dropped: this.dropped,
+      collisions: this.collisions,
+      hiveContacts: this.hiveContacts,
+      crossedCenter: this.crossedCenter,
+      violations: [...this.violations],
+      startViolations: [...this.startViolations],
+      maxHeld: this.maxHeld,
+      final: { xIn: round3(p.x / 0.0254), yIn: round3(p.y / 0.0254), headingDeg: round3((h * 180) / Math.PI) },
+      loopHz: round3(this.loopCount / runFor),
+      timeline: this.events.filter((e) => ["shot", "cell", "tip", "auto_end", "crash", "opmode_end", "crossed_center", "hive_contact", "intake", "drop"].includes(e.type)).map((e) => ({ t: round3(e.t), type: e.type })),
+    };
+  }
+
+  replay(meta: { opmode: string; javaClass: string; variant?: string }): Replay {
+    for (const el of this.elements.values()) if (el.hiddenSince !== null) this.unhide(el, this.tPhys);
+    const objects: SceneObject[] = [
+      { id: "robot", type: "robot", model: this.robot.name, dims: { l: m(this.robot.lengthIn), w: m(this.robot.widthIn), h: m(this.robot.heightIn) }, color: this.robot.visual?.color, alliance: this.alliance },
+      { id: "hive-red", type: "hive", model: "hive-red", dims: {}, alliance: "red" },
+      { id: "hive-blue", type: "hive", model: "hive-blue", dims: {}, alliance: "blue" },
+    ];
+    const tracks: Record<string, Track> = { robot: this.robotTrack };
+    for (const el of this.elements.values()) {
+      if (el.track.t.length === 0) continue;
+      const id = `e${el.id}`;
+      objects.push({ id, type: el.kind, model: el.kind, dims: { r: m(ELEMENT[el.kind].diaIn) / 2 }, color: ELEMENT[el.kind].color });
+      tracks[id] = el.track;
+    }
+    return {
+      version: REPLAY_VERSION,
+      meta: { ...meta, scenario: this.scenario, seed: this.scenario.seed, robot: this.robot.name, createdAt: new Date().toISOString(), durationS: END_S, simVersion: SIM_VERSION },
+      scene: { field: "biobuzz-2026", objects },
+      tracks,
+      hiveTilt: this.hiveTilt,
+      ghost: this.ghost ?? undefined,
+      planned: this.planned.length ? this.planned : undefined,
+      events: this.events.map((e) => ({ ...e, t: Number.isFinite(e.t) ? round3(e.t) : -99 })),
+      telemetry: this.telemetryFrames.map((f) => ({ t: round3(f.t), lines: f.lines })),
+      log: this.logs,
+      channels: this.channels,
+      shots: this.shots,
+      score: this.scoreSamples,
+      camera: this.camFrames,
+      result: this.result(),
+    };
+  }
+
+  /** Planned paths published by robot-side libraries (Pedro port). */
+  planned: { t: number; points: [number, number][] }[] = [];
+  publishPlannedPath(points: [number, number][]): void {
+    this.planned.push({ t: round3(this.mt(this.tCode)), points });
+  }
+
+  /** Ghost pose published by robot-side localization (e.g. Pedro follower); replaces the pinpoint ghost. */
+  publishGhost(x: number, y: number, h: number, source: string): void {
+    if (!this.ghost || this.ghost.source !== source) this.ghost = { t: [], x: [], y: [], h: [], source };
+    const mt = round3(this.mt(this.tCode));
+    if (this.ghost.t.length && mt - this.ghost.t[this.ghost.t.length - 1]! < this.opts.samplePeriod) return;
+    this.ghost.t.push(mt);
+    this.ghost.x.push(round3(x));
+    this.ghost.y.push(round3(y));
+    this.ghost.h.push(round3(h));
+  }
+
+  /** True robot pose (m, rad) for tests and tools. */
+  truePose(): { x: number; y: number; h: number } {
+    const p = this.robotBody.translation();
+    return { x: p.x, y: p.y, h: yawOf(this.robotBody.rotation()) };
+  }
+
+  motor(name: string): MotorUnit | undefined {
+    return this.motorUnits.get(name);
+  }
+
+  /** Current match time (s). */
+  matchTime(): number {
+    return this.mt(this.tCode);
+  }
+
+  free(): void {
+    this.physics.free();
+  }
+
+  /** Exposed for tests: the encoder position of a motor port. */
+  encoder(name: string): number {
+    return encoderPosition(this.ports.get(name) as MotorPort);
+  }
+}
+
+function pushPose(tr: Track, t: number, p: V3, q: { w: number; x: number; y: number; z: number }, mm: number[] | null): void {
+  tr.t.push(t);
+  const r = mm ?? [Math.round(p.x * 1000), Math.round(p.y * 1000), Math.round(p.z * 1000)];
+  tr.p.push(r[0]!, r[1]!, r[2]!, Math.round(q.w * 1e4), Math.round(q.x * 1e4), Math.round(q.y * 1e4), Math.round(q.z * 1e4));
+}
+
+function round3(x: number): number {
+  return Math.round(x * 1000) / 1000;
+}
+
+function clampAbs(x: number, lim: number): number {
+  return Math.max(-lim, Math.min(lim, x));
+}
+
+function distPointPoly(px: number, py: number, poly: { x: number; y: number }[]): number {
+  let best = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / (dx * dx + dy * dy)));
+    best = Math.min(best, Math.hypot(a.x + t * dx - px, a.y + t * dy - py));
+  }
+  return best;
+}
+
+void quatZ;
+void quatYaw;
+void hivePivot;

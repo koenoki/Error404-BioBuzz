@@ -188,12 +188,16 @@ Full training runs and performance measurements happen on the team's dev laptop.
 
 ### 3.3 Key design points
 
-- **Timing.** Physics steps at ~1 kHz. The OpMode steps at the robot's loop rate (~50–100 Hz);
-  actuator commands are applied once per OpMode step and sensor values carry configurable latency
-  and noise, as on the real hubs. `ElapsedTime`, `getRuntime()`, and `sleep()` use simulation time.
-- **Blocking code.** `LinearOpMode` code that blocks (`waitForStart()`, `sleep()`,
-  `while (opModeIsActive())`) is translated into generator functions that the simulator advances
-  one tick at a time. No threads; runs are fully deterministic.
+- **Timing.** Physics steps at 500 Hz by default (1 kHz available). Every simulated SDK call that
+  takes time on the robot (hub bus transactions, `sleep()`, `waitForStart()`, `opModeIsActive()`,
+  `telemetry.update()`) charges that time to the OpMode's clock, and the simulator steps physics
+  until it catches up. Loop rates therefore follow from the code's I/O, as on the real hubs.
+  Sensor values carry configurable latency and noise. `ElapsedTime`, `getRuntime()`, and `sleep()`
+  use simulation time.
+- **Blocking code.** Translated code is plain synchronous TypeScript; blocking calls simply advance
+  simulation time inline (changed from generators in the Phase 0 spike, see PHASE0-SPIKE.md). The
+  translator adds a tiny CPU-time charge at the top of every loop body. No threads; runs are fully
+  deterministic. Stopping uses an exception that robot code cannot catch.
 - **Drivetrain.** Wheel forces are computed from motor torque-speed curves, gearing, battery voltage
   and sag, and slip along each mecanum roller direction, and applied to one rigid chassis body in
   Rapier, which also handles collisions. Phase 2 calibration tunes this model.

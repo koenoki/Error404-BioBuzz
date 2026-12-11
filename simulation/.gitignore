@@ -1,0 +1,7 @@
+node_modules/
+variants/
+generated/
+runs/
+*.sqlite
+*.sqlite-*
+viewer/dist/

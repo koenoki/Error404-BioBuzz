@@ -1,0 +1,124 @@
+# goBILDA-style mecanum starter bot with the ERROR404 hardware map.
+#
+# Every number marked (estimate) is a placeholder until measured on the real robot (Phase 2
+# system identification). Units: inches, degrees, seconds, kg. Robot frame: +x forward,
+# +y left, +z up, origin at the centre of the footprint on the floor.
+name: starter-bot
+description: goBILDA mecanum starter bot, POLLEN + NECTAR launchers, dual intake (estimates)
+
+lengthIn: 17.5
+widthIn: 17.0
+heightIn: 15.0
+massKg: 10.5            # (estimate)
+
+hubs:
+  control: { transactionMs: 1.3 }      # Control Hub internal bus (estimate)
+  expansion: { transactionMs: 2.4 }    # Expansion Hub over RS485 (estimate)
+
+battery:
+  openCircuitV: 13.0
+  internalOhm: 0.035
+
+drivetrain:
+  type: mecanum
+  motorModel: goBILDA 5203 312rpm
+  wheelRadiusIn: 2.047   # 104 mm goBILDA mecanum
+  wheelbaseIn: 12.0      # front-back wheel spacing (estimate)
+  trackWidthIn: 14.6     # left-right wheel spacing (estimate)
+  wheelInertia: 0.00047  # kg m^2 per wheel (estimate)
+  friction: 0.85         # traction coefficient (calibrate)
+  slipSpeed: 0.05        # m/s (calibrate)
+  rollerDrag: 2.0        # N per m/s along the free roller direction (calibrate)
+  wheels:
+    # The code sets the left motors to REVERSE, so positive hardware power drives a left wheel backward.
+    leftFront:  { name: left_front_drive,  hub: control,   port: 0, forwardSign: -1 }
+    leftBack:   { name: left_back_drive,   hub: control,   port: 1, forwardSign: -1 }
+    rightFront: { name: right_front_drive, hub: expansion, port: 0, forwardSign: 1 }
+    rightBack:  { name: right_back_drive,  hub: expansion, port: 1, forwardSign: 1 }
+
+motors:
+  - { name: left_intake,     hub: control,   port: 2, model: goBILDA 5203 1150rpm }
+  - { name: nectar_launcher, hub: control,   port: 3, model: goBILDA 5203 6000rpm }
+  - { name: right_intake,    hub: expansion, port: 2, model: goBILDA 5203 1150rpm }
+  - { name: pollen_launcher, hub: expansion, port: 3, model: goBILDA 5203 6000rpm }
+
+servos:
+  - { name: nectar_gate,     hub: control,   port: 0, fullTravelS: 0.45 }
+  - { name: pollen_gate,     hub: expansion, port: 0, fullTravelS: 0.45 }
+  - { name: indicator_light, hub: control,   port: 1, fullTravelS: 0.01 }
+
+imu: { name: imu, hub: control, port: 0, noiseDeg: 0.05, driftDegPerMin: 0.3 }
+
+cameras:
+  - name: Webcam 1
+    xIn: 7.5
+    yIn: 0
+    zIn: 9.0
+    yawDeg: 0
+    pitchDeg: 35          # tilted up to see the tags under the CELLs (estimate)
+    rollDeg: 0
+    width: 640
+    height: 480
+    fx: 622.0
+    fy: 622.0
+    cx: 320.0
+    cy: 240.0
+    fps: 30
+    latencyMs: 70
+    maxRangeIn: 120
+    maxViewAngleDeg: 70
+    minTagPx: 12
+
+capacity: 4
+
+launchers:
+  - name: pollen
+    element: pollen
+    motor: { name: pollen_launcher, hub: expansion, port: 3, model: goBILDA 5203 6000rpm }
+    launchSign: 1               # code runs it FORWARD with positive velocity
+    flywheelInertia: 0.00045    # (estimate)
+    flywheelRadiusIn: 1.89      # 96 mm wheel
+    exitEfficiency: 0.45        # (calibrate from shots)
+    speedDropPerShot: 0.10      # (calibrate from spin-up logs)
+    minSurfaceSpeed: 4.0
+    hoodAngleDeg: 55            # (estimate)
+    exit: { xIn: 6.0, yIn: -3.0, zIn: 13.0, yawDeg: 0 }
+    gate:
+      servo: { name: pollen_gate, hub: expansion, port: 0 }
+      fullTravelS: 0.45
+      openRange: [0.2, 1.0]     # code: closed 0.0, open 0.3
+    feedIntervalS: 0.28
+    spread: { speedPct: 2.5, angleDeg: 1.2 }
+  - name: nectar
+    element: nectar
+    motor: { name: nectar_launcher, hub: control, port: 3, model: goBILDA 5203 6000rpm }
+    launchSign: -1              # code sets REVERSE, so launching spins the motor negative in hardware
+    flywheelInertia: 0.00045
+    flywheelRadiusIn: 1.89
+    exitEfficiency: 0.40
+    speedDropPerShot: 0.14
+    minSurfaceSpeed: 4.0
+    hoodAngleDeg: 55
+    exit: { xIn: 6.0, yIn: 3.0, zIn: 13.0, yawDeg: 0 }
+    gate:
+      servo: { name: nectar_gate, hub: control, port: 0 }
+      fullTravelS: 0.45
+      openRange: [0.0, 0.8]     # code sets REVERSE: closed 0.0 -> 1.0 in hardware, open 0.3 -> 0.7
+    feedIntervalS: 0.35
+    spread: { speedPct: 3.0, angleDeg: 1.5 }
+
+intake:
+  motors:
+    - { name: left_intake,  hub: control,   port: 2, model: goBILDA 5203 1150rpm, inSign: 1 }
+    - { name: right_intake, hub: expansion, port: 2, model: goBILDA 5203 1150rpm, inSign: -1 }
+  zone: { xMinIn: 8.0, xMaxIn: 12.5, yMinIn: -7.0, yMaxIn: 7.0 }
+  minPower: 0.3
+  captureTimeS: 0.25
+  successProb: 0.85
+  routes: { pollen: pollen, nectar: nectar }
+
+visual:
+  color: "#4a4f57"
+  parts:
+    - { name: launcher, xIn: 3.0, yIn: 0, zIn: 8, lIn: 8, wIn: 12, hIn: 10, color: "#2d2f33" }
+    - { name: intake, xIn: 8.0, yIn: 0, zIn: 2, lIn: 2, wIn: 14, hIn: 3, color: "#7a7f87" }

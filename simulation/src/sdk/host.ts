@@ -1,0 +1,71 @@
+/**
+ * The simulated SDK's connection to the simulator.
+ *
+ * Time model: translated OpMode code runs synchronously. Every SDK call that would take time on
+ * the robot (a hub transaction, sleep, waitForStart) calls `charge()`, which advances the
+ * OpMode's clock; the simulator steps physics until it catches up. Loops therefore run at the
+ * rate the real hub I/O allows, with no threads or coroutines, and runs are deterministic.
+ */
+import { SimSignal } from "../translator/runtime.ts";
+import type { DevicePort } from "./ports.ts";
+
+export interface TelemetryFrame {
+  t: number;
+  lines: string[];
+}
+
+export interface Host {
+  /** OpMode clock, seconds since INIT was pressed. */
+  time(): number;
+  /** Spend `seconds` of robot time (bus transaction, CPU). Steps the simulation. */
+  charge(seconds: number): void;
+  /** Blocks (in sim time) until START, or returns at once if already started or stopping. */
+  waitForStart(): void;
+  /** Sleeps; returns early if stop is requested. */
+  sleep(seconds: number): void;
+  readonly started: boolean;
+  readonly stopRequested: boolean;
+  /** Devices by configured name. */
+  device(name: string): DevicePort | undefined;
+  devices(): Iterable<[string, DevicePort]>;
+  /** Driver Station telemetry sink. */
+  telemetry(frame: TelemetryFrame): void;
+  /** Robot log (RobotLog, System.out). */
+  log(level: string, msg: string): void;
+  /** Seeded random numbers for code that asks (Math.random, java.util.Random). */
+  random(): number;
+  /** Cost model, seconds. */
+  readonly costs: CostModel;
+  /** Counts loop iterations (loop-rate metric). */
+  noteLoop?(): void;
+}
+
+export interface CostModel {
+  /** One loop iteration of pure robot code (CPU). */
+  loop: number;
+  /** opModeIsActive(), isStopRequested() and similar checks. */
+  check: number;
+  /** telemetry.update() */
+  telemetry: number;
+}
+
+let current: Host | null = null;
+
+export function setHost(h: Host | null): void {
+  current = h;
+}
+
+export function host(): Host {
+  if (!current) throw new Error("simulated SDK used outside a simulation");
+  return current;
+}
+
+/** Called by translated code at the top of every loop body. */
+export function $loop(): void {
+  const h = current!;
+  h.noteLoop?.();
+  h.charge(h.costs.loop);
+}
+
+/** Thrown to unwind OpMode code when the simulator stops it. Cannot be caught by robot code. */
+export class OpModeStopped extends SimSignal {}
