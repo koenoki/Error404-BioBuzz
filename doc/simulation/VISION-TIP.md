@@ -25,6 +25,9 @@ library, as the FTC SDK does), from the shooting spot behind the red HIVE:
 - **Tipped** (bottom right): every tag of the HIVE faces the far end of the field. From the
   shooting spots behind the HIVE (where the robot looks) the camera sees none of them.
 
+To watch it in any replay, open the viewer's camera panel (`bun sim view`, ⤢ for the large view):
+it draws the camera's view at every moment with the decoded tags outlined.
+
 So a TIP shows up as the raised CELL's tags disappearing. To tell that apart from a camera that
 does not work, the robot first proves it can see them.
 

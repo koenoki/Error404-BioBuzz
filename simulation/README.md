@@ -37,6 +37,19 @@ robot's own odometry estimate (dashed), elements, shot paths (green = into a CEL
 flywheel/battery charts. Keys: space = play/pause, arrows = step (shift = 1 s). A replay file
 can also be dropped onto the page.
 
+The **camera panel** shows what the robot's camera sees at every moment of the replay, in fast and
+faithful mode alike: the field, HIVE (at its tilt), CELLs, POLLEN and NECTAR, and the CELL
+AprilTags with their real tag36h11 patterns, projected through the camera's mount and intrinsics.
+It is drawn at the camera's sensor resolution (what the OpMode streams, e.g. 640x480), so a tag
+shows as many pixels as the detector gets. Green outlines are the tags the robot code decoded in
+that frame; grey `?` outlines are tags that look readable (8 px or more, under 75 deg off) but were
+not decoded. ⤢ opens a large view next to the field; scroll to zoom into the sensor pixels, drag to
+pan, double-click to reset. In faithful mode, "recorded frames" shows the rendered pictures the
+detector actually ran on (half resolution, a few per second). Not photorealistic: flat colours, no
+lens distortion, blur or noise. URL options: `?replay=<file>&t=4.6&cam=big&zoom=4&at=320,150`.
+
+![Camera panel, large view, during a TIP](../doc/simulation/images/viewer-camera.png)
+
 `--robot` takes a config file or a name under `configs/robots` (`starter-bot`, `starter-bot.fitted`,
 `starter-bot-vision`).
 `--tip` sets the HIVE tip threshold as the field staff calibrated it: the smallest load that tips,

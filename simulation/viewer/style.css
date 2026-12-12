@@ -69,3 +69,9 @@ i.swatch.ghost { border-color: var(--ghost); border-top-style: dashed; }
 #camera-panel canvas { width: 100%; aspect-ratio: 4 / 3; display: block; background: var(--surface-1); border: 1px solid var(--border); border-radius: 4px; }
 #camera-mode { text-transform: none; letter-spacing: 0; font-weight: normal; }
 #camera-info { color: var(--text-secondary); font-size: 12px; margin-top: 3px; min-height: 1.3em; }
+#camera-panel h3 { display: flex; align-items: center; gap: 6px; }
+.cam-tools { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; text-transform: none; letter-spacing: 0; font-weight: normal; font-size: 12px; }
+.cam-tools select, .cam-tools button { padding: 0 6px; font-size: 12px; }
+#camera-canvas { cursor: zoom-in; image-rendering: pixelated; }
+body.cam-big main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 340px; }
+#camera-dock { padding: 8px; min-height: 0; overflow: auto; border-left: 1px solid var(--border); }

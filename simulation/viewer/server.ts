@@ -19,6 +19,25 @@ import dashboard from "./dashboard.html";
 import { ResultsDb } from "../src/batch/db.ts";
 import { loadScenarioSet } from "../src/batch/scenarios.ts";
 import { currentRobotKey, leaderboard } from "../src/cli/batch.ts";
+import { aprilTagDetector } from "../src/vision/apriltag.ts";
+import { TAGS } from "../src/field/tags.ts";
+
+let tagImages: { size: number; tags: Record<number, string> } | null = null;
+/** The BIOBUZZ tag36h11 images (rows of "0" black / "1" white, white border included), for the camera view. */
+function tagImagesJson() {
+  if (!tagImages) {
+    const det = aprilTagDetector();
+    const tags: Record<number, string> = {};
+    let size = 0;
+    for (const t of TAGS) {
+      const img = det.tagImage(t.id);
+      size = img.size;
+      tags[t.id] = Array.from(img.pixels, (v) => (v > 127 ? "1" : "0")).join("");
+    }
+    tagImages = { size, tags };
+  }
+  return tagImages;
+}
 
 export interface ViewerOptions {
   port: number;
@@ -90,6 +109,7 @@ export function startViewer(opts: ViewerOptions) {
     routes: {
       "/": index,
       "/dashboard": dashboard,
+      "/api/tags": () => Response.json(tagImagesJson()),
       "/api/sets": () =>
         Response.json(
           (existsSync(SETS_DIR) ? readdirSync(SETS_DIR) : [])
