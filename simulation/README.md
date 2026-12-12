@@ -52,11 +52,23 @@ lens distortion, blur or noise. URL options: `?replay=<file>&t=4.6&cam=big&zoom=
 
 `--robot` takes a config file or a name under `configs/robots` (`starter-bot`, `starter-bot.fitted`,
 `starter-bot-vision`).
-`--tip` sets the HIVE tip threshold as the field staff calibrated it: the smallest load that tips,
-such as `--tip "8 pollen"` or `--tip "4 nectar + 3 pollen"`, or a mass in kg. The default is
-0.199 kg: 8 POLLEN tip a cell, 3 NECTAR + 3 POLLEN do not. The team sees fields tip anywhere
-between those two loads, so the scenario sets vary it from 0.199 to 0.24 kg. The raised CELL
-starts with 3 NECTAR, so 4 or 5 more POLLEN tip it.
+**When a CELL tips.** Not a ball count or a weight: a cell tips when its load is heavy enough
+(`--tip`, the load it holds when balls are set in gently, a mass in kg or counts such as
+`"8 pollen"`), *or* when the ball that just landed knocks it over (`--kick`, the extra load a
+POLLEN landing at 2 m/s adds; it grows with the ball's energy, and launched POLLEN land at about
+4.6 m/s). Ball masses are AndyMark's: POLLEN 25 g, NECTAR 41 g. Both numbers are calibrated
+against how real HIVEs behave, run by `bun sim hive-check [--tip kg] [--kick kg] [--toss m/s]`:
+
+- FIRST's field check, each started with the other cell's damper fully compressed (the match start):
+  place 7 POLLEN, no tip; toss in an 8th, tip. Place 3 NECTAR + 2 POLLEN, no tip; toss in a 3rd
+  POLLEN, tip. (8 POLLEN = 200 g but 3 NECTAR + 3 POLLEN = 198 g, so no single weight passes both
+  with balls set in gently: the toss matters.)
+- The team's data: no cell tips before the 8th launched POLLEN.
+
+The default HIVE holds 192 g with a 2 g kick. The scenario sets draw a different HIVE for every
+scenario (held load 176–204 g, kick 0–5 g) and keep only those that pass. Every one of them tips
+the raised CELL, which starts with 3 NECTAR, at the **3rd** launched POLLEN, and an empty cell at
+the 8th. `sim run` warns when `--tip`/`--kick` make a HIVE that fails the checks.
 
 `--partner COUNT@SECONDS,...` stands in for our alliance partner (not simulated as a robot): its
 POLLEN go into our raised CELL one every 0.3 s from that match time, and miss while the HIVE

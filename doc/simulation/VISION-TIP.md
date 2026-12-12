@@ -71,8 +71,9 @@ reads `sees our raised CELL`. After the first volley it shows what the look foun
 
 - `configs/robots/starter-bot-vision.yaml`: starter bot + Pinpoint.
 - Alliance partner: `bun sim run ... --partner 3@2,4@15`, and the `partner` / `partner-heldout`
-  scenario sets (`train` has no partner). The raised CELL starts with 3 NECTAR, so 4 to 5 POLLEN
-  tip it: our first volley can tip it alone, and the partner's POLLEN make that likelier.
+  scenario sets (`train` has no partner). The raised CELL starts with 3 NECTAR, so the 3rd launched POLLEN
+  tips it (FIRST's field check; see the README's "When a CELL tips"): our first volley tips it on
+  its own whenever 3 of its 4 POLLEN go in, and the partner's POLLEN make that likelier.
 - Results report `heldAtAutoEnd` (elements carried into TELEOP) and `partnerScored`.
 - INIT loops (`while (opModeInInit())`) now get START as on the field.
 - Tests: `simulation/tests/hive-tip.test.ts`.

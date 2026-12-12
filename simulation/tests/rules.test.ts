@@ -10,6 +10,7 @@ import { defaultScenario, parseTipThreshold, type StartPose } from "../src/sim/s
 import { setHost } from "../src/sdk/host.ts";
 import type { MotorPort } from "../src/sdk/ports.ts";
 import { ELEMENT, HIVE, POINTS, ROBOT_RULES } from "../src/field/spec.ts";
+import { SHOT_SPEED_MS } from "../src/field/tip.ts";
 
 const robot = loadRobotConfig(join(import.meta.dir, "../configs/robots/starter-bot.yaml"));
 let sim: Simulation | null = null;
@@ -108,27 +109,22 @@ describe("LEAVE and PARK (10.5.4, assessed at the end of AUTO)", () => {
 });
 
 describe("HIVE TIP (10.5.1; 20 points if complete before TELEOP)", () => {
-  test(`tip threshold: 3 NECTAR already in the cell + 4 POLLEN tips it, + 3 does not (${HIVE.tipMassKg} kg)`, async () => {
-    expect(3 * ELEMENT.nectarRed.massKg + 3 * ELEMENT.pollen.massKg).toBeLessThan(HIVE.tipMassKg);
-    expect(3 * ELEMENT.nectarRed.massKg + 4 * ELEMENT.pollen.massKg).toBeGreaterThanOrEqual(HIVE.tipMassKg);
-    expect(4 * ELEMENT.nectarRed.massKg + 3 * ELEMENT.pollen.massKg).toBeGreaterThanOrEqual(HIVE.tipMassKg);
-    expect(8 * ELEMENT.pollen.massKg).toBeGreaterThanOrEqual(HIVE.tipMassKg);
-    expect(7 * ELEMENT.pollen.massKg).toBeLessThan(HIVE.tipMassKg);
+  test("the raised cell (3 NECTAR) holds 2 launched POLLEN and tips at the 3rd", async () => {
     const s = await make();
     s.waitForStart();
-    s.testInsert("pollen", 3, { cell: "red" });
+    s.testInsert("pollen", 2, { cell: "red" }, SHOT_SPEED_MS);
     s.sleep(3);
     expect(s.hiveState("red")).toEqual({ upCell: "audience", tipping: false, tips: 0 });
-    s.testInsert("pollen", 1, { cell: "red" });
+    s.testInsert("pollen", 1, { cell: "red" }, SHOT_SPEED_MS);
     s.sleep(0.05);
     expect(s.hiveState("red").tipping).toBe(true);
     s.sleep(HIVE.tipDurationS + 0.1);
     expect(s.hiveState("red")).toEqual({ upCell: "far", tipping: false, tips: 1 });
-    // the new up cell is empty: 7 POLLEN do not tip it, the 8th does
-    s.testInsert("pollen", 7, { cell: "red" });
+    // the new up cell is empty: 7 launched POLLEN do not tip it, the 8th does
+    s.testInsert("pollen", 7, { cell: "red" }, SHOT_SPEED_MS);
     s.sleep(2);
     expect(s.hiveState("red").tips).toBe(1);
-    s.testInsert("pollen", 1, { cell: "red" });
+    s.testInsert("pollen", 1, { cell: "red" }, SHOT_SPEED_MS);
     s.sleep(HIVE.tipDurationS + 0.2);
     expect(s.hiveState("red")).toEqual({ upCell: "audience", tipping: false, tips: 2 });
     s.finishMatch();
@@ -236,7 +232,7 @@ describe("HIVE tip calibration", () => {
     sim.testInsert("pollen", 3, { cell: "red" }); // 3 NECTAR + 3 POLLEN: enough at the default, not here
     sim.sleep(2);
     expect(sim.hiveState("red").tips).toBe(0);
-    sim.testInsert("pollen", 2, { cell: "red" });
+    sim.testInsert("pollen", 3, { cell: "red" }); // 273 g: past the 249 g of 10 POLLEN
     sim.sleep(2);
     expect(sim.hiveState("red").tips).toBe(1);
   });

@@ -241,3 +241,28 @@ TELEOP, which AUTO points do not count). It scores the same as HGSTeamFire witho
 little better with one, makes no wrong tip calls, and finishes AUTO earlier when it parks with
 POLLEN (21.9 s vs 26.9 s on the partner set). It was written to TeamCode by hand as
 `SimHiveGardenVisionAuto`, not through `bun sim export`, which requires that rule.
+
+## Third run: the HIVE calibrated by FIRST's field check (12 December 2026)
+
+New inputs: AndyMark's ball masses (POLLEN ~25 g, NECTAR ~41 g) and FIRST's field check (place 7
+POLLEN: no tip, toss in an 8th: tip; place 3 NECTAR + 2 POLLEN: no tip, toss in a 3rd POLLEN: tip).
+The old model, a fixed weight of 199 g, fails the second check: 3 NECTAR + 3 POLLEN weigh 198 g.
+A cell now tips on its load *or* on the landing of the last ball (`src/field/tip.ts`;
+`bun sim hive-check`, README "When a CELL tips"). Scenario sets keep only HIVEs that pass the field
+check and the team's "no tip before the 8th POLLEN". The team's heavier observation (tips up to
+4 NECTAR + 3 POLLEN) cannot pass FIRST's check, so such out-of-spec fields are no longer drawn.
+
+What it means: the raised CELL (3 NECTAR) tips at the **3rd** launched POLLEN in every scenario,
+not the 4th or 5th. TIPs come easier, and every variant scores more (train, starter-bot; vision
+variants on starter-bot-vision):
+
+| Variant | Train before | Train now | TIP now | Partner now | Held at AUTO end |
+|---|---|---|---|---|---|
+| AutonomousUseThisCode | 3.9 | 13.5 | 56 % | | 0 |
+| HiveGardenSafe | 16.8 | 22.2 | 71 % | | 0 |
+| HGSTeamFire (SimHiveGardenAuto) | 19.7 | 24.7 | 83 % | 29.3 (98 % TIP) | 0 |
+| HGSVision (SimHiveGardenVisionAuto) | 19.3 | 24.3 | 81 % | 29.3 (98 % TIP) | 1.1 train, 1.8 partner |
+
+HGSVision and HGSTeamFire still score the same; HGSVision ends AUTO with POLLEN for TELEOP. With
+the TIP this easy, a variant that fires exactly 3 POLLEN and keeps the 4th (or collects and keeps
+more) is the obvious next thing to try. Not done yet.

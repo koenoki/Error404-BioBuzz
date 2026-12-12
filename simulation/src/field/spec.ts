@@ -45,12 +45,14 @@ export const HIVE = {
   /** Frame leg tube size (estimated). */
   legTubeIn: 1.5,
   /**
-   * Nominal tip threshold. The setup guide says field staff set a cell to tip at 8 POLLEN or
-   * 3 NECTAR + 3 POLLEN; the team sees tips at 8 POLLEN (199.2 g) up to 4 NECTAR + 3 POLLEN
-   * (239.9 g), varying between fields. Nominal = the lightest load they see tip: 8 POLLEN tips,
-   * 3 NECTAR + 3 POLLEN (198.6 g) does not. Scenario sets vary it up to 0.24 kg.
+   * Nominal tip model (src/field/tip.ts): a cell holds 192 g set in gently, and a POLLEN landing
+   * at 2 m/s adds 2 g for the moment it lands (a launched one, at 4.6 m/s, about 10.6 g). It passes
+   * FIRST's field check (7 POLLEN placed: no tip, an 8th tossed: tip; 3 NECTAR + 2 POLLEN placed:
+   * no tip, a 3rd POLLEN tossed: tip) and the team's observation that no cell tips before the 8th
+   * POLLEN. Picked near the middle of the HIVEs that pass; scenario sets draw from all of them.
    */
-  tipMassKg: 0.199,
+  tipMassKg: 0.192,
+  tipKickKg: 0.002,
   /** Time for a tip to complete (damper contacts frame), s (estimated from match video). */
   tipDurationS: 1.1,
 } as const;
@@ -91,9 +93,10 @@ export function flowerAxis(i: number): { x: number; y: number } {
 export type ElementKind = "pollen" | "nectarRed" | "nectarBlue";
 
 export const ELEMENT: Record<ElementKind, { diaIn: number; massKg: number; color: string }> = {
-  pollen: { diaIn: 2.8, massKg: 0.0249, color: "#f2c200" },
-  nectarRed: { diaIn: 3.6, massKg: 0.0413, color: "#d42a2a" },
-  nectarBlue: { diaIn: 3.6, massKg: 0.0413, color: "#2a5bd4" },
+  // masses: AndyMark's BIOBUZZ scoring elements listing (POLLEN ~25 g, NECTAR ~41 g)
+  pollen: { diaIn: 2.8, massKg: 0.025, color: "#f2c200" },
+  nectarRed: { diaIn: 3.6, massKg: 0.041, color: "#d42a2a" },
+  nectarBlue: { diaIn: 3.6, massKg: 0.041, color: "#2a5bd4" },
 };
 
 export interface Rect {
