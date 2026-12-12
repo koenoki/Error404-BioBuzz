@@ -1251,7 +1251,7 @@ export class Simulation implements Host {
     }
     return {
       version: REPLAY_VERSION,
-      meta: { ...meta, scenario: this.scenario, seed: this.scenario.seed, robot: this.robot.name, createdAt: new Date().toISOString(), durationS: this.open ? Math.round((this.tPhys - this.tStart) * 100) / 100 : END_S, simVersion: SIM_VERSION, environment: this.open ? "open" : "match" },
+      meta: { ...meta, scenario: this.scenario, seed: this.scenario.seed, robot: this.robot.name, createdAt: new Date().toISOString(), durationS: this.open ? Math.round((this.tPhys - this.tStart) * 100) / 100 : END_S, simVersion: SIM_VERSION, environment: this.open ? "open" : "match", cameras: this.robot.cameras?.map((c) => ({ name: c.name, xIn: c.xIn, yIn: c.yIn, zIn: c.zIn, yawDeg: c.yawDeg, pitchDeg: c.pitchDeg, rollDeg: c.rollDeg, width: c.width, height: c.height, fx: c.fx, fy: c.fy, cx: c.cx, cy: c.cy })) },
       scene: { field: "biobuzz-2026", objects },
       tracks,
       hiveTilt: this.hiveTilt,

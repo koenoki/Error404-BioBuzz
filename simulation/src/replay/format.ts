@@ -23,6 +23,23 @@ export interface SceneObject {
   alliance?: "red" | "blue";
 }
 
+/** A camera on the robot: mount (robot frame, inches, degrees) and pinhole intrinsics (pixels). */
+export interface CameraMount {
+  name: string;
+  xIn: number;
+  yIn: number;
+  zIn: number;
+  yawDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  width: number;
+  height: number;
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+}
+
 /**
  * A pose track: parallel arrays. `p` holds 7 numbers per sample: x, y, z (mm, rounded) and
  * qw, qx, qy, qz (x1e4, rounded). Samples are only written when the object moved.
@@ -79,6 +96,8 @@ export interface Replay {
     simVersion: string;
     /** "open" = empty floor, no match timer (system identification); default "match". */
     environment?: "match" | "open";
+    /** The robot's cameras: mount (robot frame, in/deg) and intrinsics at the configured resolution. */
+    cameras?: CameraMount[];
   };
   scene: { field: string; objects: SceneObject[] };
   tracks: Record<string, Track>;

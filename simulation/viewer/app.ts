@@ -6,6 +6,8 @@
 import type { Replay, Track } from "../src/replay/format.ts";
 import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, flowerAxis, m, type Alliance, type CellSide } from "../src/field/spec.ts";
 import { cellBox, cellFrame, hivePivot } from "../src/field/hive.ts";
+import type { CameraMount } from "../src/replay/format.ts";
+import { buildCameraFrame, decodable, paintCameraFrame, type Ball, type CameraFrame, type TagImages } from "./camera-view.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -83,13 +85,27 @@ function setReplay(r: Replay): void {
   $("overlay-toggle").hidden = !r.overlay;
   $("score").hidden = r.meta.environment === "open";
   $("toggle-paths").hidden = r.shots.length === 0;
+  const hasCam = r.camera.length > 0 || (r.meta.cameras?.length ?? 0) > 0;
   $("toggle-camera").hidden = r.camera.length === 0;
-  $("camera-panel").hidden = r.camera.length === 0;
+  $("camera-panel").hidden = !hasCam;
   const faithful = r.camera.some((c) => c.image);
-  $("camera-mode").textContent = r.camera.length ? (faithful ? "(rendered frames, faithful mode)" : "(detections, fast mode)") : "";
+  const src = $<HTMLSelectElement>("camera-source");
+  src.hidden = !faithful;
+  src.value = "live";
+  $("camera-mode").textContent = !r.camera.length ? "(not streaming)" : faithful ? "(faithful mode)" : "(fast mode)";
   cameraImages.clear();
+  camView.zoom = 1;
   $("overlay-label").textContent = r.overlay ? `real robot (${r.overlay.source})` : "";
   setupCharts();
+  if (new URLSearchParams(location.search).get("cam") === "big" && hasCam && !document.body.classList.contains("cam-big")) $("camera-expand").click();
+  // ?zoom=4&at=320,150: open the camera view zoomed in around a sensor pixel
+  const zq = Number(new URLSearchParams(location.search).get("zoom"));
+  if (zq > 1) {
+    const [u, v] = (new URLSearchParams(location.search).get("at") ?? "320,240").split(",").map(Number);
+    camView.zoom = Math.min(12, zq);
+    camView.x0 = (u ?? 320) - 320 / camView.zoom;
+    camView.y0 = (v ?? 240) - 240 / camView.zoom;
+  }
   const t0 = Number(new URLSearchParams(location.search).get("t"));
   if (Number.isFinite(t0) && t0 !== 0) now = Math.max(tMin, Math.min(tMax, t0));
   draw();
@@ -565,73 +581,211 @@ function updatePanel(): void {
 
 const cameraImages = new Map<number, HTMLImageElement>();
 
-/** The camera frame at time t: the recorded picture (faithful mode) and the frame's detections. */
+let tagImages: TagImages | null = null;
+fetch("/api/tags")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((j) => {
+    tagImages = j;
+    draw();
+  })
+  .catch(() => {});
+
+/** Zoom and pan of the camera view: the sensor pixel at the view's top-left, and the magnification. */
+const camView = { zoom: 1, x0: 0, y0: 0 };
+const camOff = document.createElement("canvas");
+
+/** The camera at time t: mount, the streamed resolution and the robot pose (or the recorded pose for old replays). */
+function cameraSceneAt(t: number) {
+  const r = replay!;
+  const i = idx(r.camera.map((c) => c.t), t);
+  const rec = i >= 0 ? r.camera[i]! : r.camera[0];
+  let mount: CameraMount | undefined = r.meta.cameras?.find((c) => c.name === rec?.cam) ?? r.meta.cameras?.[0];
+  const width = rec?.width ?? mount?.width ?? 640;
+  const height = rec?.height ?? mount?.height ?? 480;
+  let robot = (() => {
+    const p = poseAt(r.tracks.robot!, t);
+    return p ? { x: p.x, y: p.y, yaw: p.yaw } : null;
+  })();
+  if (!mount && rec) {
+    // replays from before cameras were recorded: a camera at the recorded pose, no roll
+    const [px, py, pz, fx, fy, fz] = rec.pose as number[];
+    const f = (width / 2) / Math.tan((rec.hfovDeg * Math.PI) / 360);
+    const yaw = Math.atan2(fy!, fx!);
+    mount = { name: rec.cam, xIn: 0, yIn: 0, zIn: pz! / 0.0254, yawDeg: 0, pitchDeg: (Math.asin(Math.max(-1, Math.min(1, fz!))) * 180) / Math.PI, rollDeg: 0, width, height, fx: f, fy: f, cx: width / 2, cy: height / 2 };
+    robot = { x: px!, y: py!, yaw };
+  }
+  if (!mount || !robot) return null;
+  const tilt = { red: 0, blue: 0 };
+  for (const a of ["red", "blue"] as Alliance[]) {
+    const ht = r.hiveTilt[a];
+    tilt[a] = seriesAt(ht.t, ht.v, t) ?? ht.v[0] ?? 0;
+  }
+  const balls: Ball[] = [];
+  for (const o of r.scene.objects) {
+    if (o.type !== "pollen" && o.type !== "nectarRed" && o.type !== "nectarBlue") continue;
+    const tr = r.tracks[o.id];
+    const p = tr && poseAt(tr, t);
+    if (p) balls.push({ pos: { x: p.x, y: p.y, z: p.z }, r: o.dims.r ?? 0.035, color: o.color ?? "#f2c200" });
+  }
+  return { scene: { mount, width, height, robot, tilt, balls, tagImages }, rec: rec && Math.abs(t - rec.t) < 0.25 ? rec : null, recIndex: i };
+}
+
+/** The camera panel at time t: the live view (or a recorded faithful frame), the detections, tags in view. */
 function drawCamera(t: number): void {
-  if (!replay || replay.camera.length === 0) return;
+  if (!replay || $("camera-panel").hidden) return;
   const canvas = $<HTMLCanvasElement>("camera-canvas");
+  const info = $("camera-info");
+  const at = cameraSceneAt(t);
+  const ctx2 = canvas.getContext("2d")!;
   const dpr = window.devicePixelRatio || 1;
+  if (!at) {
+    ctx2.clearRect(0, 0, canvas.width, canvas.height);
+    info.textContent = "no camera pose yet";
+    return;
+  }
+  const { scene, rec } = at;
+  const W = scene.width;
+  const H = scene.height;
+  canvas.style.aspectRatio = `${W} / ${H}`;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * dpr)) {
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
   }
-  const ctx = canvas.getContext("2d")!;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const frames = replay.camera;
-  const i = idx(frames.map((f) => f.t), t);
-  const info = $("camera-info");
-  if (i < 0) {
-    info.textContent = "no frame yet";
-    return;
+  // the picture, at the sensor's resolution
+  let frame: CameraFrame | null = null;
+  if (camOff.width !== W || camOff.height !== H) {
+    camOff.width = W;
+    camOff.height = H;
   }
-  const f = frames[i]!;
-  const sx = w / f.width;
-  const sy = h / f.height;
-  // the latest recorded picture at or before this frame (pictures are recorded at a lower rate)
-  let j = i;
-  while (j >= 0 && !frames[j]!.image) j--;
-  const pic = j >= 0 && f.t - frames[j]!.t < 0.5 ? frames[j]! : null;
-  if (pic) {
-    let img = cameraImages.get(j);
-    if (!img) {
-      img = new Image();
-      img.onload = () => drawCamera(now);
-      img.src = `data:image/png;base64,${pic.image}`;
-      cameraImages.set(j, img);
+  const off = camOff.getContext("2d")!;
+  const recorded = $<HTMLSelectElement>("camera-source").value === "recorded";
+  let picT: number | null = null;
+  if (recorded) {
+    // the latest recorded picture at or before t (pictures are recorded at a lower rate, half resolution)
+    let j = at.recIndex;
+    while (j >= 0 && !replay.camera[j]!.image) j--;
+    const pic = j >= 0 && t - replay.camera[j]!.t < 0.5 ? replay.camera[j]! : null;
+    off.fillStyle = "#000";
+    off.fillRect(0, 0, W, H);
+    if (pic) {
+      picT = pic.t;
+      let img = cameraImages.get(j);
+      if (!img) {
+        img = new Image();
+        img.onload = () => drawCamera(now);
+        img.src = `data:image/png;base64,${pic.image}`;
+        cameraImages.set(j, img);
+      }
+      if (img.complete && img.naturalWidth) off.drawImage(img, 0, 0, W, H);
     }
-    if (img.complete && img.naturalWidth) ctx.drawImage(img, 0, 0, w, h);
+    frame = buildCameraFrame(scene); // for the tags in view
   } else {
-    // fast mode: the image frame with the principal-point crosshair
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
-    ctx.beginPath();
-    ctx.moveTo(w / 2, 0);
-    ctx.lineTo(w / 2, h);
-    ctx.moveTo(0, h / 2);
-    ctx.lineTo(w, h / 2);
-    ctx.stroke();
+    frame = buildCameraFrame(scene);
+    paintCameraFrame(off, frame);
   }
-  ctx.lineWidth = 2;
-  ctx.font = "11px system-ui, sans-serif";
-  for (const d of f.tags) {
-    const c = d.corners;
-    ctx.strokeStyle = "#0aac23";
-    ctx.beginPath();
-    for (let k = 0; k < 4; k++) (k ? ctx.lineTo : ctx.moveTo).call(ctx, c[2 * k]! * sx, c[2 * k + 1]! * sy);
-    ctx.closePath();
-    ctx.stroke();
-    const label = String(d.id);
-    const lx = d.cx * sx - ctx.measureText(label).width / 2;
-    const ly = Math.min(...[1, 3, 5, 7].map((k) => c[k]! * sy)) - 4;
-    ctx.fillStyle = "rgba(0,0,0,0.6)";
-    ctx.fillRect(lx - 2, ly - 10, ctx.measureText(label).width + 4, 13);
-    ctx.fillStyle = "#efefef";
-    ctx.fillText(label, lx, ly);
+  // sensor pixels -> canvas pixels
+  const s0 = (w * dpr) / W;
+  const k = s0 * camView.zoom;
+  camView.x0 = Math.max(0, Math.min(W - W / camView.zoom, camView.x0));
+  camView.y0 = Math.max(0, Math.min(H - H / camView.zoom, camView.y0));
+  const sx = (u: number) => (u - camView.x0) * k;
+  const sy = (v: number) => (v - camView.y0) * k;
+  ctx2.setTransform(1, 0, 0, 1, 0, 0);
+  ctx2.imageSmoothingEnabled = false; // show the sensor's pixels as they are
+  ctx2.drawImage(camOff, camView.x0, camView.y0, W / camView.zoom, H / camView.zoom, 0, 0, canvas.width, canvas.height);
+  // detections from the frame the robot code got, and the tags in view it did not decode
+  const decoded = new Set((rec?.tags ?? []).map((d) => d.id));
+  ctx2.font = `${Math.round(11 * dpr)}px system-ui, sans-serif`;
+  const outline = (c: [number, number][], color: string, dash: number[], label: string) => {
+    ctx2.strokeStyle = color;
+    ctx2.lineWidth = 2 * dpr;
+    ctx2.setLineDash(dash.map((d) => d * dpr));
+    ctx2.beginPath();
+    c.forEach(([u, v], q) => (q ? ctx2.lineTo(sx(u), sy(v)) : ctx2.moveTo(sx(u), sy(v))));
+    ctx2.closePath();
+    ctx2.stroke();
+    ctx2.setLineDash([]);
+    const lx = Math.min(...c.map(([u]) => sx(u)));
+    const ly = Math.min(...c.map(([, v]) => sy(v))) - 4 * dpr;
+    const tw = ctx2.measureText(label).width;
+    ctx2.fillStyle = "rgba(0,0,0,0.65)";
+    ctx2.fillRect(lx - 2 * dpr, ly - 11 * dpr, tw + 4 * dpr, 14 * dpr);
+    ctx2.fillStyle = color;
+    ctx2.fillText(label, lx, ly);
+  };
+  const readable = frame.tagsInView.filter(decodable);
+  const missed = readable.filter((tv) => !decoded.has(tv.id));
+  const edgeOn = frame.tagsInView.length - readable.length;
+  if ($<HTMLInputElement>("camera-overlay").checked) {
+    for (const tv of missed) outline(tv.corners, "#9c9c9c", [4, 3], `${tv.id}?`);
+    for (const d of rec?.tags ?? []) {
+      const c: [number, number][] = [0, 1, 2, 3].map((q) => [d.corners[2 * q]!, d.corners[2 * q + 1]!]);
+      outline(c, "#0aac23", [], String(d.id));
+    }
   }
-  const near = f.tags.length ? ` · nearest ${Math.min(...f.tags.map((d) => d.range)).toFixed(0)} in` : "";
-  info.textContent = `${f.cam} · ${f.t.toFixed(2)} s · ${f.tags.length} tag${f.tags.length === 1 ? "" : "s"}${near}${pic && pic !== f ? ` · picture ${pic.t.toFixed(2)} s` : ""}`;
+  const near = rec?.tags.length ? ` · nearest ${Math.min(...rec.tags.map((d) => d.range)).toFixed(0)} in` : "";
+  const smallest = readable.length ? ` · smallest ${Math.min(...readable.map((v) => v.minSidePx)).toFixed(0)} px` : "";
+  info.textContent =
+    `${scene.mount.name} · ${W}×${H}${camView.zoom > 1 ? ` · zoom ${camView.zoom.toFixed(1)}×` : ""} · ` +
+    (replay.camera.length ? `decoded ${decoded.size}` : "not streaming") +
+    ` · readable in view ${readable.length}${smallest}${edgeOn ? ` (+${edgeOn} edge-on or tiny)` : ""}${near}` +
+    (picT !== null ? ` · picture ${picT.toFixed(2)} s` : recorded ? " · no picture" : "");
 }
+
+function setupCameraPanel(): void {
+  const canvas = $<HTMLCanvasElement>("camera-canvas");
+  const toSensor = (e: MouseEvent) => {
+    const at = replay ? cameraSceneAt(now) : null;
+    const W = at?.scene.width ?? 640;
+    const r = canvas.getBoundingClientRect();
+    const k = (r.width / W) * camView.zoom;
+    return { u: camView.x0 + (e.clientX - r.left) / k, v: camView.y0 + (e.clientY - r.top) / k, k };
+  };
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      const { u, v } = toSensor(e);
+      const z = Math.max(1, Math.min(12, camView.zoom * (e.deltaY < 0 ? 1.25 : 0.8)));
+      // keep the sensor pixel under the cursor where it is
+      camView.x0 = u - (u - camView.x0) * (camView.zoom / z);
+      camView.y0 = v - (v - camView.y0) * (camView.zoom / z);
+      camView.zoom = z;
+      drawCamera(now);
+    },
+    { passive: false },
+  );
+  let drag: { x: number; y: number; x0: number; y0: number } | null = null;
+  canvas.addEventListener("mousedown", (e) => (drag = { x: e.clientX, y: e.clientY, x0: camView.x0, y0: camView.y0 }));
+  window.addEventListener("mouseup", () => (drag = null));
+  window.addEventListener("mousemove", (e) => {
+    if (!drag) return;
+    const { k } = toSensor(e);
+    camView.x0 = drag.x0 - (e.clientX - drag.x) / k;
+    camView.y0 = drag.y0 - (e.clientY - drag.y) / k;
+    drawCamera(now);
+  });
+  canvas.addEventListener("dblclick", () => {
+    camView.zoom = 1;
+    drawCamera(now);
+  });
+  const panel = $("camera-panel");
+  const home = panel.nextElementSibling;
+  $("camera-expand").onclick = () => {
+    const big = !document.body.classList.contains("cam-big");
+    document.body.classList.toggle("cam-big", big);
+    if (big) $("camera-dock").append(panel);
+    else document.querySelector("aside")!.insertBefore(panel, home);
+    $("camera-dock").hidden = !big;
+    $("camera-expand").textContent = big ? "⤡" : "⤢";
+    draw();
+  };
+  $("camera-source").onchange = () => drawCamera(now);
+  $("camera-overlay").onchange = () => drawCamera(now);
+}
+setupCameraPanel();
 
 function renderResult(): void {
   const r = replay!.result as any;

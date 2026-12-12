@@ -25,14 +25,24 @@
           <label id="toggle-camera"><input type="checkbox" id="opt-camera" checked /> camera view</label>
         </div>
       </section>
+      <section id="camera-dock" hidden></section>
       <aside>
         <div class="clock"><span id="clock">–</span><span id="phase"></span></div>
         <div class="score" id="score"><span class="red" id="score-red">0</span><span class="sep">:</span><span class="blue" id="score-blue">0</span></div>
         <h3>Result</h3>
         <dl id="result"></dl>
         <div id="camera-panel" hidden>
-          <h3>Camera <span id="camera-mode"></span></h3>
-          <canvas id="camera-canvas" aria-label="Camera view with tag detections"></canvas>
+          <h3>Camera <span id="camera-mode"></span>
+            <span class="cam-tools">
+              <select id="camera-source" aria-label="Camera picture" hidden>
+                <option value="live">live view</option>
+                <option value="recorded">recorded frames</option>
+              </select>
+              <label title="Outline the tags the robot code decoded (green) and readable-looking tags in view it did not (grey)"><input type="checkbox" id="camera-overlay" checked /> detections</label>
+              <button id="camera-expand" title="Large camera view">⤢</button>
+            </span>
+          </h3>
+          <canvas id="camera-canvas" aria-label="Camera view with tag detections" title="Scroll to zoom into the sensor pixels, drag to pan, double-click to reset"></canvas>
           <div id="camera-info"></div>
         </div>
         <h3>Telemetry</h3>
