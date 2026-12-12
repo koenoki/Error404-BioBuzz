@@ -21,6 +21,7 @@ bun sim list                                  # OpModes in TeamCode
 bun sim translate AutonomousUseThisCode       # translate only, show errors
 bun sim run AutonomousUseThisCode             # one match -> runs/*.replay.json.gz + result
 bun sim run AutonomousUseThisCode --start blue-pos1 --seed 4
+bun sim run MyAuto --partner 3@2,4@15                 # our alliance partner scores POLLEN into our HIVE
 bun sim run path/to/MyVariant.java            # any .java file (uses TeamCode for its imports)
 bun sim starts                                # named start poses (configs/starts.yaml)
 bun sim view                                  # replay viewer at http://127.0.0.1:5173/
@@ -36,11 +37,19 @@ robot's own odometry estimate (dashed), elements, shot paths (green = into a CEL
 flywheel/battery charts. Keys: space = play/pause, arrows = step (shift = 1 s). A replay file
 can also be dropped onto the page.
 
-`--robot` takes a config file or a name under `configs/robots` (`starter-bot`, `starter-bot.fitted`).
+`--robot` takes a config file or a name under `configs/robots` (`starter-bot`, `starter-bot.fitted`,
+`starter-bot-vision`).
 `--tip` sets the HIVE tip threshold as the field staff calibrated it: the smallest load that tips,
 such as `--tip "8 pollen"` or `--tip "4 nectar + 3 pollen"`, or a mass in kg. The default is
 0.199 kg: 8 POLLEN tip a cell, 3 NECTAR + 3 POLLEN do not. The team sees fields tip anywhere
-between those two loads, so the scenario sets vary it from 0.199 to 0.24 kg.
+between those two loads, so the scenario sets vary it from 0.199 to 0.24 kg. The raised CELL
+starts with 3 NECTAR, so 4 or 5 more POLLEN tip it.
+
+`--partner COUNT@SECONDS,...` stands in for our alliance partner (not simulated as a robot): its
+POLLEN go into our raised CELL one every 0.3 s from that match time, and miss while the HIVE
+tips. The `partner` scenario set (and its held-out twin `partner-heldout`) samples such volleys;
+`train` has none. Results report `heldAtAutoEnd`, the elements still in the robot when AUTO ends
+(they carry into TELEOP), and `partnerScored`.
 
 ### What a match scores and checks
 
@@ -83,6 +92,16 @@ The fast model's decode thresholds were fitted to the faithful camera with `came
 (December 2026, 300 random poses at 640x480: 791 fast vs 829 faithful detections at decimation
 2, 1199 vs 1300 at decimation 1; at 320x240 and decimation 1, 669 vs 669). The CELL tags face down from about 50 in up, so they leave the image when the robot gets
 close. `setDecimation()` in an OpMode is honoured by both modes.
+
+### Seeing a HIVE TIP
+
+`TeamCode/.../mechanisms/HiveTipDetector.java` tells from the CELL AprilTags whether the HIVE in
+front of the robot has tipped; `SimHiveGardenVisionAuto` uses it (robot: `starter-bot-vision`,
+the starter bot with a Pinpoint). How it works and what the camera sees:
+[doc/simulation/VISION-TIP.md](../doc/simulation/VISION-TIP.md).
+
+An OpMode that waits for START in its own INIT loop (`while (opModeInInit())`, or polling
+`isStarted()`) gets START `initWaitS` after its first poll, as if the drive team pressed it.
 
 ### Robot from photos
 
