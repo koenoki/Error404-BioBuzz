@@ -9,7 +9,9 @@ import { cameraPose, detectTags } from "../src/sensors/camera.ts";
 import { cellBox, cellFrame } from "../src/field/hive.ts";
 import { Rng } from "../src/sim/rng.ts";
 
-const robot = loadRobotConfig(join(import.meta.dir, "../configs/robots/starter-bot.yaml"));
+// The approach and its tolerances were tuned on the starter bot's first box (17.5 x 17 x 15 in);
+// these tests are about the camera, so they keep it.
+const robot = { ...loadRobotConfig(join(import.meta.dir, "../configs/robots/starter-bot.yaml")), lengthIn: 17.5, widthIn: 17.0, heightIn: 15.0 };
 const cam = robot.cameras![0]!;
 
 describe("vision", () => {

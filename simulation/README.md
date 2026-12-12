@@ -84,6 +84,29 @@ completed before TELEOP starts (the 8 s transition counts). The run also reports
 problems (G304: own side, touching the wall, outside the LOADING ZONE, 18 in), controlling more
 than 4 elements (G407), and crossing the centre line in AUTO (G402 risk).
 
+**G407 penalty** (manual TU13): controlling 5 or more elements is a VERBAL WARNING, and a MAJOR
+FOUL (20 points to the opponent) plus a YELLOW CARD, once per match, if STRATEGIC. The simulator
+reads STRATEGIC from the manual's examples: 6 or more at once, 2 or more instances of 5+ longer
+than MOMENTARY (3 s), or 3 or more instances in AUTO. A run's `score` is its AUTO points less its
+foul points, and batches rank variants by it (`src/field/spec.ts` `FOULS`).
+
+### Robots
+
+| Config | What it is |
+|---|---|
+| `starter-bot` | goBILDA's FTC StarterBot with Mecanum Wheels (BIOBUZZ), 17.8 x 17.8 x 12.2 in, with the team's hardware map: POLLEN and NECTAR launcher, dual intake, 4 elements |
+| `starter-bot-vision` | the starter bot plus a goBILDA Pinpoint, for the vision autonomous |
+| `our-bot` | ERROR404's robot: an 18 in cube, intake at the back, two underhand shooters in the front corners (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, 4 each, 0.5 s from intake to slope) |
+
+`our-bot` can physically hold 8, so its code has to stop at 4. Each slope has a REV 2m Distance
+Sensor looking down it (`queueSensors`: `pollen_count`, `nectar_count`); every ball waiting on a
+slope shortens the reading by one diameter. `TeamCode/.../mechanisms/BallCounter.java` turns the
+readings into counts; the intake runs only while `roomForMore()`. A ball on its way down the
+sorter is CONTROLLED but not yet seen, so a 5th can still arrive: `overLimit()` says so, and the
+code drops one at once (a MOMENTARY 5th, let go, is not STRATEGIC). In the simulator +x is the
+shooter side, which is the way positive drive power moves it, so the team's code drives as on the
+real robot.
+
 ### Pedro Pathing
 
 OpModes can use Pedro Pathing 3.0.0. The first run downloads its sources from Maven Central (once;
@@ -165,6 +188,8 @@ bun sim sysid fit runs/sysid/<log>.csv --robot starter-bot     # fit the model t
 bun sim sysid overlay runs/sysid/<log>.csv --robot starter-bot.fitted   # sim vs real, test by test
 bun sim shots fit shots.yaml --robot starter-bot               # launcher efficiency and spread
 bun sim shots rate AutonomousUseThisCode --rate 0.7            # ... or from a reported hit rate
+bun sim shots rate AutonomousUseThisCode --robot our-bot --rate 0.7 --fit angle   # ... fitting the launch angle instead
+bun sim shots rate AutonomousUseThisCode --robot our-bot --rate 0.7 --fit angle --launcher nectar --like pollen --velocity-ratio 1250/1225
 bun sim sysid run                                               # the logger OpMode, in the simulator
 ```
 

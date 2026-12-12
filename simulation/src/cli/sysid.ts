@@ -10,7 +10,8 @@ import { parseArgs } from "node:util";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { compileOpMode, runMatch, SIM_ROOT } from "../sim/run.ts";
-import { loadRobotConfig, mergeConfig } from "../robot/config.ts";
+import type { LaunchState } from "../sim/simulation.ts";
+import { loadRobotConfig, mergeConfig, type LauncherConfig } from "../robot/config.ts";
 import { fitShots, readShotFile } from "../calib/shots.ts";
 import { fitHitRate } from "../calib/hitrate.ts";
 import { resolveOpModeSpec } from "../sim/opmodes.ts";
@@ -208,7 +209,9 @@ function fittedPathFor(file: string): string {
 }
 
 const SHOTS_USAGE = `usage: bun sim shots fit <shots.yaml> [--robot R] [--out file.yaml]
-       bun sim shots rate <OpMode> --rate 0.7 [--launcher pollen] [--start name] [--robot R] [--out file.yaml]`;
+       bun sim shots rate <OpMode> --rate 0.7 [--launcher pollen] [--fit efficiency|angle] [--like pollen --velocity-ratio 1250/1225] [--start name] [--robot R] [--out file.yaml]
+         --fit angle      fit the launch angle and keep the configured efficiency (a launcher whose exit speed is set by its design)
+         --like L         the OpMode fires only launcher L: fly this launcher's shots from the same moments, at L's flywheel speed x the ratio`;
 
 export async function cmdShots(args: string[]): Promise<void> {
   const [sub, ...rest] = args;
@@ -256,7 +259,7 @@ async function cmdShotsRate(args: string[]): Promise<void> {
   const { positionals, values } = parseArgs({
     args,
     allowPositionals: true,
-    options: { rate: { type: "string" }, launcher: { type: "string" }, start: { type: "string" }, robot: { type: "string" }, seed: { type: "string", default: "1" }, out: { type: "string" }, json: { type: "boolean", default: false } },
+    options: { rate: { type: "string" }, launcher: { type: "string" }, fit: { type: "string", default: "efficiency" }, like: { type: "string" }, "velocity-ratio": { type: "string" }, start: { type: "string" }, robot: { type: "string" }, seed: { type: "string", default: "1" }, out: { type: "string" }, json: { type: "boolean", default: false } },
   });
   if (!positionals[0] || !values.rate) die(SHOTS_USAGE);
   let target = Number(values.rate.replace(/%$/, ""));
@@ -269,14 +272,23 @@ async function cmdShotsRate(args: string[]): Promise<void> {
   scenario.id = `${startName}-s${values.seed}`;
   const op = await compileOpMode(fqn, roots);
   const run = await runMatch(op, robot, scenario, { record: false, keepSim: true });
-  const launches = [...run.sim.launches];
+  let launches = [...run.sim.launches];
   run.sim.free();
+  const free = values.fit === "angle" ? "angle" : values.fit === "efficiency" ? "efficiency" : die(`--fit ${values.fit}: expected efficiency or angle`);
   const names = [...new Set(launches.map((s) => s.launcher))];
   const name = values.launcher ?? (names.length === 1 ? names[0] : undefined);
   if (!name) die(names.length === 0 ? `${fqn} fired no shots from ${startName}: nothing to calibrate` : `${fqn} uses launchers ${names.join(", ")}: pick one with --launcher`);
   const l = robot.launchers?.find((x) => x.name === name);
   if (!l) die(`robot ${robot.name} has no launcher "${name}"`);
-  const fit = fitHitRate(l, launches, target, { alliance: scenario.start.alliance, hiveUp: scenario.hiveUp });
+  if (values.like) {
+    const src = robot.launchers?.find((x) => x.name === values.like);
+    if (!src) die(`robot ${robot.name} has no launcher "${values.like}"`);
+    const [num, den] = (values["velocity-ratio"] ?? "1").split("/").map(Number);
+    const ratio = (num ?? 1) / (den ?? 1);
+    launches = likeLaunches(launches, src, l, ratio);
+    if (launches.length === 0) die(`${fqn} fired no shots from launcher ${src.name}`);
+  }
+  const fit = fitHitRate(l, launches, target, { alliance: scenario.start.alliance, hiveUp: scenario.hiveUp }, free);
   const r3 = (v: number) => Number(v.toPrecision(3));
   let out: string | null = null;
   if (values.out) {
@@ -288,7 +300,7 @@ async function cmdShotsRate(args: string[]): Promise<void> {
       existing = { extends: parentRel.startsWith(".") ? parentRel : `./${parentRel}`, name: `${robot.name}-fitted` };
     }
     const patch = {
-      launchers: [{ name: l.name, exitEfficiency: r3(fit.after.exitEfficiency), spread: { speedPct: r3(fit.after.speedPct), angleDeg: r3(fit.after.angleDeg) } }],
+      launchers: [{ name: l.name, exitEfficiency: r3(fit.after.exitEfficiency), hoodAngleDeg: r3(fit.after.hoodAngleDeg!), spread: { speedPct: r3(fit.after.speedPct), angleDeg: r3(fit.after.angleDeg) } }],
       calibration: { hitRate: { [l.name]: { opmode: fqn, start: startName, rate: target, shots: fit.launches, fittedAt: new Date().toISOString(), warnings: fit.warnings } } },
     };
     writeFileSync(out, `# Fitted by \`bun sim shots rate\`. Only fitted values are here; everything else comes from the config it extends.\n` + Bun.YAML.stringify(mergeConfig(existing, patch), null, 2) + "\n");
@@ -301,10 +313,39 @@ async function cmdShotsRate(args: string[]): Promise<void> {
   console.log(`Hit rate: ${fqn.replace("org.firstinspires.ftc.teamcode.", "")} from ${startName}, launcher ${l.name}, ${fit.launches} shots in the match`);
   console.log(`  target ${pct(target)}; scores now ${pct(fit.before.rate)}; with no spread at best ${pct(fit.noSpreadRate)}`);
   console.log(`\n  exitEfficiency  ${fit.before.exitEfficiency.toFixed(3)} -> ${fit.after.exitEfficiency.toFixed(3)}`);
+  console.log(`  hoodAngleDeg    ${fit.before.hoodAngleDeg!.toFixed(1)} -> ${fit.after.hoodAngleDeg!.toFixed(1)}`);
   console.log(`  spread.speedPct ${fit.before.speedPct.toFixed(2)} -> ${fit.after.speedPct.toFixed(2)}`);
   console.log(`  spread.angleDeg ${fit.before.angleDeg.toFixed(2)} -> ${fit.after.angleDeg.toFixed(2)}   (rate ${pct(fit.after.rate)})`);
   console.log(`\n  assumes the team tuned the flywheel velocity for this spot (shots centred on the opening)`);
+  if (values.like) console.log(`  ${l.name}'s shots are ${values.like}'s, moved to ${l.name}'s exit, flywheel x ${values["velocity-ratio"] ?? "1"}`);
   for (const w of fit.warnings) console.log(`\nwarning: ${w}`);
   if (out) console.log(`\nfitted config: ${rel(out)}`);
   else console.log(`\n(pass --out <file.yaml> to write these as a fitted overlay, or copy them into the robot config)`);
+}
+
+/**
+ * Shots launcher `to` would have fired at the moments `from` fired: the same robot pose and
+ * velocity, `to`'s exit point, and `from`'s flywheel surface speed x ratio (e.g. 1250/1225 when
+ * the code spins `to` at 1250 ticks/s and `from` at 1225, same motor and wheel).
+ */
+function likeLaunches(launches: LaunchState[], from: LauncherConfig, to: LauncherConfig, ratio: number): LaunchState[] {
+  const IN = 0.0254;
+  const out: LaunchState[] = [];
+  for (const s of launches) {
+    if (s.launcher !== from.name) continue;
+    const c = Math.cos(s.heading);
+    const n = Math.sin(s.heading);
+    // robot centre on the floor, from `from`'s exit point
+    const rx = s.x - (from.exit.xIn * IN * c - from.exit.yIn * IN * n);
+    const ry = s.y - (from.exit.xIn * IN * n + from.exit.yIn * IN * c);
+    out.push({
+      ...s,
+      launcher: to.name,
+      surface: s.surface * ratio * (to.flywheelRadiusIn / from.flywheelRadiusIn),
+      x: rx + to.exit.xIn * IN * c - to.exit.yIn * IN * n,
+      y: ry + to.exit.xIn * IN * n + to.exit.yIn * IN * c,
+      z: to.exit.zIn * IN,
+    });
+  }
+  return out;
 }

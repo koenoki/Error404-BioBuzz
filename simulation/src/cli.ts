@@ -175,6 +175,9 @@ function printResult(fqn: string, scenarioId: string, res: import("./sim/simulat
   for (const v of res.violations) console.log(`  violation: ${v}`);
   console.log(`  AUTO points ${res.autoPoints}  (LEAVE ${yes(res.leave)}, PARK ${yes(res.park)}, TIPs ${res.tips}${res.tipTimes.length ? " at " + res.tipTimes.join(", ") + " s" : ""})`);
   console.log(`  shots ${res.shotsFired}, into our CELL ${res.shotsInCell}, dropped ${res.dropped}; elements in our raised CELL ${res.cellElements}`);
+  if (res.foulPoints) console.log(`  fouls: ${res.foulPoints} points to the opponent; score ${res.score}`);
+  if (res.g407.instances) console.log(`  G407: ${res.g407.instances} time(s) with 5+ elements, most ${res.g407.maxHeld}${res.g407.longInstances ? `, ${res.g407.longInstances} longer than 3 s` : ""}`);
+  console.log(`  held: most ${res.maxHeld} at once, ${res.heldAtAutoEnd} at AUTO end`);
   console.log(`  final pose x ${res.final.xIn.toFixed(1)} in, y ${res.final.yIn.toFixed(1)} in, heading ${res.final.headingDeg.toFixed(1)} deg${res.crossedCenter ? "  (crossed the center line)" : ""}`);
   if (res.camera) {
     const c = res.camera;

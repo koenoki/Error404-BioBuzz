@@ -266,3 +266,44 @@ variants on starter-bot-vision):
 HGSVision and HGSTeamFire still score the same; HGSVision ends AUTO with POLLEN for TELEOP. With
 the TIP this easy, a variant that fires exactly 3 POLLEN and keeps the 4th (or collects and keeps
 more) is the obvious next thing to try. Not done yet.
+
+## Our robot vs the starter bot (12 December 2026)
+
+New robot `our-bot` (README "Robots"): an 18 in cube, intake at the back, two underhand corner
+shooters (balls leave at 9.5 in), a passive sorter with a POLLEN and a NECTAR slope (4 each,
+0.5 s from intake to slope), and a distance sensor on each slope so the code can count. The
+launch angles were fitted to the team's 60–80 % from `red-hive` (`bun sim shots rate --fit angle`):
+63.0° POLLEN at 1225 ticks/s, 62.3° NECTAR at 1250, with the exit speed at 0.48 × the wheel's
+surface speed (the ball rolls between the wheel and the ramp). The starter bot was resized to
+goBILDA's mecanum StarterBot (17.8 × 17.8 × 12.2 in, community measurement), its exit lowered to
+11.5 in and refitted (efficiency 0.621). G407 now costs a MAJOR FOUL when STRATEGIC, and batches
+rank by score = AUTO points − foul points.
+
+Train set, 48 scenarios each:
+
+| Robot | Code | Score | TIP | Shots in / fired | Pickups |
+|---|---|---|---|---|---|
+| starter-bot | AutonomousUseThisCode | 15.6 ± 1.4 | 67 % | 2.33 / 4 | 0 |
+| starter-bot | HiveGardenSafe | 21.8 ± 1.4 | 69 % | 2.25 / 5.77 | 1.77 |
+| our-bot | AutonomousUseThisCode | 11.4 ± 1.5 | 46 % | 2.25 / 4 | 0 |
+| our-bot | HiveGardenSafe | 8.4 ± 0.4 | 2 % | 1.08 / 4 | 0 |
+| our-bot | HGSOurBot (`SimHiveGardenOurBotAuto`) | 23.8 ± 1.2 | 79 % | 2.69 / 6.17 | 2.17 |
+
+- The team's code runs unchanged on our-bot: it fires the 4 preloads, backs into the wall and
+  strafes to the LOADING ZONE as on the real robot.
+- HiveGardenSafe unchanged on our-bot turns 180° for the GARDEN pass, which puts our-bot's back
+  intake away from the balls: no pickups. Its one-at-a-time firing at 1200 ticks/s also suits
+  our-bot's lob poorly.
+- HGSOurBot keeps the route but never turns (back intake to the wall, shooters to the HIVE), counts
+  the balls with `BallCounter`, and fires at 1125 ticks/s: 1100 23.4, 1125 23.8, 1150 21.8,
+  1175 18.8, 1200 14.7, 1225 9.7, 1250 8.4. Steady-speed shots need less than the team's 1225,
+  which fires while the flywheel sags.
+- No run held more than 4: in AUTO only POLLEN is on the field, and the 4 preloads fill the POLLEN
+  slope. The guard matters in TELEOP, with NECTAR. A drill (`tests/java/sorter/IntakeDrill.java`)
+  keeps 2 POLLEN and backs over 4 NECTAR: unguarded it takes 6 (MAJOR FOUL); guarded, a 3rd NECTAR
+  already in the sorter when the 4th ball was counted makes a MOMENTARY 5th, which it drops out of
+  the idle POLLEN shooter in 0.6 s (a warning, no points). A beam break at the intake mouth would
+  close that 0.5 s blind spot.
+
+Everything here rests on estimates: our-bot's mass, wheel spacing, intake reach, exit speed and
+the hit rates both launchers were fitted to. Held-out and real-robot checks are still to do.

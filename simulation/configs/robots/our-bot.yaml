@@ -1,0 +1,69 @@
+# ERROR404's own robot (team description, 12 December 2026): an 18 in cube on the starter bot's
+# mecanum drivetrain and hardware map (left/right intake, pollen/nectar launcher + gate).
+#
+# - Intake on one side, two underhand shooters in the two corners of the opposite side. Each
+#   flywheel sits above a ramp, so the ball rolls out under the wheel: barely any backspin, maybe
+#   some topspin (the flight model has no spin yet: doc/simulation/V2-PLAN.md, idea 1).
+# - A passive sorter: a wide slope leads to the NECTAR shooter, a narrower one under it to the
+#   POLLEN shooter. A ball takes about 0.5 s from the intake to its shooter. Each slope holds 4.
+# - Balls leave at about 9-10 in. From the back wall facing the HIVE (red-hive) the team's code
+#   scores 60-80 % of POLLEN at 1225 ticks/s and of NECTAR at 1250 ticks/s.
+#
+# Robot frame: +x is the direction positive drive power moves the robot, which is the SHOOTER side
+# (AutonomousUseThisCode fires, backs into the wall behind it and strafes left to the LOADING
+# ZONE, as on the real robot). The intake is at the back (-x).
+#
+# Every number marked (estimate) is a placeholder until measured. Units: inches, degrees, seconds, kg.
+extends: starter-bot.yaml
+name: our-bot
+description: ERROR404 robot, 18 in cube, two underhand corner shooters, intake at the back, POLLEN/NECTAR sorter (estimates)
+
+lengthIn: 18.0
+widthIn: 18.0
+heightIn: 18.0
+massKg: 12.0              # (estimate) starter bot + second shooter, sorter, taller frame
+
+drivetrain:
+  wheelbaseIn: 13.0       # (estimate) for an 18 in frame
+  trackWidthIn: 15.4      # (estimate)
+
+# 4 per slope: up to 8 held. More than 4 is a G407 violation; the code has to stop at 4.
+capacity: 8
+
+launchers:
+  - name: pollen
+    # The ball rolls between the wheel and the ramp, so its centre leaves at about half the
+    # wheel's surface speed (less a little slip): efficiency 0.48. The launch angle was then
+    # fitted so the team's code scores 70 % from red-hive (bun sim shots rate --fit angle).
+    exitEfficiency: 0.48        # (estimate) underhand: half the surface speed, a little slip
+    hoodAngleDeg: 63.0          # fitted: 70 % from red-hive at 1225 ticks/s (shots rate --fit angle)
+    exit: { xIn: 7.5, yIn: -7.0, zIn: 9.5, yawDeg: 0 }    # right corner of the shooter side
+    feedIntervalS: 0.28
+    spread: { speedPct: 2.81, angleDeg: 1.35 }   # fitted with the angle
+  - name: nectar
+    exitEfficiency: 0.48        # (estimate)
+    hoodAngleDeg: 62.3          # fitted: 70 % from red-hive at 1250 ticks/s (--like pollen --velocity-ratio 1250/1225)
+    exit: { xIn: 7.5, yIn: 7.0, zIn: 9.5, yawDeg: 0 }     # left corner
+    feedIntervalS: 0.35
+    spread: { speedPct: 2.31, angleDeg: 1.11 }   # fitted with the angle
+
+intake:
+  # at the back, the full width between the shooters' corners
+  zone: { xMinIn: -12.75, xMaxIn: -8.25, yMinIn: -7.5, yMaxIn: 7.5 }
+  routes: { pollen: pollen, nectar: nectar }
+  routeCapacity: { pollen: 4, nectar: 4 }
+  sortDelayS: 0.5
+
+# One REV 2m Distance Sensor at the top of each slope, looking down it at the balls waiting there
+# (I2C). Code counts the balls on a slope as round((emptyIn - reading) / pitchIn).
+queueSensors:
+  - { name: pollen_count, hub: expansion, port: 1, watches: pollen, emptyIn: 14.0, pitchIn: 2.8, noiseIn: 0.15 }
+  - { name: nectar_count, hub: control,   port: 2, watches: nectar, emptyIn: 17.0, pitchIn: 3.6, noiseIn: 0.15 }
+
+visual:
+  color: "#3d4a5c"
+  parts:
+    - { name: pollen shooter, xIn: 6.0, yIn: -6.0, zIn: 9, lIn: 5, wIn: 5, hIn: 6, color: "#c9a400" }
+    - { name: nectar shooter, xIn: 6.0, yIn: 6.0, zIn: 9, lIn: 5, wIn: 5, hIn: 6, color: "#b03030" }
+    - { name: sorter, xIn: 0.0, yIn: 0, zIn: 10, lIn: 10, wIn: 12, hIn: 12, color: "#2d2f33" }
+    - { name: intake, xIn: -8.25, yIn: 0, zIn: 2, lIn: 2, wIn: 15, hIn: 3, color: "#7a7f87" }

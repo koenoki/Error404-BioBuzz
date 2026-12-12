@@ -22,6 +22,8 @@ import { Rng } from "../sim/rng.ts";
 
 export interface FlightParams {
   exitEfficiency: number;
+  /** Launch elevation; default the launcher's configured hoodAngleDeg. */
+  hoodAngleDeg?: number;
   speedPct: number;
   angleDeg: number;
 }
@@ -37,7 +39,7 @@ export interface HitRateOpts {
 /** Where one flight ends: in our raised cell, or not. */
 function flies(l: LauncherConfig, s: LaunchState, p: FlightParams, rng: Rng, frames: ReturnType<typeof framesFor>): boolean {
   const speed = s.surface * p.exitEfficiency * (1 + rng.gauss() * (p.speedPct / 100));
-  const el = ((l.hoodAngleDeg + rng.gauss() * p.angleDeg) * Math.PI) / 180;
+  const el = (((p.hoodAngleDeg ?? l.hoodAngleDeg) + rng.gauss() * p.angleDeg) * Math.PI) / 180;
   const dir = s.heading + ((l.exit.yawDeg + rng.gauss() * p.angleDeg) * Math.PI) / 180;
   const h = speed * Math.cos(el);
   const kind = l.element === "pollen" ? "pollen" : "nectarRed";
@@ -77,6 +79,8 @@ export function hitRate(l: LauncherConfig, launches: LaunchState[], p: FlightPar
 
 export interface HitRateFit {
   launcher: string;
+  /** What was fitted besides the spread: the exit efficiency, or the launch angle (efficiency held). */
+  free: "efficiency" | "angle";
   launches: number;
   target: number;
   before: FlightParams & { rate: number };
@@ -88,9 +92,19 @@ export interface HitRateFit {
   warnings: string[];
 }
 
-/** Efficiency in [lo, hi] that scores best for a spread (golden-section search on a coarse grid's best cell). */
-function bestEfficiency(l: LauncherConfig, launches: LaunchState[], spread: { speedPct: number; angleDeg: number }, o: HitRateOpts, lo = 0.15, hi = 0.95): { eff: number; rate: number } {
-  const rate = (e: number) => hitRate(l, launches, { exitEfficiency: e, ...spread }, o);
+type Free = "efficiency" | "angle";
+const RANGE: Record<Free, [number, number]> = { efficiency: [0.15, 0.95], angle: [10, 80] };
+const params = (l: LauncherConfig, free: Free, v: number, spread: { speedPct: number; angleDeg: number }): FlightParams =>
+  free === "efficiency" ? { exitEfficiency: v, ...spread } : { exitEfficiency: l.exitEfficiency, hoodAngleDeg: v, ...spread };
+
+/**
+ * The value of the free parameter (efficiency or angle) in its range that scores best for a spread:
+ * a coarse grid, then refinement around the middle of the best contiguous plateau (a launcher can
+ * have two angles that reach the opening, a flat and a lobbed one: the best of them is kept).
+ */
+function bestEfficiency(l: LauncherConfig, launches: LaunchState[], spread: { speedPct: number; angleDeg: number }, o: HitRateOpts, free: Free = "efficiency"): { eff: number; rate: number } {
+  const [lo, hi] = RANGE[free];
+  const rate = (e: number) => hitRate(l, launches, params(l, free, e, spread), o);
   const N = 33;
   let best = { eff: lo, rate: -1 };
   const grid: { eff: number; rate: number }[] = [];
@@ -101,9 +115,14 @@ function bestEfficiency(l: LauncherConfig, launches: LaunchState[], spread: { sp
     if (r > best.rate) best = { eff: e, rate: r };
   }
   // the scoring window is a plateau when the spread is small: take the middle of the best cells
-  const top = grid.filter((g) => g.rate >= best.rate - 0.02);
-  let a = Math.max(lo, top[0]!.eff - (hi - lo) / (N - 1));
-  let b = Math.min(hi, top[top.length - 1]!.eff + (hi - lo) / (N - 1));
+  // that are contiguous with the best one
+  const bi = grid.findIndex((g) => g.eff === best.eff);
+  let i0 = bi;
+  let i1 = bi;
+  while (i0 > 0 && grid[i0 - 1]!.rate >= best.rate - 0.02) i0--;
+  while (i1 < N - 1 && grid[i1 + 1]!.rate >= best.rate - 0.02) i1++;
+  let a = Math.max(lo, grid[i0]!.eff - (hi - lo) / (N - 1));
+  let b = Math.min(hi, grid[i1]!.eff + (hi - lo) / (N - 1));
   for (let i = 0; i < 6; i++) {
     const steps = 9;
     let local = { eff: a, rate: -1 };
@@ -125,22 +144,22 @@ function bestEfficiency(l: LauncherConfig, launches: LaunchState[], spread: { sp
 }
 
 /** Fits efficiency and a spread scale so the recorded launches score `target` of the time. */
-export function fitHitRate(l: LauncherConfig, launches: LaunchState[], target: number, o: HitRateOpts): HitRateFit {
+export function fitHitRate(l: LauncherConfig, launches: LaunchState[], target: number, o: HitRateOpts, free: Free = "efficiency"): HitRateFit {
   if (!(target > 0 && target < 1)) throw new Error(`hit rate ${target}: expected a fraction between 0 and 1 (e.g. 0.7)`);
   const own = launches.filter((s) => s.launcher === l.name);
   if (own.length === 0) throw new Error(`the OpMode fired no shots from launcher ${l.name}: nothing to calibrate`);
   const warnings: string[] = [];
   if (own.length < 3) warnings.push(`only ${own.length} shot(s) in the match: the fit rests on few flywheel speeds`);
   const base = { speedPct: l.spread.speedPct, angleDeg: l.spread.angleDeg };
-  const before = { exitEfficiency: l.exitEfficiency, ...base, rate: hitRate(l, launches, { exitEfficiency: l.exitEfficiency, ...base }, o) };
-  const noSpread = bestEfficiency(l, launches, { speedPct: 0, angleDeg: 0 }, o);
+  const before = { exitEfficiency: l.exitEfficiency, hoodAngleDeg: l.hoodAngleDeg, ...base, rate: hitRate(l, launches, { exitEfficiency: l.exitEfficiency, ...base }, o) };
+  const noSpread = bestEfficiency(l, launches, { speedPct: 0, angleDeg: 0 }, o, free);
   if (noSpread.rate < target) {
     warnings.push(`even with no spread at all only ${(noSpread.rate * 100).toFixed(0)}% of shots score from here: the hood angle, exit height or start pose is probably off`);
   }
   // rate falls as the spread grows: bisect the spread scale (log scale), re-centring efficiency each time
   const at = (k: number) => {
     const sp = { speedPct: base.speedPct * k, angleDeg: base.angleDeg * k };
-    return { k, ...bestEfficiency(l, launches, sp, o) };
+    return { k, ...bestEfficiency(l, launches, sp, o, free) };
   };
   let lo = 0.02;
   let hi = 1;
@@ -153,7 +172,10 @@ export function fitHitRate(l: LauncherConfig, launches: LaunchState[], target: n
     if (r.rate > target) lo = mid;
     else hi = mid;
   }
-  const after = { exitEfficiency: best.eff, speedPct: base.speedPct * best.k, angleDeg: base.angleDeg * best.k, rate: best.rate };
+  const after =
+    free === "efficiency"
+      ? { exitEfficiency: best.eff, hoodAngleDeg: l.hoodAngleDeg, speedPct: base.speedPct * best.k, angleDeg: base.angleDeg * best.k, rate: best.rate }
+      : { exitEfficiency: l.exitEfficiency, hoodAngleDeg: best.eff, speedPct: base.speedPct * best.k, angleDeg: base.angleDeg * best.k, rate: best.rate };
   if (Math.abs(after.rate - target) > 0.03) warnings.push(`closest rate reached ${(after.rate * 100).toFixed(0)}%, not ${(target * 100).toFixed(0)}%`);
-  return { launcher: l.name, launches: own.length, target, before, after, noSpreadRate: noSpread.rate, spreadScale: best.k, warnings };
+  return { launcher: l.name, free, launches: own.length, target, before, after, noSpreadRate: noSpread.rate, spreadScale: best.k, warnings };
 }
