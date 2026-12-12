@@ -23,6 +23,8 @@
  *   bun sim promote <variant> [--as ClassName]   held-out check; with --as, write it to TeamCode + a report
  *   bun sim validate <variant|OpMode>... [--set train] [--n 8]
  *                                        re-run with the faithful camera (rendered frames + AprilTag detector)
+ *   bun sim export <variant> --as ClassName [--name "Display"] [--base master] [--dry-run] [--push [--pr]]
+ *                                        all checks, then the OpMode + report on a new branch (auto/ClassName)
  *
  * Camera:
  *   bun sim run <OpMode> --camera faithful   one match with rendered frames (shown in the viewer)
@@ -192,6 +194,8 @@ async function main(): Promise<void> {
       return (await import("./cli/batch.ts")).cmdPromote(rest);
     case "validate":
       return (await import("./cli/batch.ts")).cmdValidate(rest);
+    case "export":
+      return (await import("./cli/export.ts")).cmdExport(rest);
     case "camera-check":
       return (await import("./cli/camera.ts")).cmdCameraCheck(rest);
     case "robot-from-photos":

@@ -102,6 +102,7 @@ bun sim batch MyIdea                                 # same scenarios; paired co
 bun sim report [MyIdea] [--runs] [--notes]           # leaderboard, or one variant's runs
 bun sim note MyIdea "what was learned"
 bun sim promote MyIdea [--as SimMyIdeaAuto --name "Sim: My Idea"]   # held-out check; --as writes TeamCode + report
+bun sim export MyIdea --as SimMyIdeaAuto [--dry-run | --push --pr]   # all checks, then branch auto/SimMyIdeaAuto (+ PR)
 bun sim view                                         # then "Optimization →": progress, leaderboard, runs, diffs
 ```
 

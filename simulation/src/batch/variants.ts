@@ -149,10 +149,10 @@ export function listVariants(): string[] {
  * The variant as a TeamCode OpMode named `className` (R-O6): same package as its base, display
  * name `displayName`. Returns the path written. Refuses to overwrite.
  */
-export function writeToTeamCode(v: Variant, className: string, displayName: string): string {
+export function writeToTeamCode(v: Variant, className: string, displayName: string, root = TEAMCODE_ROOT): string {
   if (!NAME_RE.test(className)) throw new Error(`class name ${className}: use a Java class name`);
   const pkg = v.fqn.split(".").slice(0, -1);
-  const path = join(TEAMCODE_ROOT, ...pkg, `${className}.java`);
+  const path = join(root, ...pkg, `${className}.java`);
   if (existsSync(path)) throw new Error(`${relative(process.cwd(), path)} already exists`);
   let text = renameClass(v.source, v.name, className);
   text = setOpModeName(text, displayName);

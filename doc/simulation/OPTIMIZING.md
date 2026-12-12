@@ -35,8 +35,13 @@ bun sim view                                      # 5. watch the lowest-scoring 
 bun sim note MyIdea "what was learned"            # 6. record it, whether it worked or not
 bun sim report                                    #    the leaderboard
 bun sim promote MyIdea                            # 7. held-out check against the base
-bun sim promote MyIdea --as SimMyIdeaAuto --name "Sim: My Idea"   # write TeamCode + a report
+bun sim validate MyIdea OtherIdea                 # 8. finalists with the faithful camera (rendered frames)
+bun sim export MyIdea --as SimMyIdeaAuto --dry-run   # 9. every check, then what would be committed
+bun sim export MyIdea --as SimMyIdeaAuto --push --pr # branch auto/SimMyIdeaAuto + pull request
 ```
+
+(`promote --as` writes the OpMode and report into the current checkout instead, for trying it on
+the robot before publishing.)
 
 `batch` reuses a finished batch when nothing has changed: the variant's source, the set, the robot
 config and the simulator code must all be the same (`--force` runs it anyway). `--n 16` runs only
@@ -73,6 +78,31 @@ score distributions, the lowest held-out runs with replay paths, and the diff fr
 **A promoted OpMode is a proposal.** Before using it in a match, a person must read the diff, build
 it in Android Studio and run it on the robot. The simulator is only as good as its calibration
 (CALIBRATION.md), and the start poses in `configs/starts.yaml` are still estimates.
+
+### Export
+
+`bun sim export <variant> --as <ClassName>` turns the winner into a branch to review. Nothing is
+committed unless all four checks pass:
+
+1. the promotion rule above, on the held-out set;
+2. when the OpMode uses the camera, faithful-camera validation on the first 8 training scenarios
+   (`--validate-n`; `--no-validate` skips it and the report says so);
+3. the exported file translates against the **base branch's** TeamCode (`--base`, default the
+   remote's default branch). This catches helper classes that exist only on your working branch;
+4. a held-out scenario re-run from the exported file reproduces the variant's run exactly.
+
+The OpMode (display name `Sim: <ClassName>` unless `--name`) and its report are committed on
+`auto/<ClassName>` (`--branch`) in a separate git worktree. Your checkout, its branch and any
+uncommitted changes are left alone.
+
+- `--push` pushes the branch.
+- `--pr` also opens a pull request with the GitHub CLI (`gh auth login` once). Add `--draft` to
+  open it as a draft.
+- The PR body holds the held-out table and the on-robot checklist. Fill the checklist in after
+  testing.
+- The `build` workflow (`.github/workflows/build.yml`) compiles TeamCode on every pull request.
+
+Merging is a person's decision, after the robot test.
 
 ## Habits that work
 

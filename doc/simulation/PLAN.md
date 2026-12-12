@@ -325,6 +325,11 @@ are not doing, so neither is adopted as a base. They are mined for parts (with a
   The finalists GardenVolleyVision and GardenVolleyWall scored the same with both cameras in 8 of 8
   scenarios. The camera intrinsics, distortion and decimation of the real webcam are still
   estimates.)
+- Export (Phase 6): `bun sim export` commits the winner on its own branch only after the held-out
+  check, faithful validation, translation against the base branch and an exact re-run all pass.
+  Then it pushes and opens a PR on request. The exit criterion's last two parts stay with the
+  team: verify the OpMode on the real robot, then merge. The `build` CI workflow compiles TeamCode
+  on PRs, but it has not run yet (no JDK or Android SDK on the development VM).
 - Robot from photos (Phase 5) gives an approximate shape: convex per height band, and a visual
   hull at least as big as the robot. Collisions and zone rules use it; mass and dynamics still come
   from calibration. See ROBOT-FROM-PHOTOS.md.

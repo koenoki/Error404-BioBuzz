@@ -1,0 +1,42 @@
+# Builds the robot code on every pull request and push to master: an exported autonomous
+# (`bun sim export`) must compile before it is tested on the robot. The simulator's tests run too
+# when the branch contains it.
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  teamcode:
+    name: TeamCode (assembleDebug)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon :TeamCode:assembleDebug
+
+  simulation:
+    name: Simulator (typecheck + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: if [ -f simulation/package.json ]; then echo "sim=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.has.outputs.sim == 'true'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - if: steps.has.outputs.sim == 'true'
+        working-directory: simulation
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun test

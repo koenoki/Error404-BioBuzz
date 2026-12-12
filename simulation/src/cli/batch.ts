@@ -74,7 +74,7 @@ function motorNames(robot: RobotConfig): string[] {
   return [...new Set(names)];
 }
 
-interface RunOpts {
+export interface RunOpts {
   set: ScenarioSet;
   robot: RobotConfig;
   robotName: string;
@@ -131,7 +131,7 @@ function compareLine(db: ResultsDb, a: BatchRow, b: BatchRow): string {
   return `${a.variant} - ${b.variant}: ${d.mean >= 0 ? "+" : ""}${f1(d.mean)} ± ${f1(d.se)} points per match (paired, n=${d.n}; better in ${d.wins}, worse in ${d.losses})`;
 }
 
-function runOptions(values: Record<string, unknown>, set: ScenarioSet): RunOpts {
+export function runOptions(values: Record<string, unknown>, set: ScenarioSet): RunOpts {
   const rp = robotPath(values.robot as string | undefined);
   return {
     set,
@@ -391,32 +391,12 @@ export async function cmdPromote(args: string[]): Promise<void> {
     options: { ...RUN_FLAGS, set: { type: "string", default: "heldout" }, train: { type: "string", default: "train" }, baseline: { type: "string" }, as: { type: "string" }, name: { type: "string" } },
   });
   if (!positionals[0]) die('usage: bun sim promote <variant> [--as ClassName [--name "Display name"]] [--baseline OpMode] [--set heldout]');
-  const v = resolveVariant(positionals[0]);
-  const baselineSpec = values.baseline ?? v.base;
-  if (!baselineSpec) die(`${v.name} has no base; give --baseline <OpMode>`);
-  const b = resolveVariant(baselineSpec);
-  const set = loadScenarioSet(values.set);
-  if (!set.spec.heldout) console.error(`warning: ${set.spec.name} is not marked held-out`);
-  const o = runOptions(values, set);
-  o.quiet = false;
   const db = new ResultsDb(DB_PATH);
-  // both on the held-out set (same scenarios: the variant's start drives the sampling for both)
-  const vb = (await batchOf(db, v, o)).batch;
-  const bv: Variant = { ...b, defaultStart: v.defaultStart };
-  const bb = (await batchOf(db, bv, o)).batch;
-  const check = promotionCheck(vb.summary!, bb.summary!, pairedDiff(pointsBy(db, vb.id), pointsBy(db, bb.id)));
-  console.log(`held-out (${set.spec.name}, ${vb.n} scenarios)`);
-  console.log(`  ${v.name.padEnd(28)} ${summaryLine(vb.summary!)}`);
-  console.log(`  ${b.name.padEnd(28)} ${summaryLine(bb.summary!)}`);
-  console.log(`  ${compareLine(db, vb, bb)}`);
+  const { v, b, vb, bb, check } = await heldOutCheck(db, positionals[0], values);
   if (!check.pass) {
-    for (const r of check.reasons) console.log(`  FAIL: ${r}`);
-    db.addNote(db.variant(v.name)!.id, `held-out check failed vs ${b.name}: ${check.reasons.join("; ")}`);
     db.close();
     die(`\n${v.name} does not beat ${b.name} on the held-out set`, 2);
   }
-  console.log(`  PASS: ${v.name} beats ${b.name} on the held-out set`);
-  db.addNote(db.variant(v.name)!.id, `held-out check passed vs ${b.name}: ${compareLine(db, vb, bb)}`);
   if (!values.as) {
     console.log(`\nTo add it to TeamCode: bun sim promote ${v.name} --as <ClassName>`);
     db.close();
@@ -428,17 +408,62 @@ export async function cmdPromote(args: string[]): Promise<void> {
   const path = writeToTeamCode(v, values.as, values.name ?? values.as);
   mkdirSync(REPORTS_DIR, { recursive: true });
   const reportPath = join(REPORTS_DIR, `${values.as}.md`);
-  writeFileSync(reportPath, promotionReport({ v, b, className: values.as, path, held: { v: vb, b: bb }, train: vt && bt ? { v: vt, b: bt } : null, check, db }));
+  writeFileSync(reportPath, promotionReport({ v, b, className: values.as, relPath: relative(REPO_ROOT, path), held: { v: vb, b: bb }, train: vt && bt ? { v: vt, b: bt } : null, check, db }));
   console.log(`\nwrote ${rel(path)}\nwrote ${rel(reportPath)}`);
   console.log("Next: review the diff and report, build it in Android Studio, and test it on the robot (R-O2 step 7).");
   db.close();
 }
 
-function promotionReport(x: {
+export interface HeldOutOutcome {
+  v: Variant;
+  b: Variant;
+  set: ScenarioSet;
+  o: RunOpts;
+  vb: BatchRow;
+  bb: BatchRow;
+  check: PromotionCheck;
+}
+
+/**
+ * The promotion check (R-O2): the variant and its base (or --baseline) on the held-out set, same
+ * scenarios, results printed and noted in the DB.
+ */
+export async function heldOutCheck(db: ResultsDb, spec: string, values: Record<string, unknown>): Promise<HeldOutOutcome> {
+  const v = resolveVariant(spec);
+  const baselineSpec = (values.baseline as string | undefined) ?? v.base;
+  if (!baselineSpec) die(`${v.name} has no base; give --baseline <OpMode>`);
+  const b = resolveVariant(baselineSpec);
+  const set = loadScenarioSet((values.set as string | undefined) ?? "heldout");
+  if (!set.spec.heldout) console.error(`warning: ${set.spec.name} is not marked held-out`);
+  const o = runOptions(values, set);
+  o.quiet = false;
+  // both on the held-out set (same scenarios: the variant's start drives the sampling for both)
+  const vb = (await batchOf(db, v, o)).batch;
+  const bv: Variant = { ...b, defaultStart: v.defaultStart };
+  const bb = (await batchOf(db, bv, o)).batch;
+  const check = promotionCheck(vb.summary!, bb.summary!, pairedDiff(pointsBy(db, vb.id), pointsBy(db, bb.id)));
+  console.log(`held-out (${set.spec.name}, ${vb.n} scenarios)`);
+  console.log(`  ${v.name.padEnd(28)} ${summaryLine(vb.summary!)}`);
+  console.log(`  ${b.name.padEnd(28)} ${summaryLine(bb.summary!)}`);
+  console.log(`  ${compareLine(db, vb, bb)}`);
+  if (check.pass) {
+    console.log(`  PASS: ${v.name} beats ${b.name} on the held-out set`);
+    db.addNote(db.variant(v.name)!.id, `held-out check passed vs ${b.name}: ${compareLine(db, vb, bb)}`);
+  } else {
+    for (const r of check.reasons) console.log(`  FAIL: ${r}`);
+    db.addNote(db.variant(v.name)!.id, `held-out check failed vs ${b.name}: ${check.reasons.join("; ")}`);
+  }
+  return { v, b, set, o, vb, bb, check };
+}
+
+export function promotionReport(x: {
   v: Variant;
   b: Variant;
   className: string;
-  path: string;
+  /** Where the OpMode is written, relative to the repository root. */
+  relPath: string;
+  /** Faithful-camera validation outcome, when it ran. */
+  validation?: string;
   held: { v: BatchRow; b: BatchRow };
   train: { v: BatchRow; b: BatchRow } | null;
   check: PromotionCheck;
@@ -464,7 +489,7 @@ function promotionReport(x: {
   return `# ${x.className}: simulator promotion report
 
 Generated by \`bun sim promote\` on ${new Date().toISOString().slice(0, 10)}.
-From sim variant \`${x.v.name}\` (base \`${x.b.fqn}\`), written to \`${relative(REPO_ROOT, x.path)}\`.
+From sim variant \`${x.v.name}\` (base \`${x.b.fqn}\`), written to \`${x.relPath}\`.
 
 **Before using it in a match:** review the diff below, build it in Android Studio, and test it on
 the real robot. The simulator's robot model is only as good as its calibration
@@ -478,7 +503,7 @@ ${row(x.className, x.held.v.summary!)}
 ${row(x.b.name, x.held.b.summary!)}
 
 Paired difference: ${d.mean >= 0 ? "+" : ""}${f1(d.mean)} ± ${f1(d.se)} points per match over ${d.n} scenarios (better in ${d.wins}, worse in ${d.losses}).
-
+${x.validation ? `\nFaithful camera (rendered frames, AprilTag 3 detector): ${x.validation}\n` : ""}
 Score distribution, ${x.className}: ${hist(x.held.v.id)}.
 Score distribution, ${x.b.name}: ${hist(x.held.b.id)}.
 ${
@@ -519,6 +544,47 @@ ${
 
 // ---------------------------------------------------------------------------------------- validate
 
+/** Faithful-camera re-run of a variant's first o.n scenarios, compared with its fast-camera batch. */
+export async function faithfulValidation(db: ResultsDb, v: Variant, o: RunOpts, set: ScenarioSet) {
+  const { batch } = await batchOf(db, v, o);
+  const fastRuns = new Map(db.runs(batch.id).map((r) => [r.scenarioId, r]));
+  const scenarios = sampleScenarios(set, v.defaultStart, motorNames(o.robot)).slice(0, o.n ?? 8);
+  const op = await compile(v);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const dir = join(RUNS_DIR, `validate-${stamp}-${slug(v.name)}`);
+  if (o.replays) mkdirSync(dir, { recursive: true });
+  if (!o.quiet) console.error(`${v.name}: ${scenarios.length} scenarios with the faithful camera...`);
+  const t0 = performance.now();
+  const items = await runBatch(op, o.robot, scenarios, {
+    workers: o.workers ?? defaultWorkers(),
+    camera: "faithful",
+    timeoutS: 1200,
+    replayPath: o.replays ? (s) => join(dir, `${slug(s.id)}.replay.json.gz`) : undefined,
+  });
+  const rows = items.map((it) => {
+    const f = fastRuns.get(it.scenario.id)!;
+    const fr = f.result as MatchResult;
+    return { scenario: it.scenario.id, start: f.startName, fast: f.autoPoints, faithful: it.result.autoPoints, fastResult: fr, faithfulResult: it.result, replay: it.replayPath };
+  });
+  const fastS = summarize(rows.map((r) => r.fastResult));
+  const faithS = summarize(rows.map((r) => r.faithfulResult));
+  const diff = pairedDiff(new Map(rows.map((r) => [r.scenario, r.faithful])), new Map(rows.map((r) => [r.scenario, r.fast])));
+  const reasons: string[] = [];
+  if (diff.mean < -Math.max(1, 2 * diff.se)) reasons.push(`points drop with the faithful camera (${f1(diff.mean)} ± ${f1(diff.se)})`);
+  if (faithS.crashRate > fastS.crashRate) reasons.push("more crashes");
+  if (faithS.violationRate > fastS.violationRate) reasons.push("more rule violations");
+  if (faithS.simErrors) reasons.push("simulator errors");
+  const pass = reasons.length === 0;
+  const cam = (rs: MatchResult[]) => rs.reduce((a, r) => ({ frames: a.frames + (r.camera?.frames ?? 0), withTags: a.withTags + (r.camera?.withTags ?? 0), detections: a.detections + (r.camera?.detections ?? 0) }), { frames: 0, withTags: 0, detections: 0 });
+  const cf = cam(rows.map((r) => r.fastResult));
+  const cv = cam(rows.map((r) => r.faithfulResult));
+  const wall = (performance.now() - t0) / 1000;
+  const note = `validate (faithful camera, ${set.spec.name} n=${rows.length}): fast ${f1(fastS.mean)} -> faithful ${f1(faithS.mean)} (${diff.mean >= 0 ? "+" : ""}${f1(diff.mean)} ± ${f1(diff.se)}); camera frames with tags ${cf.withTags} -> ${cv.withTags}; ${pass ? "PASS" : "FAIL: " + reasons.join("; ")}`;
+  const vrow = db.variant(v.name);
+  if (vrow) db.addNote(vrow.id, note);
+  return { pass, reasons, rows, fastS, faithS, diff, cf, cv, wall, note };
+}
+
 /**
  * Faithful-camera validation of finalists (R-V3, PLAN phase 5): the first n scenarios of a set are
  * run again with rendered frames and the real AprilTag detector, and compared, scenario by scenario,
@@ -536,43 +602,8 @@ export async function cmdValidate(args: string[]): Promise<void> {
   let allPass = true;
   for (const spec of positionals) {
     const v = resolveVariant(spec);
-    const { batch } = await batchOf(db, v, o);
-    const fastRuns = new Map(db.runs(batch.id).map((r) => [r.scenarioId, r]));
-    const scenarios = sampleScenarios(set, v.defaultStart, motorNames(o.robot)).slice(0, o.n ?? 8);
-    const op = await compile(v);
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const dir = join(RUNS_DIR, `validate-${stamp}-${slug(v.name)}`);
-    if (o.replays) mkdirSync(dir, { recursive: true });
-    if (!o.quiet) console.error(`${v.name}: ${scenarios.length} scenarios with the faithful camera...`);
-    const t0 = performance.now();
-    const items = await runBatch(op, o.robot, scenarios, {
-      workers: o.workers ?? defaultWorkers(),
-      camera: "faithful",
-      timeoutS: 1200,
-      replayPath: o.replays ? (s) => join(dir, `${slug(s.id)}.replay.json.gz`) : undefined,
-    });
-    const rows = items.map((it) => {
-      const f = fastRuns.get(it.scenario.id)!;
-      const fr = f.result as MatchResult;
-      return { scenario: it.scenario.id, start: f.startName, fast: f.autoPoints, faithful: it.result.autoPoints, fastResult: fr, faithfulResult: it.result, replay: it.replayPath };
-    });
-    const fastS = summarize(rows.map((r) => r.fastResult));
-    const faithS = summarize(rows.map((r) => r.faithfulResult));
-    const diff = pairedDiff(new Map(rows.map((r) => [r.scenario, r.faithful])), new Map(rows.map((r) => [r.scenario, r.fast])));
-    const reasons: string[] = [];
-    if (diff.mean < -Math.max(1, 2 * diff.se)) reasons.push(`points drop with the faithful camera (${f1(diff.mean)} ± ${f1(diff.se)})`);
-    if (faithS.crashRate > fastS.crashRate) reasons.push("more crashes");
-    if (faithS.violationRate > fastS.violationRate) reasons.push("more rule violations");
-    if (faithS.simErrors) reasons.push("simulator errors");
-    const pass = reasons.length === 0;
+    const { pass, reasons, rows, fastS, faithS, diff, cf, cv, wall } = await faithfulValidation(db, v, o, set);
     allPass &&= pass;
-    const cam = (rs: MatchResult[]) => rs.reduce((a, r) => ({ frames: a.frames + (r.camera?.frames ?? 0), withTags: a.withTags + (r.camera?.withTags ?? 0), detections: a.detections + (r.camera?.detections ?? 0) }), { frames: 0, withTags: 0, detections: 0 });
-    const cf = cam(rows.map((r) => r.fastResult));
-    const cv = cam(rows.map((r) => r.faithfulResult));
-    const wall = (performance.now() - t0) / 1000;
-    const note = `validate (faithful camera, ${set.spec.name} n=${rows.length}): fast ${f1(fastS.mean)} -> faithful ${f1(faithS.mean)} (${diff.mean >= 0 ? "+" : ""}${f1(diff.mean)} ± ${f1(diff.se)}); camera frames with tags ${cf.withTags} -> ${cv.withTags}; ${pass ? "PASS" : "FAIL: " + reasons.join("; ")}`;
-    const vrow = db.variant(v.name);
-    if (vrow) db.addNote(vrow.id, note);
     if (values.json) {
       out.push({ variant: v.name, pass, reasons, fast: fastS, faithful: faithS, diff, camera: { fast: cf, faithful: cv }, runs: rows.map(({ fastResult, faithfulResult, ...r }) => r), wallS: wall });
       continue;
