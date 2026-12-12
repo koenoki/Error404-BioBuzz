@@ -17,12 +17,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class AprilTagWebcam {
+    /** Default camera resolution. Change these, or call init(hwMap, telemetry, width, height). */
+    public static final int DEFAULT_WIDTH = 640;
+    public static final int DEFAULT_HEIGHT = 480;
+
     private AprilTagProcessor aprilTagProcessor;
     private VisionPortal visionPortal;
     private List<AprilTagDetection> detectedTags = new ArrayList<>();
     private Telemetry telemetry;
 
     public void init(HardwareMap hwMap, Telemetry telemetry) {
+        init(hwMap, telemetry, DEFAULT_WIDTH, DEFAULT_HEIGHT);
+    }
+
+    /** The resolution must be one the webcam supports (and, for pose, one it has calibration for). */
+    public void init(HardwareMap hwMap, Telemetry telemetry, int width, int height) {
         this.telemetry = telemetry;
 
         aprilTagProcessor = new AprilTagProcessor.Builder()
@@ -30,13 +39,13 @@ public class AprilTagWebcam {
                 .setDrawTagOutline(true)
                 .setDrawAxes(true)
                 .setDrawCubeProjection(true)
-                .setOutputUnits(DistanceUnit.CM, AngleUnit.DEGREES)
+                .setOutputUnits(DistanceUnit.INCH, AngleUnit.DEGREES)
                 .setTagLibrary(AprilTagGameDatabase.getCurrentGameTagLibrary())
                 .build();
 
         VisionPortal.Builder builder = new VisionPortal.Builder();
         builder.setCamera(hwMap.get(WebcamName.class, "Webcam 1"));
-        builder.setCameraResolution(new Size(1280, 720));
+        builder.setCameraResolution(new Size(width, height));
         builder.setStreamFormat(VisionPortal.StreamFormat.MJPEG); // stream format for robotic vision
         builder.addProcessor(aprilTagProcessor);
 
