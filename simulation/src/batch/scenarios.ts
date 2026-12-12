@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { defaultScenario, type Scenario, type StartPose } from "../sim/scenario.ts";
 import { loadStarts, resolveStart } from "../sim/starts.ts";
 import { Rng } from "../sim/rng.ts";
+import { passesTipChecks } from "../field/tip.ts";
 
 const SETS_DIR = resolve(import.meta.dir, "../../configs/scenarios");
 
@@ -30,7 +31,9 @@ export interface ScenarioSetSpec {
   launcherEfficiencyScale?: Range;
   intakeSuccessScale?: Range;
   camera?: Partial<Record<"rangeNoise" | "angleNoiseDeg" | "dropout" | "extraLatencyS" | "lightingGain" | "pixelNoise", Range>>;
+  /** HIVE tip model (src/field/tip.ts): drawn until it passes TIP_CHECKS (FIRST's field check, team data). */
   tipMassKg?: Range;
+  tipKickKg?: Range;
   odometryScaleError?: Sigma<"x" | "y">;
   imuDriftDegPerMin?: Range;
   /**
@@ -122,7 +125,7 @@ export function sampleScenarios(set: ScenarioSet, opmodeStart: string, motorName
         lightingGain: u("clight", cam.lightingGain, 1),
         pixelNoise: u("cpix", cam.pixelNoise, 2),
       },
-      tipMassKg: u("tip", spec.tipMassKg, base.tipMassKg),
+      ...sampleTip(spec, root, base),
       odometryScaleError: { x: g("ox", odo?.x), y: g("oy", odo?.y) },
       imuDriftDegPerMin: u("imu", spec.imuDriftDegPerMin, base.imuDriftDegPerMin),
       ...(spec.partner ? { partner: samplePartner(spec.partner, root) } : {}),
@@ -130,6 +133,21 @@ export function sampleScenarios(set: ScenarioSet, opmodeStart: string, motorName
     (out[out.length - 1] as Scenario & { startName?: string }).startName = startName;
   }
   return out;
+}
+
+/**
+ * A HIVE that passes the tip checks (TIP_CHECKS): FIRST's field check and the team's observation.
+ * Drawn from the set's ranges, again and again until one passes, so every scenario's HIVE behaves
+ * like a real, calibrated one; which of them a field is varies.
+ */
+function sampleTip(spec: ScenarioSetSpec, root: Rng, base: Scenario): { tipMassKg: number; tipKickKg: number } {
+  if (!spec.tipMassKg && !spec.tipKickKg) return { tipMassKg: base.tipMassKg, tipKickKg: base.tipKickKg };
+  for (let k = 0; k < 1000; k++) {
+    const r = root.fork(`tip${k}`);
+    const m = { holdKg: spec.tipMassKg ? r.uniform(...spec.tipMassKg) : base.tipMassKg, kickKg: spec.tipKickKg ? r.uniform(...spec.tipKickKg) : base.tipKickKg };
+    if (passesTipChecks(m)) return { tipMassKg: m.holdKg, tipKickKg: m.kickKg };
+  }
+  throw new Error(`${spec.name}: no HIVE in tipMassKg ${JSON.stringify(spec.tipMassKg)}, tipKickKg ${JSON.stringify(spec.tipKickKg)} passes the tip checks (bun sim hive-check)`);
 }
 
 function samplePartner(spec: NonNullable<ScenarioSetSpec["partner"]>, root: Rng): NonNullable<Scenario["partner"]> {

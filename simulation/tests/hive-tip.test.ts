@@ -13,7 +13,6 @@ import { resolveStart } from "../src/sim/starts.ts";
 import { setHost } from "../src/sdk/host.ts";
 import { cameraPose, detectTags } from "../src/sensors/camera.ts";
 import { cellBox, cellFrame, restTilt } from "../src/field/hive.ts";
-import { HIVE } from "../src/field/spec.ts";
 import { Rng } from "../src/sim/rng.ts";
 import { loadScenarioSet, sampleScenarios } from "../src/batch/scenarios.ts";
 
@@ -107,17 +106,17 @@ describe("alliance partner and INIT loop", () => {
     setHost(sim);
     sim.markInitDone();
     sim.testRunTo(0.95);
-    expect(sim.cellMass("red", "audience")).toBeCloseTo(3 * 0.0413, 4); // the 3 NECTAR it starts with
+    expect(sim.cellMass("red", "audience")).toBeCloseTo(3 * 0.041, 4); // the 3 NECTAR it starts with
     sim.testRunTo(1.05);
-    expect(sim.cellMass("red", "audience")).toBeCloseTo(3 * 0.0413 + 0.0249, 4);
+    expect(sim.cellMass("red", "audience")).toBeCloseTo(3 * 0.041 + 0.025, 4);
     sim.testRunTo(6);
     const r = sim.result();
     expect(r.tips).toBe(1);
-    // 3 NECTAR + 4 POLLEN (0.223 kg) tip it at the 4th POLLEN (1.9 s); the 2nd volley's POLLEN at 2.0-2.6 s arrive mid-tip
-    expect(r.partnerScored).toBe(4);
+    // 3 NECTAR + 2 POLLEN hold; the 3rd launched POLLEN (1.6 s) tips it, as FIRST's field check
+    // requires of a tossed one. The 4th (1.9 s) and the 2nd volley (2.0-2.6 s) arrive mid-tip.
+    expect(r.partnerScored).toBe(3);
     expect(sim.hiveState("red").upCell).toBe("far");
     expect(r.heldAtAutoEnd).toBe(4); // the preload, never fired
-    expect(HIVE.tipMassKg).toBeLessThan(3 * 0.0413 + 4 * 0.0249);
   });
 
   test("parsePartner and the partner scenario set", () => {

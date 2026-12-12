@@ -20,8 +20,12 @@ camera:
   extraLatencyS: [0.0, 0.05]
   lightingGain: [0.55, 1.45]
   pixelNoise: [1, 6]
-# HIVE tip threshold, kg: the team sees tips from 8 POLLEN (0.199) to 4 NECTAR + 3 POLLEN (0.240)
-tipMassKg: [0.195, 0.245]
+# HIVE tip model (src/field/tip.ts), drawn until it passes the tip checks (bun sim hive-check):
+# FIRST's field check (7 POLLEN placed: no tip, 8th tossed: tip; 3 NECTAR + 2 POLLEN placed: no tip,
+# 3rd POLLEN tossed: tip) and the team's "no tip before the 8th POLLEN".
+# tipMassKg: load held when set in gently, kg. tipKickKg: extra load a POLLEN landing at 2 m/s adds.
+tipMassKg: [0.174, 0.206]
+tipKickKg: [0.0, 0.006]
 odometryScaleError: { sigma: { x: 0.012, y: 0.012 } }
 imuDriftDegPerMin: [0.0, 1.2]
 # Alliance partner scoring POLLEN into our HIVE (the partner robot is not simulated: its POLLEN

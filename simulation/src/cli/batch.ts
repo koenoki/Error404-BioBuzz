@@ -272,7 +272,7 @@ function runNotes(r: RunRow): string {
 
 function runJson(r: RunRow) {
   const { scenario, result, ...rest } = r;
-  return { ...rest, scenario: { initWaitS: scenario.initWaitS, batteryV: scenario.batteryV, frictionScale: scenario.frictionScale, startError: scenario.startError, tipMassKg: scenario.tipMassKg }, final: result.final, timeline: result.timeline };
+  return { ...rest, scenario: { initWaitS: scenario.initWaitS, batteryV: scenario.batteryV, frictionScale: scenario.frictionScale, startError: scenario.startError, tipMassKg: scenario.tipMassKg, tipKickKg: scenario.tipKickKg }, final: result.final, timeline: result.timeline };
 }
 
 export interface BoardEntry {

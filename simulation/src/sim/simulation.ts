@@ -16,6 +16,7 @@ import { OpModeStopped, VirtualFiles, type CostModel, type Host, type TelemetryF
 import { Launcher, stepServo } from "../mechanisms/launcher.ts";
 import { makeProjectile, stepProjectile, type Projectile } from "../mechanisms/projectile.ts";
 import { cellBox, cellFrame, crossesOpening, hivePivot, pointInBox, restTilt, segmentHitsBox, type CellFrame } from "../field/hive.ts";
+import { SHOT_SPEED_MS, tips, type TipModel } from "../field/tip.ts";
 import { ELEMENT, FIELD, FLOWER, HIVE, POINTS, ROBOT_RULES, ZONES, flowerAxis, m, type Alliance, type CellSide, type ElementKind } from "../field/spec.ts";
 import { footprint, placeOutline, polyOverlapsRect, quatYaw, sub, wrapAngle, type V3 } from "../field/geometry.ts";
 import { anyTagInView, cameraPose, detectTags, type CameraNoise, type LineBlocked } from "../sensors/camera.ts";
@@ -918,7 +919,9 @@ export class Simulation implements Host {
             rec.result = "cell";
             rec.cell = `${a}-${hv.upCell}`;
             if (a === this.alliance) this.shotsInCell++;
-            this.event(this.tPhys, "cell", { element: el.kind, alliance: a, cell: hv.upCell, shot: pr.id });
+            const speed = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z);
+            this.event(this.tPhys, "cell", { element: el.kind, alliance: a, cell: hv.upCell, shot: pr.id, speed: Math.round(speed * 100) / 100 });
+            this.landed(a, el.kind, speed);
             done = true;
             break;
           }
@@ -970,7 +973,7 @@ export class Simulation implements Host {
    * Test support: puts new elements straight into an alliance's up-facing cell (as if launched in)
    * or into the robot, so scoring and rule checks can be tested without depending on aim.
    */
-  testInsert(kind: ElementKind, n: number, where: { cell: Alliance } | { field: { xIn: number; yIn: number } } | "robot"): void {
+  testInsert(kind: ElementKind, n: number, where: { cell: Alliance } | { field: { xIn: number; yIn: number } } | "robot", landingSpeedMs = 0): void {
     for (let k = 0; k < n; k++) {
       if (typeof where === "object" && "field" in where) {
         const el = this.newElement(kind, "field");
@@ -979,7 +982,18 @@ export class Simulation implements Host {
       }
       const el = this.newElement(kind, where === "robot" ? "held" : "cell");
       if (where === "robot") el.holder = this.launchers.find((l) => l.cfg.element === kind)?.cfg.name ?? "storage";
-      else el.cell = { alliance: where.cell, side: this.hives[where.cell].upCell };
+      else {
+        el.cell = { alliance: where.cell, side: this.hives[where.cell].upCell };
+        if (landingSpeedMs > 0) this.landed(where.cell, kind, landingSpeedMs);
+      }
+    }
+  }
+
+  /** Test support: takes everything out of an alliance's raised cell (e.g. the NECTAR it starts with). */
+  testEmptyCell(a: Alliance): void {
+    for (const e of this.elements.values()) if (e.state === "cell" && e.cell?.alliance === a && e.cell.side === this.hives[a].upCell) {
+      e.state = "out";
+      e.cell = null;
     }
   }
 
@@ -1026,18 +1040,33 @@ export class Simulation implements Host {
       const el = this.newElement("pollen", "cell");
       el.cell = { alliance: this.alliance, side: hv.upCell };
       this.event(t, "partner_score", { alliance: this.alliance, cell: hv.upCell, volley: k });
+      this.landed(this.alliance, "pollen", SHOT_SPEED_MS);
     });
+  }
+
+  private get tipModel(): TipModel {
+    return { holdKg: this.scenario.tipMassKg, kickKg: this.scenario.tipKickKg ?? 0 };
+  }
+
+  private startTip(a: Alliance, t: number): void {
+    const hv = this.hives[a];
+    const newUp: CellSide = hv.upCell === "audience" ? "far" : "audience";
+    hv.tipping = { start: t, from: hv.tilt, to: restTilt(newUp), newUp };
+    this.event(t, "tip_start", { alliance: a });
+  }
+
+  /** A ball just landed in an alliance's raised cell at this speed: its landing can knock the HIVE over. */
+  private landed(a: Alliance, kind: ElementKind, speedMs: number): void {
+    const hv = this.hives[a];
+    if (hv.tipping) return;
+    if (tips(this.tipModel, this.cellMass(a, hv.upCell), { massKg: ELEMENT[kind].massKg, speedMs })) this.startTip(a, this.tPhys);
   }
 
   private stepHives(t: number): void {
     for (const a of ["red", "blue"] as Alliance[]) {
       const hv = this.hives[a];
       if (!hv.tipping) {
-        if (this.cellMass(a, hv.upCell) >= this.scenario.tipMassKg) {
-          const newUp: CellSide = hv.upCell === "audience" ? "far" : "audience";
-          hv.tipping = { start: t, from: hv.tilt, to: restTilt(newUp), newUp };
-          this.event(t, "tip_start", { alliance: a });
-        }
+        if (tips(this.tipModel, this.cellMass(a, hv.upCell))) this.startTip(a, t);
         continue;
       }
       const k = Math.min(1, (t - hv.tipping.start) / HIVE.tipDurationS);

@@ -44,8 +44,10 @@ export interface Scenario {
     /** Faithful camera: sensor read noise, luminance units 0..255 (default 2). */
     pixelNoise?: number;
   };
-  /** Cell tip threshold (kg). */
+  /** Load a cell holds when balls are set in gently; it tips at this or more (kg). See src/field/tip.ts. */
   tipMassKg: number;
+  /** Extra load a POLLEN landing at 2 m/s adds as it lands (kg); scales with the ball's energy. */
+  tipKickKg: number;
   /** Which cells start raised. */
   hiveUp: Record<Alliance, CellSide>;
   /** Pinpoint pod scale errors (fraction). */
@@ -74,6 +76,7 @@ export function defaultScenario(start: StartPose, seed = 1): Scenario {
     intakeSuccessScale: 1,
     camera: { rangeNoise: 0.01, angleNoiseDeg: 0.5, dropout: 0.05, extraLatencyS: 0 },
     tipMassKg: HIVE.tipMassKg,
+    tipKickKg: HIVE.tipKickKg,
     hiveUp: { red: "audience", blue: "far" },
     odometryScaleError: { x: 0, y: 0 },
     imuDriftDegPerMin: 0.3,
@@ -82,8 +85,10 @@ export function defaultScenario(start: StartPose, seed = 1): Scenario {
 
 /**
  * A HIVE tip threshold as field staff calibrate it (setup guide: "tips at 8 POLLEN or 3 NECTAR +
- * 3 POLLEN"): either a mass in kg ("0.195") or the smallest load that tips a cell, as counts
- * ("8 pollen", "3 nectar + 3 pollen"). A count gives a threshold just below that load's mass.
+ * 3 POLLEN"): the load a cell holds when balls are set in gently, either a mass in kg ("0.195")
+ * or the smallest load set in gently that tips it, as counts ("8 pollen", "3 nectar + 3 pollen").
+ * A count gives a threshold just below that load's mass. A landing ball can tip a lighter load
+ * (Scenario.tipKickKg).
  */
 export function parseTipThreshold(s: string): number {
   const t = s.trim().toLowerCase();

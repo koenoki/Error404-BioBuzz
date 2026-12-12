@@ -32,6 +32,11 @@
  *   bun sim camera-check [--resolution 640x480] [--decimation 2]
  *                                        fast vs faithful camera agreement and detector accuracy
  *
+ * HIVE:
+ *   bun sim hive-check [--tip kg|"8 pollen"] [--kick kg] [--toss m/s] [--shot m/s]
+ *                                        FIRST's field check (and the team's data) on a HIVE tip model
+ *
+ * --tip / --kick (sim run) set the HIVE: the load it holds set in gently, and what a landing adds.
  * --partner adds alliance-partner POLLEN into our HIVE: COUNT@SECONDS volleys, e.g. 4@3,2@15.
  * --robot takes a config path or a name under configs/robots (starter-bot, starter-bot.fitted).
  * <OpMode> is a class name (AutonomousUseThisCode), a fully qualified name, or a path to a .java file.
@@ -101,11 +106,12 @@ async function cmdRun(args: string[]): Promise<void> {
       dt: { type: "string" },
       "init-wait": { type: "string" },
       tip: { type: "string" },
+      kick: { type: "string" },
       partner: { type: "string" },
       camera: { type: "string", default: "fast" },
     },
   });
-  if (!positionals[0]) die('usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--tip "8 pollen"|kg] [--partner 4@3,2@15] [--camera fast|faithful] [--out file] [--json]');
+  if (!positionals[0]) die('usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--tip "8 pollen"|kg] [--kick kg] [--partner 4@3,2@15] [--camera fast|faithful] [--out file] [--json]');
   if (values.camera !== "fast" && values.camera !== "faithful") die("--camera is fast or faithful");
   const { fqn, roots } = resolveOpMode(positionals[0]);
   const robot = loadRobotConfig(robotPath(values.robot));
@@ -120,6 +126,15 @@ async function cmdRun(args: string[]): Promise<void> {
     } catch (e) {
       die((e as Error).message);
     }
+  }
+  if (values.kick !== undefined) {
+    scenario.tipKickKg = Number(values.kick);
+    if (!(scenario.tipKickKg >= 0)) die("--kick is the extra load (kg) a POLLEN landing at 2 m/s adds, e.g. 0.002");
+  }
+  if (values.tip || values.kick !== undefined) {
+    const { describeTipChecks } = await import("./cli/hive-check.ts");
+    const c = describeTipChecks({ holdKg: scenario.tipMassKg, kickKg: scenario.tipKickKg });
+    if (!c.pass) console.warn(`warning: this HIVE fails the tip checks (bun sim hive-check):\n${c.text}`);
   }
   if (values.partner) {
     try {
@@ -210,6 +225,8 @@ async function main(): Promise<void> {
       return (await import("./cli/camera.ts")).cmdCameraCheck(rest);
     case "robot-from-photos":
       return (await import("./cli/photos.ts")).cmdRobotFromPhotos(rest);
+    case "hive-check":
+      return (await import("./cli/hive-check.ts")).cmdHiveCheck(rest);
     case "starts":
       for (const [k, v] of Object.entries(loadStarts())) console.log(`${k.padEnd(12)} ${v.description ?? ""}`);
       return;
