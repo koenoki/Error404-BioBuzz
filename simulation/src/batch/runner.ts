@@ -53,6 +53,8 @@ function failed(scenario: Scenario, error: string): MatchResult {
     violations: [],
     startViolations: [],
     maxHeld: 0,
+    heldAtAutoEnd: 0,
+    partnerScored: 0,
     final: { xIn: NaN, yIn: NaN, headingDeg: NaN },
     loopHz: 0,
     timeline: [],

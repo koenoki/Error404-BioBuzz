@@ -36,6 +36,11 @@ export interface Host {
   random(): number;
   /** Cost model, seconds. */
   readonly costs: CostModel;
+  /**
+   * The OpMode's INIT code is done and it waits for START in its own loop (opModeInInit(),
+   * isStarted()): the drive team presses START a scenario-dependent time later. Idempotent.
+   */
+  markInitDone?(): void;
   /** Counts main-loop iterations (loop-rate metric): opModeIsActive() calls, or loop() calls. */
   noteLoop?(): void;
   /** Robot file system (java.io): files the OpMode wrote, by absolute path. */

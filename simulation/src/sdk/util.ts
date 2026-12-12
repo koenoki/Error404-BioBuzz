@@ -361,14 +361,18 @@ export class Pose2D {
     private readonly angleUnit: AngleUnit,
     private readonly heading: number,
   ) {}
-  getX(u: DistanceUnit): number {
-    return u.fromUnit(this.unit, this.x);
+  // The SDK devices (GoBildaPinpointDriver.setPosition) ask in their own unit stand-ins (toMm/fromMm,
+  // name()), which hardware.ts uses to avoid importing this file.
+  getX(u: DistanceUnit | { fromMm(v: number): number }): number {
+    return u instanceof DistanceUnit ? u.fromUnit(this.unit, this.x) : u.fromMm(this.unit.toMm(this.x));
   }
-  getY(u: DistanceUnit): number {
-    return u.fromUnit(this.unit, this.y);
+  getY(u: DistanceUnit | { fromMm(v: number): number }): number {
+    return u instanceof DistanceUnit ? u.fromUnit(this.unit, this.y) : u.fromMm(this.unit.toMm(this.y));
   }
-  getHeading(u: AngleUnit): number {
-    return u.fromUnit(this.angleUnit, this.heading);
+  getHeading(u: AngleUnit | { name(): string }): number {
+    if (u instanceof AngleUnit) return u.fromUnit(this.angleUnit, this.heading);
+    const rad = this.angleUnit.toRadians(this.heading);
+    return u.name() === "DEGREES" ? (rad * 180) / Math.PI : rad;
   }
   toString(): string {
     return format("(%.3f %.3f)%s  %.3f%s", this.x, this.y, this.unit.name(), this.heading, this.angleUnit.name());

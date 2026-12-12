@@ -33,6 +33,11 @@ export interface ScenarioSetSpec {
   tipMassKg?: Range;
   odometryScaleError?: Sigma<"x" | "y">;
   imuDriftDegPerMin?: Range;
+  /**
+   * Alliance partner volleys into our HIVE: each is drawn independently; `pollen` is an integer
+   * range (inclusive) and `prob` the chance the volley happens at all (default 1).
+   */
+  partner?: { atS: Range; pollen: Range; prob?: number }[];
 }
 
 export interface ScenarioSet {
@@ -120,8 +125,21 @@ export function sampleScenarios(set: ScenarioSet, opmodeStart: string, motorName
       tipMassKg: u("tip", spec.tipMassKg, base.tipMassKg),
       odometryScaleError: { x: g("ox", odo?.x), y: g("oy", odo?.y) },
       imuDriftDegPerMin: u("imu", spec.imuDriftDegPerMin, base.imuDriftDegPerMin),
+      ...(spec.partner ? { partner: samplePartner(spec.partner, root) } : {}),
     });
     (out[out.length - 1] as Scenario & { startName?: string }).startName = startName;
   }
+  return out;
+}
+
+function samplePartner(spec: NonNullable<ScenarioSetSpec["partner"]>, root: Rng): NonNullable<Scenario["partner"]> {
+  const out: NonNullable<Scenario["partner"]> = [];
+  spec.forEach((v, k) => {
+    const r = root.fork(`partner${k}`);
+    const happens = r.next() < (v.prob ?? 1);
+    const atS = r.uniform(v.atS[0], v.atS[1]);
+    const pollen = Math.floor(r.uniform(v.pollen[0], v.pollen[1] + 1 - 1e-9));
+    if (happens && pollen > 0) out.push({ atS: Math.round(atS * 100) / 100, pollen });
+  });
   return out;
 }

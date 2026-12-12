@@ -63,11 +63,15 @@ export abstract class LinearOpMode extends OpMode {
   }
   opModeInInit(): boolean {
     const h = host();
+    // an init loop means INIT is done: START comes when the drive team presses it
+    h.markInitDone?.();
     h.charge(h.costs.check);
     return !h.started && !h.stopRequested;
   }
   isStarted(): boolean {
-    return host().started;
+    const h = host();
+    h.markInitDone?.();
+    return h.started;
   }
   isStopRequested(): boolean {
     const h = host();

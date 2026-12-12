@@ -32,6 +32,7 @@
  *   bun sim camera-check [--resolution 640x480] [--decimation 2]
  *                                        fast vs faithful camera agreement and detector accuracy
  *
+ * --partner adds alliance-partner POLLEN into our HIVE: COUNT@SECONDS volleys, e.g. 4@3,2@15.
  * --robot takes a config path or a name under configs/robots (starter-bot, starter-bot.fitted).
  * <OpMode> is a class name (AutonomousUseThisCode), a fully qualified name, or a path to a .java file.
  */
@@ -41,7 +42,7 @@ import { basename, join, relative, resolve } from "node:path";
 import { compileOpMode, runMatch, SIM_ROOT, TEAMCODE_ROOT, TranslationFailed } from "./sim/run.ts";
 import { translate } from "./translator/translate.ts";
 import { loadRobotConfig } from "./robot/config.ts";
-import { defaultScenario, parseTipThreshold } from "./sim/scenario.ts";
+import { defaultScenario, parsePartner, parseTipThreshold } from "./sim/scenario.ts";
 import { defaultStartFor, loadStarts, resolveStart } from "./sim/starts.ts";
 import { slug, writeReplay } from "./replay/io.ts";
 import { robotPath } from "./cli/sysid.ts";
@@ -100,10 +101,11 @@ async function cmdRun(args: string[]): Promise<void> {
       dt: { type: "string" },
       "init-wait": { type: "string" },
       tip: { type: "string" },
+      partner: { type: "string" },
       camera: { type: "string", default: "fast" },
     },
   });
-  if (!positionals[0]) die('usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--tip "8 pollen"|kg] [--camera fast|faithful] [--out file] [--json]');
+  if (!positionals[0]) die('usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--tip "8 pollen"|kg] [--partner 4@3,2@15] [--camera fast|faithful] [--out file] [--json]');
   if (values.camera !== "fast" && values.camera !== "faithful") die("--camera is fast or faithful");
   const { fqn, roots } = resolveOpMode(positionals[0]);
   const robot = loadRobotConfig(robotPath(values.robot));
@@ -115,6 +117,13 @@ async function cmdRun(args: string[]): Promise<void> {
   if (values.tip) {
     try {
       scenario.tipMassKg = parseTipThreshold(values.tip);
+    } catch (e) {
+      die((e as Error).message);
+    }
+  }
+  if (values.partner) {
+    try {
+      scenario.partner = parsePartner(values.partner);
     } catch (e) {
       die((e as Error).message);
     }

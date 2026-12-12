@@ -1,0 +1,11 @@
+# The starter bot with the sensors the vision autonomous uses (SimHiveGardenVisionAuto):
+# - "Webcam 1" (already on starter-bot): front, 9 in up, tilted 35 deg up at the CELL undersides.
+# - a goBILDA Pinpoint odometry computer with two pods, so the robot knows where it is on the
+#   field (the CELL AprilTags move when the HIVE tips, so they cannot be used to localize).
+# Pod offsets are estimates until the pods are mounted and measured (goBILDA Pinpoint docs):
+# xPodOffsetIn = sideways offset of the forward-reading pod (left +), yPodOffsetIn = forward
+# offset of the strafe-reading pod (forward +).
+extends: starter-bot.yaml
+name: starter-bot-vision
+description: starter bot + webcam + goBILDA Pinpoint odometry (estimates)
+pinpoint: { name: pinpoint, hub: control, port: 1, xPodOffsetIn: -3.0, yPodOffsetIn: -6.5 }
