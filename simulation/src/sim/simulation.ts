@@ -99,6 +99,10 @@ export interface MatchResult {
   violations: string[];
   startViolations: string[];
   maxHeld: number;
+  /** Scoring elements the robot holds when AUTO ends (carried into TELEOP). */
+  heldAtAutoEnd: number;
+  /** Partner POLLEN that went into our CELL (Scenario.partner). */
+  partnerScored: number;
   /** Final robot pose (in, deg). */
   final: { xIn: number; yIn: number; headingDeg: number };
   loopHz: number;
@@ -206,7 +210,7 @@ export class Simulation implements Host {
   private hiveTilt: Replay["hiveTilt"] = { red: { t: [], v: [] }, blue: { t: [], v: [] } };
   private scoreSamples: Replay["score"] = [];
   private nextSample = -Infinity;
-  private autoSnapshot: { leave: boolean; park: boolean } | null = null;
+  private autoSnapshot: { leave: boolean; park: boolean; held: number } | null = null;
   private shotsFired = 0;
   private shotsInCell = 0;
   private dropped = 0;
@@ -593,7 +597,7 @@ export class Simulation implements Host {
     if (matchT >= this.autoS && !this.autoSnapshot) {
       this.autoSnapshot = this.assessAuto();
       this.stopActuators();
-      this.event(t, "auto_end", { leave: this.autoSnapshot.leave, park: this.autoSnapshot.park });
+      this.event(t, "auto_end", { leave: this.autoSnapshot.leave, park: this.autoSnapshot.park, held: this.autoSnapshot.held });
     }
     const afterAuto = matchT >= this.autoS;
     if (afterAuto) this.stopActuators();
@@ -631,6 +635,7 @@ export class Simulation implements Host {
     if (Number.isFinite(this.tStart) && matchT >= 0 && !afterAuto) this.stepMechanisms(h);
     this.stepProjectiles(h);
     if (!this.open) {
+      if (Number.isFinite(this.tStart) && matchT >= 0) this.stepPartner(t, matchT);
       this.stepHives(t);
       this.stepRules(t, matchT);
     }
@@ -1002,6 +1007,28 @@ export class Simulation implements Host {
     return kg;
   }
 
+  /** POLLEN of the partner's volleys delivered so far (one counter per volley). */
+  private partnerDelivered: number[] = [];
+
+  /** Alliance partner scoring into our HIVE (Scenario.partner): one POLLEN every 0.3 s per volley. */
+  private stepPartner(t: number, matchT: number): void {
+    const volleys = this.scenario.partner;
+    if (!volleys?.length) return;
+    const hv = this.hives[this.alliance];
+    volleys.forEach((v, k) => {
+      const done = this.partnerDelivered[k] ?? 0;
+      if (done >= v.pollen || matchT < v.atS + done * 0.3) return;
+      this.partnerDelivered[k] = done + 1;
+      if (hv.tipping) {
+        this.event(t, "partner_miss", { alliance: this.alliance, volley: k });
+        return;
+      }
+      const el = this.newElement("pollen", "cell");
+      el.cell = { alliance: this.alliance, side: hv.upCell };
+      this.event(t, "partner_score", { alliance: this.alliance, cell: hv.upCell, volley: k });
+    });
+  }
+
   private stepHives(t: number): void {
     for (const a of ["red", "blue"] as Alliance[]) {
       const hv = this.hives[a];
@@ -1051,11 +1078,11 @@ export class Simulation implements Host {
     return fp.some((q) => Math.abs(q.x) >= FIELD.halfIn - tol || Math.abs(q.y) >= FIELD.halfIn - tol);
   }
 
-  private assessAuto(): { leave: boolean; park: boolean } {
+  private assessAuto(): { leave: boolean; park: boolean; held: number } {
     const p = this.robotBody.translation();
     const h = yawOf(this.robotBody.rotation());
     const fp = robotFootprint(this.robot, p.x / 0.0254, p.y / 0.0254, h);
-    return { leave: !this.touchingWall(), park: polyOverlapsRect(fp, ZONES.loading[this.alliance]) };
+    return { leave: !this.touchingWall(), park: polyOverlapsRect(fp, ZONES.loading[this.alliance]), held: this.heldCount() };
   }
 
   private stepRules(t: number, matchT: number): void {
@@ -1170,7 +1197,7 @@ export class Simulation implements Host {
   // =============================================================================== results
 
   result(): MatchResult {
-    const snap = this.autoSnapshot ?? { leave: false, park: false };
+    const snap = this.autoSnapshot ?? { leave: false, park: false, held: this.heldCount() };
     const hv = this.hives[this.alliance];
     const tips = hv.tips.filter((t) => this.mt(t) <= END_S);
     const p = this.robotBody.translation();
@@ -1197,9 +1224,11 @@ export class Simulation implements Host {
       violations: [...this.violations],
       startViolations: [...this.startViolations],
       maxHeld: this.maxHeld,
+      heldAtAutoEnd: snap.held,
+      partnerScored: this.events.filter((e) => e.type === "partner_score").length,
       final: { xIn: round3(p.x / 0.0254), yIn: round3(p.y / 0.0254), headingDeg: round3((h * 180) / Math.PI) },
       loopHz: runFor > 0.1 ? round3(this.loopCount / runFor) : 0,
-      timeline: this.events.filter((e) => ["shot", "cell", "tip", "auto_end", "crash", "opmode_end", "crossed_center", "hive_contact", "intake", "drop"].includes(e.type)).map((e) => ({ t: round3(e.t), type: e.type })),
+      timeline: this.events.filter((e) => ["shot", "cell", "tip", "auto_end", "crash", "opmode_end", "crossed_center", "hive_contact", "intake", "drop", "partner_score", "partner_miss", "tip_start"].includes(e.type)).map((e) => ({ t: round3(e.t), type: e.type })),
       ...(this.cameraStats.frames
         ? { camera: { mode: this.opts.camera, ...this.cameraStats, renderMs: Math.round(this.cameraStats.renderMs) } }
         : {}),

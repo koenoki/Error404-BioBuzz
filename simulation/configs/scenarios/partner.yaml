@@ -1,0 +1,40 @@
+# Training scenarios with an alliance partner scoring into our HIVE (for the vision autonomous,
+# which watches the HIVE for a TIP). Otherwise the same as train.yaml, with a different seed.
+# Every value is sampled per scenario from its range ([lo, hi] = uniform; a number under "sigma" = Gaussian 1 sigma).
+# Ranges are estimates until real-robot data narrows them (doc/simulation/CALIBRATION.md).
+name: partner
+seed: 31000
+count: 48
+# "opmode" = the OpMode's default start (configs/opmodes.yaml); "mirror" = the same start for the
+# other alliance. Named starts from configs/starts.yaml can be listed too.
+starts: [opmode, mirror]
+startError: { sigma: { xIn: 0.5, yIn: 0.75, headingDeg: 1.5 } }
+initWaitS: [0.3, 4.0]
+batteryV: [12.4, 13.6]
+frictionScale: [0.85, 1.15]
+motorVariation: { sigma: { torqueScale: 0.04, speedScale: 0.03 } }
+# pollen from the HIVE start: 60-80% of shots score over this range (team: "60 to 80%")
+launcherSpreadScale: [0.8, 1.2]
+launcherEfficiencyScale: [0.97, 1.03]
+intakeSuccessScale: [0.85, 1.05]
+camera:
+  rangeNoise: [0.005, 0.02]
+  angleNoiseDeg: [0.3, 1.0]
+  dropout: [0.02, 0.12]
+  extraLatencyS: [0.0, 0.04]
+  # faithful camera only (bun sim validate): brightness and sensor read noise
+  lightingGain: [0.7, 1.3]
+  pixelNoise: [1, 4]
+# HIVE tip threshold, kg: the team sees tips from 8 POLLEN (0.199) to 4 NECTAR + 3 POLLEN (0.240)
+tipMassKg: [0.199, 0.24]
+odometryScaleError: { sigma: { x: 0.01, y: 0.01 } }
+imuDriftDegPerMin: [0.0, 1.0]
+# Alliance partner scoring POLLEN into our HIVE (the partner robot is not simulated: its POLLEN
+# go into our raised CELL, one every 0.3 s). The raised CELL starts with 3 NECTAR, so 4 to 5 more
+# POLLEN tip it: our first 4-POLLEN volley tips it alone only when nearly all go in, and the
+# partner's POLLEN make a TIP right after our first volley (what the vision autonomous watches for)
+# much likelier. Volleys: its preload early, sometimes a quick second load, sometimes a late one.
+partner:
+  - { prob: 0.75, pollen: [2, 4], atS: [1.5, 6.0] }
+  - { prob: 0.5, pollen: [2, 4], atS: [6.0, 12.0] }
+  - { prob: 0.4, pollen: [1, 4], atS: [16.0, 24.0] }

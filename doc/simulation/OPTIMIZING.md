@@ -198,3 +198,46 @@ vs 4.4 ± 0.8, a paired gain of +10.8 ± 1.3, better in 62 of 64, PASS. It was e
 scores at least as well.
 The shot rate is still below the baseline's 70 %; why has not been looked into yet.
 
+
+## Camera and Pinpoint: seeing the TIP (12 December 2026)
+
+Goal: HGSTeamFire with a webcam and a Pinpoint. After the first volley, look at the HIVE. If it has
+tipped, collect the GARDEN POLLEN and park with them (they carry into TELEOP); if not, come back and
+shoot them. How the camera decides is in [VISION-TIP.md](VISION-TIP.md). Robot:
+`starter-bot-vision`; both variants below ran on it.
+
+The raised CELL starts with 3 NECTAR, so 4 to 5 POLLEN tip it. Our first volley tipped it alone in
+4 of the 48 training matches. The `partner` set adds an alliance partner scoring into our HIVE: there
+it tipped after our first volley in 21 of 48.
+
+| Variant | Change | Train mean | TIP | Partner mean | Held at AUTO end (partner) |
+|---|---|---|---|---|---|
+| HGSTeamFire | (exported as SimHiveGardenAuto) | 19.7 | 58 % | 26.3 | 0.0 |
+| HGSVision, first try | tip check; `driveTo` steers by the Pinpoint | 18.4 | 52 % | 26.8 | 1.4 |
+| HGSVisionY575 … Y585 | GARDEN pass 1 to 2 in further from the wall | 13.8–16.8 | 29–44 % | | |
+| HGSVision (kept) | + 1 s at the GARDEN end with the intakes on | 19.3 | 56 % | 26.8 | 1.7 |
+
+The first try picked up fewer GARDEN POLLEN. The encoder-driven HGSTeamFire stays ~1.5 s at the
+GARDEN end by accident: pressed sideways against the wall, its encoder estimate never quite reaches
+the target, so the move runs to its time limit, and the intake catches the POLLEN meanwhile. The
+Pinpoint knows it has arrived and left after 0.3 s. An explicit dwell (`GARDEN_DWELL_MS`, 1.0 s;
+1.5 and 2.0 s score the same) restores the pickups (2.08 per match vs 2.1). Moving the pass away
+from the wall made it worse.
+
+Tip verdicts: every look in the 96 training and partner matches agreed with the HIVE (0 wrong).
+Three first looks came while the HIVE was still swinging and said "not tipped"; the second look
+caught all three.
+
+Held-out, HGSVision vs HGSTeamFire:
+- `partner-heldout`: 26.8 ± 0.6 vs 26.1 ± 0.7, paired +0.6 ± 0.4 (better in 2, worse in 0),
+  worst 10 % 16.6 vs 10.9, 1.1 POLLEN held at AUTO end vs 0.
+- `heldout` (no partner): 15.2 ± 1.2 vs 15.2 ± 1.2, paired +0.0 ± 0.8 (better in 3, worse in 3).
+
+Faithful camera (`bun sim validate HGSVision --set partner --n 8`): the same result as the fast
+camera in 8 of 8 matches (rendered frames through the AprilTag 3 decoder), PASS.
+
+The promotion rule counts AUTO points only, so it does not pass (the gain is the POLLEN kept for
+TELEOP, which AUTO points do not count). It scores the same as HGSTeamFire without a partner and a
+little better with one, makes no wrong tip calls, and finishes AUTO earlier when it parks with
+POLLEN (21.9 s vs 26.9 s on the partner set). It was written to TeamCode by hand as
+`SimHiveGardenVisionAuto`, not through `bun sim export`, which requires that rule.

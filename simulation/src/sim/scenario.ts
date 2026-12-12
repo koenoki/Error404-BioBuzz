@@ -51,6 +51,12 @@ export interface Scenario {
   /** Pinpoint pod scale errors (fraction). */
   odometryScaleError: { x: number; y: number };
   imuDriftDegPerMin: number;
+  /**
+   * Our alliance partner's scoring into our HIVE (not simulated as a robot): each volley puts
+   * `pollen` POLLEN into whichever of our CELLs is raised at `atS` (match seconds), one every
+   * 0.3 s, as if launched in. POLLEN arriving while the HIVE tips misses. Empty = no partner.
+   */
+  partner?: { atS: number; pollen: number }[];
 }
 
 export function defaultScenario(start: StartPose, seed = 1): Scenario {
@@ -95,4 +101,13 @@ export function parseTipThreshold(s: string): number {
   }
   if (kg <= 0) throw new Error(`tip threshold "${s}" is empty`);
   return kg - 0.001; // the load that tips it must reach the threshold
+}
+
+/** Partner volleys as COUNT@SECONDS, comma-separated: "4@3,2@15" = 4 POLLEN from 3 s, 2 from 15 s. */
+export function parsePartner(s: string): NonNullable<Scenario["partner"]> {
+  return s.split(",").map((part) => {
+    const m = /^\s*(\d+)\s*@\s*([0-9.]+)\s*$/.exec(part);
+    if (!m) throw new Error(`--partner "${s}": expected COUNT@SECONDS volleys like 4@3,2@15`);
+    return { pollen: Number(m[1]), atS: Number(m[2]) };
+  });
 }

@@ -119,7 +119,7 @@ async function batchOf(db: ResultsDb, v: Variant, o: RunOpts): Promise<{ batch: 
 }
 
 function summaryLine(s: Summary): string {
-  return `mean ${f1(s.mean)} ± ${f1(s.se)}  worst10% ${f1(s.worst10)}  min ${s.min}  max ${s.max}  TIP ${pct(s.tipRate)}  PARK ${pct(s.parkRate)}  LEAVE ${pct(s.leaveRate)}  crash ${pct(s.crashRate)}  viol ${pct(s.violationRate)}  cross ${pct(s.crossRate)}${s.simErrors ? `  SIM ERRORS ${s.simErrors}` : ""}`;
+  return `mean ${f1(s.mean)} ± ${f1(s.se)}  worst10% ${f1(s.worst10)}  min ${s.min}  max ${s.max}  TIP ${pct(s.tipRate)}  PARK ${pct(s.parkRate)}  LEAVE ${pct(s.leaveRate)}  held ${f1(s.meanHeldAtEnd ?? 0)}  crash ${pct(s.crashRate)}  viol ${pct(s.violationRate)}  cross ${pct(s.crossRate)}${s.simErrors ? `  SIM ERRORS ${s.simErrors}` : ""}`;
 }
 
 function pointsBy(db: ResultsDb, batchId: number): Map<string, number> {

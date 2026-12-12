@@ -27,6 +27,8 @@ export interface Summary {
   crossRate: number;
   meanCollisions: number;
   meanHiveContacts: number;
+  /** Elements still in the robot when AUTO ends (carried into TELEOP). */
+  meanHeldAtEnd: number;
 }
 
 export function summarize(results: MatchResult[]): Summary {
@@ -57,6 +59,7 @@ export function summarize(results: MatchResult[]): Summary {
     crossRate: rate((r) => r.crossedCenter),
     meanCollisions: avg((r) => r.collisions),
     meanHiveContacts: avg((r) => r.hiveContacts),
+    meanHeldAtEnd: avg((r) => r.heldAtAutoEnd ?? 0),
   };
 }
 
