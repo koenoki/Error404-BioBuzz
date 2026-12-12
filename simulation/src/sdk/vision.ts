@@ -260,6 +260,7 @@ export class AprilTagProcessor extends VisionProcessor {
   }
   attach(port: CameraPort): void {
     this.port = port;
+    if (this.decimation !== undefined) port.decimation = this.decimation;
   }
   getDetections(): ArrayList<AprilTagDetection> {
     host().charge(0.0001);
@@ -273,7 +274,12 @@ export class AprilTagProcessor extends VisionProcessor {
     this.port.consumedSeq = this.port.frameSeq;
     return this.convert(this.port.detections);
   }
-  setDecimation(_d: number): void {}
+  setDecimation(d: number): void {
+    // takes effect on the next frame, as on the robot; only the faithful camera uses it
+    this.decimation = d;
+    if (this.port) this.port.decimation = d;
+  }
+  private decimation: number | undefined;
   setPoseSolver(_s: unknown): void {}
   getPerTagAvgPoseSolveTime(): number {
     return 2;

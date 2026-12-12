@@ -66,8 +66,8 @@ cameras:
     fps: 30
     latencyMs: 70
     maxRangeIn: 120
-    maxViewAngleDeg: 70
-    minTagPx: 12
+    maxViewAngleDeg: 85   # hard limit; the decode curve (src/sensors/camera.ts) falls off from ~50 deg
+    minTagPx: 10.5        # shortest tag side (px) where half decode at decimation 1 (bun sim camera-check)
 
 capacity: 4
 

@@ -90,10 +90,16 @@ export interface CameraConfig {
   maxRangeIn: number;
   /** Tags viewed more obliquely than this are not decoded. */
   maxViewAngleDeg: number;
-  /** Minimum tag size in pixels to decode. */
+  /**
+   * Fast camera: shortest projected tag side (px) at which half the tags decode with decimation 1;
+   * the threshold scales with the decimation the code sets (FTC default 2). About 10.5 for 36h11
+   * (measured with `bun sim camera-check`).
+   */
   minTagPx: number;
   /** Exposure time (ms): image smear while turning or driving makes tags fail to decode. Default 10. */
   exposureMs?: number;
+  /** Lens distortion (OpenCV Brown-Conrady, from teamwebcamcalibrations.xml); used by the faithful camera. */
+  distortion?: { k1: number; k2: number; p1: number; p2: number; k3: number };
 }
 
 export interface PinpointConfig extends DeviceRef {
@@ -154,8 +160,22 @@ export interface RobotConfig {
   intake?: IntakeConfig;
   /** Elements the robot can hold in total. */
   capacity: number;
+  /**
+   * Shape from photos (`sim robot-from-photos`), instead of the lengthIn x widthIn x heightIn box.
+   * Inches, robot frame (+x forward, +y left, +z up from the floor, origin at the footprint centre).
+   */
+  shape?: RobotShape;
   /** Visual model for viewers (2D/3D); optional. */
   visual?: { color?: string; parts?: { name: string; xIn: number; yIn: number; zIn: number; lIn: number; wIn: number; hIn: number; color?: string }[] };
+}
+
+export interface RobotShape {
+  /** Convex outline seen from above: rules checks (zones, contact) and viewers. */
+  footprintIn: [number, number][];
+  /** Stacked convex prisms: the physics collider. */
+  prisms: { zLoIn: number; zHiIn: number; polyIn: [number, number][] }[];
+  /** Visual mesh (OBJ, inches), relative to the config that names it. */
+  meshObj?: string;
 }
 
 export function loadRobotConfig(path: string): RobotConfig {
@@ -228,6 +248,16 @@ export function validateRobot(r: RobotConfig, where = "robot config"): void {
   }
   for (const m of r.intake?.motors ?? []) need(names.has(m.name), `intake motor "${m.name}" must be listed under motors`);
   need(r.capacity >= 0, "capacity is required");
+  if (r.shape) {
+    const s = r.shape;
+    const inBox = ([x, y]: [number, number]) => Math.abs(x) <= r.lengthIn / 2 + 0.01 && Math.abs(y) <= r.widthIn / 2 + 0.01;
+    need(Array.isArray(s.footprintIn) && s.footprintIn.length >= 3 && s.footprintIn.every(inBox), "shape.footprintIn: at least 3 [x, y] points within lengthIn x widthIn");
+    need(Array.isArray(s.prisms) && s.prisms.length > 0, "shape.prisms: at least one prism");
+    for (const p of s.prisms) {
+      need(p.zHiIn > p.zLoIn && p.zLoIn >= 0 && p.zHiIn <= r.heightIn + 0.01, `shape.prisms: zLoIn < zHiIn within 0..heightIn (got ${p.zLoIn}..${p.zHiIn})`);
+      need(Array.isArray(p.polyIn) && p.polyIn.length >= 3 && p.polyIn.every(inBox), "shape.prisms: polyIn needs at least 3 [x, y] points within lengthIn x widthIn");
+    }
+  }
 }
 
 /** Wheel contact positions (m) in the robot frame. */

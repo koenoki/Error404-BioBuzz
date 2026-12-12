@@ -11,14 +11,16 @@ import { Battery, MotorUnit, motorSpec } from "../physics/motor.ts";
 import type { MecanumDrive, WheelState } from "../physics/drivetrain.ts";
 import { buildDrive, motorScales, yawInertiaOf } from "../physics/robot-model.ts";
 import type { RobotConfig, CameraConfig } from "../robot/config.ts";
-import { encoderPosition, newHub, newMotorPort, newServoPort, type CameraPort, type DevicePort, type Hub, type ImuPort, type MotorPort, type PinpointPort, type ServoPort } from "../sdk/ports.ts";
+import { encoderPosition, newHub, newMotorPort, newServoPort, type CameraDetection, type CameraPort, type DevicePort, type Hub, type ImuPort, type MotorPort, type PinpointPort, type ServoPort } from "../sdk/ports.ts";
 import { OpModeStopped, VirtualFiles, type CostModel, type Host, type TelemetryFrame } from "../sdk/host.ts";
 import { Launcher, stepServo } from "../mechanisms/launcher.ts";
 import { makeProjectile, stepProjectile, type Projectile } from "../mechanisms/projectile.ts";
 import { cellBox, cellFrame, crossesOpening, hivePivot, pointInBox, restTilt, segmentHitsBox, type CellFrame } from "../field/hive.ts";
 import { ELEMENT, FIELD, FLOWER, HIVE, POINTS, ROBOT_RULES, ZONES, flowerAxis, m, type Alliance, type CellSide, type ElementKind } from "../field/spec.ts";
-import { footprint, polyOverlapsRect, quatYaw, sub, wrapAngle, type V3 } from "../field/geometry.ts";
-import { cameraPose, detectTags, type CameraNoise, type LineBlocked } from "../sensors/camera.ts";
+import { footprint, placeOutline, polyOverlapsRect, quatYaw, sub, wrapAngle, type V3 } from "../field/geometry.ts";
+import { anyTagInView, cameraPose, detectTags, type CameraNoise, type LineBlocked } from "../sensors/camera.ts";
+import { FaithfulCamera } from "../vision/faithful.ts";
+import { encodeGrayPng } from "../vision/png.ts";
 import { Rng } from "./rng.ts";
 import type { Scenario } from "./scenario.ts";
 import type { Replay, ReplayEvent, SceneObject, ShotRecord, Track } from "../replay/format.ts";
@@ -45,6 +47,13 @@ export interface SimOptions {
   environment?: "match" | "open";
   /** Open environment: STOP is pressed this many seconds after START. */
   maxS?: number;
+  /**
+   * Camera fidelity (R-V3): "fast" (default) computes detections from geometry; "faithful" renders
+   * every frame and runs the real AprilTag detector on it (about 100x slower while tags are in view).
+   */
+  camera?: "fast" | "faithful";
+  /** Faithful mode: recorded frames per second in the replay (0 = none; default 5). */
+  recordFramesFps?: number;
 }
 
 type ElementState = "field" | "held" | "flight" | "cell" | "out" | "staged";
@@ -94,9 +103,26 @@ export interface MatchResult {
   final: { xIn: number; yIn: number; headingDeg: number };
   loopHz: number;
   timeline: { t: number; type: string }[];
+  /** Camera frames processed, frames with at least one tag, tag detections; faithful: frames rendered. */
+  camera?: {
+    mode: "fast" | "faithful";
+    frames: number;
+    withTags: number;
+    detections: number;
+    rendered: number;
+    renderMs: number;
+    /** Faithful mode: the fast model on the same frames. */
+    shadowFastWithTags: number;
+    shadowFastDetections: number;
+  };
 }
 
 const AUTO_S = ROBOT_RULES.autoSeconds;
+
+/** The robot's outline on the floor (inches) at (x, y) heading h: its shape's, or the box's. */
+export function robotFootprint(r: RobotConfig, x: number, y: number, h: number): { x: number; y: number }[] {
+  return r.shape ? placeOutline(x, y, h, r.shape.footprintIn) : footprint(x, y, h, r.lengthIn, r.widthIn);
+}
 const END_S = ROBOT_RULES.autoSeconds + ROBOT_RULES.transitionSeconds;
 
 export class Simulation implements Host {
@@ -129,7 +155,18 @@ export class Simulation implements Host {
   private servos: ServoPort[] = [];
   private imu: ImuPort | null = null;
   private pinpoint: { port: PinpointPort; est: { x: number; y: number; h: number }; prev: { x: number; y: number; h: number } } | null = null;
-  private cameras: { cfg: CameraConfig; port: CameraPort; nextFrame: number; pending: { publishAt: number; dets: any[]; t: number }[] }[] = [];
+  private cameras: {
+    cfg: CameraConfig;
+    port: CameraPort;
+    nextFrame: number;
+    pending: { publishAt: number; dets: any[]; t: number }[];
+    faithful: FaithfulCamera | null;
+    nextRecordedImage: number;
+  }[] = [];
+  /** Faithful-camera statistics: frames rendered, frames skipped (no tag could be in view). */
+  readonly cameraStats = { frames: 0, withTags: 0, detections: 0, rendered: 0, renderMs: 0, shadowFastWithTags: 0, shadowFastDetections: 0 };
+  /** Faithful mode: the fast model evaluated on the same frames (own random stream), for comparison. */
+  private rngShadow: Rng | null = null;
   private intake: { capturing: Map<number, number> } = { capturing: new Map() };
   private elements = new Map<number, Element>();
   private projectiles: Projectile[] = [];
@@ -201,6 +238,8 @@ export class Simulation implements Host {
       stopGraceS: opts.stopGraceS ?? 0.5,
       environment: opts.environment ?? "match",
       maxS: opts.maxS ?? 300,
+      camera: opts.camera ?? "fast",
+      recordFramesFps: opts.recordFramesFps ?? 5,
     });
     s.build();
     return s;
@@ -278,12 +317,13 @@ export class Simulation implements Host {
     for (const c of r.cameras ?? []) {
       const port: CameraPort = { kind: "camera", name: c.name, width: c.width, height: c.height, streaming: false, detections: [], frameSeq: 0, consumedSeq: 0, aprilTagEnabled: false, framePeriod: 1 / c.fps };
       this.ports.set(c.name, port);
-      this.cameras.push({ cfg: c, port, nextFrame: 0, pending: [] });
+      this.cameras.push({ cfg: c, port, nextFrame: 0, pending: [], faithful: null, nextRecordedImage: 0 });
     }
 
     // robot body at the start pose
     const start = this.startPose();
-    this.robotBody = this.physics.addRobot(start.x, start.y, start.h, L, W, m(r.heightIn), r.massKg, yawInertia);
+    const prisms = r.shape?.prisms.map((p) => ({ zLo: m(p.zLoIn), zHi: m(p.zHiIn), poly: p.polyIn.map(([x, y]) => [m(x), m(y)] as [number, number]) }));
+    this.robotBody = this.physics.addRobot(start.x, start.y, start.h, L, W, m(r.heightIn), r.massKg, yawInertia, prisms);
     if (this.imu) this.imu.yaw = 0; // the IMU's yaw is relative to its power-on orientation
 
     if (!this.open) {
@@ -311,7 +351,7 @@ export class Simulation implements Host {
     const r = this.robot;
     const y = s.yIn + e.yIn;
     const wallX = (h: number) => {
-      const fp = footprint(0, 0, h, r.lengthIn, r.widthIn);
+      const fp = robotFootprint(r, 0, 0, h);
       return this.alliance === "red" ? -FIELD.halfIn - Math.min(...fp.map((q) => q.x)) : FIELD.halfIn - Math.max(...fp.map((q) => q.x));
     };
     const headingAt = (x: number) => {
@@ -387,7 +427,7 @@ export class Simulation implements Host {
     const r = this.robot;
     const p = this.robotBody.translation();
     const h = yawOf(this.robotBody.rotation());
-    const fp = footprint(p.x / 0.0254, p.y / 0.0254, h, r.lengthIn, r.widthIn);
+    const fp = robotFootprint(r, p.x / 0.0254, p.y / 0.0254, h);
     const v: string[] = [];
     if (Math.max(r.lengthIn, r.widthIn, r.heightIn) > ROBOT_RULES.startCubeIn + 1e-9) v.push("G304.F: robot exceeds the 18 in starting cube");
     const own = this.alliance === "red" ? fp.every((q) => q.x <= 0) : fp.every((q) => q.x >= 0);
@@ -645,14 +685,42 @@ export class Simulation implements Host {
     if (now < cam.nextFrame) return;
     cam.nextFrame = now + port.framePeriod;
     const cp = cameraPose(cam.cfg, x, y, yaw);
-    const frames = (["red", "blue"] as Alliance[]).flatMap((a) => (["audience", "far"] as CellSide[]).map((sd) => cellFrame(a, sd, this.hives[a].tilt)));
+    const frames = this.cellFrames();
     const tags = frames.flatMap((f) => f.tags);
     const v = this.robotBody.linvel();
     const motion = { vx: v.x, vy: v.y, yawRate: this.robotBody.angvel().z };
-    const dets = detectTags(cam.cfg, port, cp, tags, this.camNoise, this.rngSensors, now, motion, this.lineBlocker(frames.map(cellBox)));
+    this.cameraStats.frames++;
+    let dets: CameraDetection[];
+    let image: string | undefined;
+    if (this.opts.camera === "faithful") {
+      this.rngShadow ??= this.rng.fork("shadow-fast");
+      const shadow = detectTags(cam.cfg, port, cp, tags, this.camNoise, this.rngShadow, now, motion, this.lineBlocker(frames.map(cellBox)), port.decimation ?? 2);
+      if (shadow.length) this.cameraStats.shadowFastWithTags++;
+      this.cameraStats.shadowFastDetections += shadow.length;
+      // render only when some tag could be in the picture (generous limits: the detector decides)
+      if (anyTagInView(cam.cfg, port.width, port.height, cp, tags)) {
+        cam.faithful ??= new FaithfulCamera(
+          { physics: this.physics, ownRobot: this.robotBody, elements: () => [...this.elements.values()].filter((e) => e.body), cells: () => this.cellFrames() },
+          cam.cfg,
+        );
+        const t0 = performance.now();
+        const f = cam.faithful.capture(port.width, port.height, x, y, yaw, motion, this.faithfulSensor(), now, port.decimation ?? 2);
+        this.cameraStats.renderMs += performance.now() - t0;
+        this.cameraStats.rendered++;
+        dets = f.dets;
+        const fps = this.opts.recordFramesFps ?? 5;
+        if (this.opts.record && fps > 0 && now >= cam.nextRecordedImage) {
+          cam.nextRecordedImage = now + 1 / fps;
+          image = Buffer.from(encodeGrayPng(halve(f.image, f.width, f.height), f.width >> 1, f.height >> 1)).toString("base64");
+        }
+      } else dets = [];
+    } else dets = detectTags(cam.cfg, port, cp, tags, this.camNoise, this.rngSensors, now, motion, this.lineBlocker(frames.map(cellBox)), port.decimation ?? 2);
+    if (dets.length) this.cameraStats.withTags++;
+    this.cameraStats.detections += dets.length;
     cam.pending.push({ publishAt: now + cam.cfg.latencyMs / 1000 + this.camNoise.extraLatency, dets, t: now });
     if (this.opts.record && this.camFrames.length < 5000)
       this.camFrames.push({
+        image,
         t: this.mt(now),
         cam: cam.cfg.name,
         pose: [cp.pos.x, cp.pos.y, cp.pos.z, cp.fwd.x, cp.fwd.y, cp.fwd.z],
@@ -663,28 +731,26 @@ export class Simulation implements Host {
       });
   }
 
+  /** The four CELLs at the HIVEs' current tilts. */
+  private cellFrames(): CellFrame[] {
+    return (["red", "blue"] as Alliance[]).flatMap((a) => (["audience", "far"] as CellSide[]).map((sd) => cellFrame(a, sd, this.hives[a].tilt)));
+  }
+
+  private faithfulSensorCache: { lightingGain: number; pixelNoise: number; gauss: () => number } | null = null;
+  private faithfulSensor() {
+    if (!this.faithfulSensorCache) {
+      const rng = this.rng.fork("camera-pixels");
+      this.faithfulSensorCache = { lightingGain: this.scenario.camera.lightingGain ?? 1, pixelNoise: this.scenario.camera.pixelNoise ?? 2, gauss: () => rng.gauss() };
+    }
+    return this.faithfulSensorCache;
+  }
+
   /**
    * Line-of-sight test for the camera: field structures and elements (Rapier colliders, not the
    * robot itself) and the HIVE cells (boxes; a tag's own cell does not hide it).
    */
   private lineBlocker(boxes: ReturnType<typeof cellBox>[]): LineBlocked {
-    const robot = this.robotBody;
-    return (from, to, tag) => {
-      const d = sub(to, from);
-      const len = Math.hypot(d.x, d.y, d.z);
-      if (len < 1e-6) return false;
-      const dir = { x: d.x / len, y: d.y / len, z: d.z / len };
-      const reach = len - 0.01; // stop short of the tag's own surface
-      const hit = this.physics.world.castRay(new RAPIER.Ray(from, dir), reach, true, undefined, undefined, undefined, robot);
-      if (hit) return true;
-      // a point just behind the tag face lies in the tag's own cell
-      const behind = { x: tag.center.x - tag.normal.x * 0.02, y: tag.center.y - tag.normal.y * 0.02, z: tag.center.z - tag.normal.z * 0.02 };
-      for (const b of boxes) {
-        if (pointInBox(behind, b)) continue;
-        if (segmentHitsBox(from, dir, reach, b)) return true;
-      }
-      return false;
-    };
+    return lineBlocker(this.physics, this.robotBody, boxes);
   }
 
   // =============================================================================== mechanisms
@@ -951,7 +1017,7 @@ export class Simulation implements Host {
   private touchingWall(): boolean {
     const p = this.robotBody.translation();
     const h = yawOf(this.robotBody.rotation());
-    const fp = footprint(p.x / 0.0254, p.y / 0.0254, h, this.robot.lengthIn, this.robot.widthIn);
+    const fp = robotFootprint(this.robot, p.x / 0.0254, p.y / 0.0254, h);
     const tol = 0.35; // in
     return fp.some((q) => Math.abs(q.x) >= FIELD.halfIn - tol || Math.abs(q.y) >= FIELD.halfIn - tol);
   }
@@ -959,7 +1025,7 @@ export class Simulation implements Host {
   private assessAuto(): { leave: boolean; park: boolean } {
     const p = this.robotBody.translation();
     const h = yawOf(this.robotBody.rotation());
-    const fp = footprint(p.x / 0.0254, p.y / 0.0254, h, this.robot.lengthIn, this.robot.widthIn);
+    const fp = robotFootprint(this.robot, p.x / 0.0254, p.y / 0.0254, h);
     return { leave: !this.touchingWall(), park: polyOverlapsRect(fp, ZONES.loading[this.alliance]) };
   }
 
@@ -975,7 +1041,7 @@ export class Simulation implements Host {
     if (!this.crossedCenter) {
       const p = this.robotBody.translation();
       const h = yawOf(this.robotBody.rotation());
-      const fp = footprint(p.x / 0.0254, p.y / 0.0254, h, this.robot.lengthIn, this.robot.widthIn);
+      const fp = robotFootprint(this.robot, p.x / 0.0254, p.y / 0.0254, h);
       const crossed = this.alliance === "red" ? fp.some((q) => q.x > 0) : fp.some((q) => q.x < 0);
       if (crossed) {
         this.crossedCenter = true;
@@ -1105,13 +1171,16 @@ export class Simulation implements Host {
       final: { xIn: round3(p.x / 0.0254), yIn: round3(p.y / 0.0254), headingDeg: round3((h * 180) / Math.PI) },
       loopHz: runFor > 0.1 ? round3(this.loopCount / runFor) : 0,
       timeline: this.events.filter((e) => ["shot", "cell", "tip", "auto_end", "crash", "opmode_end", "crossed_center", "hive_contact", "intake", "drop"].includes(e.type)).map((e) => ({ t: round3(e.t), type: e.type })),
+      ...(this.cameraStats.frames
+        ? { camera: { mode: this.opts.camera, ...this.cameraStats, renderMs: Math.round(this.cameraStats.renderMs) } }
+        : {}),
     };
   }
 
   replay(meta: { opmode: string; javaClass: string; variant?: string }): Replay {
     for (const el of this.elements.values()) if (el.hiddenSince !== null) this.unhide(el, this.tPhys);
     const objects: SceneObject[] = [
-      { id: "robot", type: "robot", model: this.robot.name, dims: { l: m(this.robot.lengthIn), w: m(this.robot.widthIn), h: m(this.robot.heightIn) }, color: this.robot.visual?.color, alliance: this.alliance },
+      { id: "robot", type: "robot", model: this.robot.name, dims: { l: m(this.robot.lengthIn), w: m(this.robot.widthIn), h: m(this.robot.heightIn) }, outline: this.robot.shape?.footprintIn.flatMap(([x, y]) => [m(x), m(y)]), color: this.robot.visual?.color, alliance: this.alliance },
       { id: "hive-red", type: "hive", model: "hive-red", dims: {}, alliance: "red" },
       { id: "hive-blue", type: "hive", model: "hive-blue", dims: {}, alliance: "blue" },
     ];
@@ -1218,3 +1287,39 @@ function distPointPoly(px: number, py: number, poly: { x: number; y: number }[])
 void quatZ;
 void quatYaw;
 void hivePivot;
+
+/** 2x2 box downsampling of an 8-bit image (recorded camera frames). */
+function halve(img: Uint8Array, w: number, h: number): Uint8Array {
+  const W = w >> 1;
+  const H = h >> 1;
+  const out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const k = 2 * y * w + 2 * x;
+      out[y * W + x] = (img[k]! + img[k + 1]! + img[k + w]! + img[k + w + 1]! + 2) >> 2;
+    }
+  return out;
+}
+
+/**
+ * Line-of-sight test for a camera: field structures and elements (Rapier colliders, not the camera's
+ * own robot) and the HIVE cells (boxes; a tag's own cell does not hide it).
+ */
+export function lineBlocker(physics: PhysicsWorld, robot: RAPIER.RigidBody, boxes: ReturnType<typeof cellBox>[]): LineBlocked {
+  return (from, to, tag) => {
+    const d = sub(to, from);
+    const len = Math.hypot(d.x, d.y, d.z);
+    if (len < 1e-6) return false;
+    const dir = { x: d.x / len, y: d.y / len, z: d.z / len };
+    const reach = len - 0.01; // stop short of the tag's own surface
+    const hit = physics.world.castRay(new RAPIER.Ray(from, dir), reach, true, undefined, undefined, undefined, robot);
+    if (hit) return true;
+    // a point just behind the tag face lies in the tag's own cell
+    const behind = { x: tag.center.x - tag.normal.x * 0.02, y: tag.center.y - tag.normal.y * 0.02, z: tag.center.z - tag.normal.z * 0.02 };
+    for (const b of boxes) {
+      if (pointInBox(behind, b)) continue;
+      if (segmentHitsBox(from, dir, reach, b)) return true;
+    }
+    return false;
+  };
+}

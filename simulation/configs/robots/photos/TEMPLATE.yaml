@@ -1,0 +1,19 @@
+# Robot from photos: copy this file to <our-robot>.yaml next to the photos, fill it in, then run
+#   bun sim robot-from-photos configs/robots/photos/<our-robot>.yaml
+# How to take the photos: doc/simulation/ROBOT-FROM-PHOTOS.md. Paths are relative to this file.
+name: our-robot
+extends: ../starter-bot.yaml        # everything that is not the shape: hardware map, drivetrain, mechanisms
+dimensions:                          # tape measure, overall extents in the starting configuration (inches)
+  lengthIn: 17.5                     # front to back
+  widthIn: 17.0                      # side to side
+  heightIn: 15.0                     # floor to the highest point
+views:                               # at least two; top + front + left is a good set (add back/right for more)
+  top: { photo: top.jpg }            # from straight above, the robot's front at the top of the photo
+  front: { photo: front.jpg }        # facing the robot's front, camera at mid-height
+  left: { photo: left.jpg }          # facing its left side (the robot's front on the photo's left)
+  # right: { photo: right.jpg }      # facing its right side (front on the photo's right)
+  # back: { photo: back.jpg }
+  # per view, optionally: crop: [x0, y0, x1, y1] (pixels), mask: left-mask.png (white = robot),
+  #                       background: "#rrggbb", threshold: 40
+# background: "#ffffff"              # backdrop colour for all views; default: learned from each photo's border
+# voxelIn: 0.25                      # carving resolution

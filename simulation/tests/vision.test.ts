@@ -47,11 +47,12 @@ describe("vision", () => {
     try {
       const frames = (["red", "blue"] as const).flatMap((a) => (["audience", "far"] as const).map((sd) => cellFrame(a, sd, s.hives[a].tilt)));
       const tags = frames.flatMap((f) => f.tags);
-      const port: any = { width: cam.width, height: cam.height };
+      // a high-resolution camera at decimation 1, so the far tags are big enough to decode when nothing is in the way
+      const port: any = { width: cam.width * 2, height: cam.height * 2 };
       const quiet = { rangeNoise: 0, angleNoiseDeg: 0, dropout: 0, extraLatency: 0 };
       const cp = cameraPose(cam, -64 * 0.0254, 8 * 0.0254, 0);
-      const all = detectTags(cam, port, cp, tags, quiet, new Rng(1), 0).map((d) => d.id);
-      const seen = detectTags(cam, port, cp, tags, quiet, new Rng(1), 0, undefined, s.lineBlocker(frames.map(cellBox))).map((d) => d.id);
+      const all = detectTags(cam, port, cp, tags, quiet, new Rng(1), 0, undefined, null, 1).map((d) => d.id);
+      const seen = detectTags(cam, port, cp, tags, quiet, new Rng(1), 0, undefined, s.lineBlocker(frames.map(cellBox)), 1).map((d) => d.id);
       expect(all).toEqual(expect.arrayContaining([42, 43, 44, 45]));
       for (const id of [42, 43, 44, 45]) expect(seen).not.toContain(id);
       for (const id of [34, 35, 36, 37, 30, 31, 32, 33]) expect(seen).toContain(id); // our own cells stay visible

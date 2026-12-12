@@ -20,6 +20,9 @@ camera:
   angleNoiseDeg: [0.3, 1.0]
   dropout: [0.02, 0.12]
   extraLatencyS: [0.0, 0.04]
+  # faithful camera only (bun sim validate): brightness and sensor read noise
+  lightingGain: [0.7, 1.3]
+  pixelNoise: [1, 4]
 # field staff calibrate each HIVE; 8 POLLEN = 0.199 kg, 3 NECTAR + 3 POLLEN = 0.199 kg
 tipMassKg: [0.185, 0.2]
 odometryScaleError: { sigma: { x: 0.01, y: 0.01 } }

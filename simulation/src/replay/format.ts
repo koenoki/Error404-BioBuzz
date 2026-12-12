@@ -17,6 +17,8 @@ export interface SceneObject {
   model: string;
   /** Characteristic dimensions (m): robots {l, w, h}; balls {r}. */
   dims: Record<string, number>;
+  /** Robots with a shape from photos: footprint outline, robot frame, metres, [x0, y0, x1, y1, ...]. */
+  outline?: number[];
   color?: string;
   alliance?: "red" | "blue";
 }
@@ -98,6 +100,16 @@ export interface Replay {
   channels: Record<string, Channel>;
   shots: ShotRecord[];
   score: ScoreSample[];
-  camera: { t: number; cam: string; pose: number[]; tags: { id: number; cx: number; cy: number; corners: number[]; range: number }[]; width: number; height: number; hfovDeg: number }[];
+  camera: {
+    t: number;
+    cam: string;
+    pose: number[];
+    tags: { id: number; cx: number; cy: number; corners: number[]; range: number }[];
+    width: number;
+    height: number;
+    hfovDeg: number;
+    /** Faithful camera: the rendered frame at half resolution (base64 grayscale PNG), at the recording rate. */
+    image?: string;
+  }[];
   result: unknown;
 }

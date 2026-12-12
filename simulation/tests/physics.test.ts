@@ -196,11 +196,11 @@ describe("camera (fast mode)", () => {
     expect(detectTags(fast, port, cp, [tag], quiet, new Rng(1), 0, { vx: 0, vy: 0, yawRate: 5 }).length).toBe(1);
   });
 
-  test("occlusion: a blocked corner hides the tag", () => {
+  test("occlusion: any blocked point of the tag (or its white border) hides it", () => {
     const { cam, tag, cp, port } = ahead();
     let calls = 0;
     expect(detectTags(cam, port, cp, [tag], quiet, new Rng(1), 0, undefined, () => (calls++, false)).length).toBe(1);
-    expect(calls).toBe(5); // centre + 4 corners
+    expect(calls).toBe(36); // a 6 x 6 grid, 0.8 in apart: no HIVE leg fits between
     let k = 0;
     expect(detectTags(cam, port, cp, [tag], quiet, new Rng(1), 0, undefined, () => ++k === 3).length).toBe(0);
   });

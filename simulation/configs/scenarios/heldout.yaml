@@ -19,6 +19,8 @@ camera:
   angleNoiseDeg: [0.3, 1.2]
   dropout: [0.02, 0.15]
   extraLatencyS: [0.0, 0.05]
+  lightingGain: [0.55, 1.45]
+  pixelNoise: [1, 6]
 tipMassKg: [0.18, 0.205]
 odometryScaleError: { sigma: { x: 0.012, y: 0.012 } }
 imuDriftDegPerMin: [0.0, 1.2]

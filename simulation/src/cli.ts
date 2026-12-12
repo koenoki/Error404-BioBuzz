@@ -9,6 +9,8 @@
  *   bun sim starts                       named start poses
  *   bun sim sysid run|fit|overlay ...    system identification (doc/simulation/CALIBRATION.md)
  *   bun sim shots fit <shots.yaml>       launcher calibration from measured shots
+ *   bun sim robot-from-photos <spec.yaml> [--out dir]
+ *                                        robot shape (collider, footprint, mesh) from photos + measurements
  *
  * Optimization (doc/simulation/OPTIMIZING.md):
  *   bun sim variant new <Name> --from <OpMode>    copy an autonomous into variants/ to edit
@@ -19,6 +21,13 @@
  *                                        leaderboard, or one variant's per-scenario results
  *   bun sim note <variant|-> "text"      record what was learned
  *   bun sim promote <variant> [--as ClassName]   held-out check; with --as, write it to TeamCode + a report
+ *   bun sim validate <variant|OpMode>... [--set train] [--n 8]
+ *                                        re-run with the faithful camera (rendered frames + AprilTag detector)
+ *
+ * Camera:
+ *   bun sim run <OpMode> --camera faithful   one match with rendered frames (shown in the viewer)
+ *   bun sim camera-check [--resolution 640x480] [--decimation 2]
+ *                                        fast vs faithful camera agreement and detector accuracy
  *
  * --robot takes a config path or a name under configs/robots (starter-bot, starter-bot.fitted).
  * <OpMode> is a class name (AutonomousUseThisCode), a fully qualified name, or a path to a .java file.
@@ -88,9 +97,11 @@ async function cmdRun(args: string[]): Promise<void> {
       dt: { type: "string" },
       "init-wait": { type: "string" },
       tip: { type: "string" },
+      camera: { type: "string", default: "fast" },
     },
   });
-  if (!positionals[0]) die('usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--tip "8 pollen"|kg] [--out file] [--json]');
+  if (!positionals[0]) die('usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--tip "8 pollen"|kg] [--camera fast|faithful] [--out file] [--json]');
+  if (values.camera !== "fast" && values.camera !== "faithful") die("--camera is fast or faithful");
   const { fqn, roots } = resolveOpMode(positionals[0]);
   const robot = loadRobotConfig(robotPath(values.robot));
   const startName = values.start ?? defaultStartFor(fqn) ?? "red-pos1";
@@ -115,7 +126,7 @@ async function cmdRun(args: string[]): Promise<void> {
     }
     throw e;
   }
-  const r = await runMatch(op, robot, scenario, { record: !values["no-replay"], dt: values.dt ? Number(values.dt) : undefined });
+  const r = await runMatch(op, robot, scenario, { record: !values["no-replay"], dt: values.dt ? Number(values.dt) : undefined, camera: values.camera });
   let replayPath: string | null = null;
   if (r.replay) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -138,6 +149,11 @@ function printResult(fqn: string, scenarioId: string, res: import("./sim/simulat
   console.log(`  AUTO points ${res.autoPoints}  (LEAVE ${yes(res.leave)}, PARK ${yes(res.park)}, TIPs ${res.tips}${res.tipTimes.length ? " at " + res.tipTimes.join(", ") + " s" : ""})`);
   console.log(`  shots ${res.shotsFired}, into our CELL ${res.shotsInCell}, dropped ${res.dropped}; elements in our raised CELL ${res.cellElements}`);
   console.log(`  final pose x ${res.final.xIn.toFixed(1)} in, y ${res.final.yIn.toFixed(1)} in, heading ${res.final.headingDeg.toFixed(1)} deg${res.crossedCenter ? "  (crossed the center line)" : ""}`);
+  if (res.camera) {
+    const c = res.camera;
+    const r = c.mode === "faithful" ? `, ${c.rendered} rendered in ${(c.renderMs / 1000).toFixed(1)} s` : "";
+    console.log(`  camera (${c.mode}): ${c.frames} frames, ${c.withTags} with tags, ${c.detections} tag detections${r}`);
+  }
   console.log(`  HIVE contacts ${res.hiveContacts}, loop ${res.loopHz.toFixed(0)} Hz, wall time ${wallS.toFixed(2)} s`);
   if (replay) console.log(`  replay: ${relative(process.cwd(), replay)}   (bun sim view)`);
 }
@@ -174,6 +190,12 @@ async function main(): Promise<void> {
       return (await import("./cli/batch.ts")).cmdNote(rest);
     case "promote":
       return (await import("./cli/batch.ts")).cmdPromote(rest);
+    case "validate":
+      return (await import("./cli/batch.ts")).cmdValidate(rest);
+    case "camera-check":
+      return (await import("./cli/camera.ts")).cmdCameraCheck(rest);
+    case "robot-from-photos":
+      return (await import("./cli/photos.ts")).cmdRobotFromPhotos(rest);
     case "starts":
       for (const [k, v] of Object.entries(loadStarts())) console.log(`${k.padEnd(12)} ${v.description ?? ""}`);
       return;

@@ -26,6 +26,8 @@ export interface BatchOptions {
   /** Wall-clock limit per match (s); a match over it is recorded as crashed. */
   timeoutS?: number;
   onResult?: (item: BatchItem, done: number, total: number) => void;
+  /** Camera fidelity for every match (default fast). */
+  camera?: "fast" | "faithful";
 }
 
 export const defaultWorkers = (): number => Math.max(1, availableParallelism());
@@ -149,7 +151,7 @@ export async function runBatch(op: CompiledOpMode, robot: RobotConfig, scenarios
       const i = next++;
       const scenario = scenarios[i]!;
       const replayPath = opts.replayPath?.(scenario) ?? null;
-      const r = await lane.run({ op: opData, robot, scenario, replayPath }, opts.timeoutS ?? 300);
+      const r = await lane.run({ op: opData, robot, scenario, replayPath, camera: opts.camera }, opts.timeoutS ?? 300);
       out[i] = { scenario, result: r.result, wallS: r.wallS, replayPath: r.result.crashed?.startsWith("simulator error") ? null : replayPath };
       done++;
       opts.onResult?.(out[i]!, done, scenarios.length);

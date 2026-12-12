@@ -84,6 +84,10 @@ function setReplay(r: Replay): void {
   $("score").hidden = r.meta.environment === "open";
   $("toggle-paths").hidden = r.shots.length === 0;
   $("toggle-camera").hidden = r.camera.length === 0;
+  $("camera-panel").hidden = r.camera.length === 0;
+  const faithful = r.camera.some((c) => c.image);
+  $("camera-mode").textContent = r.camera.length ? (faithful ? "(rendered frames, faithful mode)" : "(detections, fast mode)") : "";
+  cameraImages.clear();
   $("overlay-label").textContent = r.overlay ? `real robot (${r.overlay.source})` : "";
   setupCharts();
   const t0 = Number(new URLSearchParams(location.search).get("t"));
@@ -373,12 +377,31 @@ function convexHull(p: { x: number; y: number }[]): { x: number; y: number }[] {
   return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
-function drawRobotShape(x: number, y: number, yaw: number, l: number, w: number, fill: string | null, stroke: string, dash = false): void {
+function drawRobotShape(x: number, y: number, yaw: number, l: number, w: number, fill: string | null, stroke: string, dash = false, outline?: number[]): void {
   ctx.save();
   ctx.translate(X(x), Y(y));
   ctx.rotate(-yaw);
   ctx.setLineDash(dash ? [5, 4] : []);
   ctx.lineWidth = 2;
+  if (outline && outline.length >= 6) {
+    // a shape from photos: its footprint outline (canvas y is down: robot +y is -y here)
+    ctx.beginPath();
+    for (let i = 0; i < outline.length; i += 2) (i ? ctx.lineTo : ctx.moveTo).call(ctx, outline[i]! * ppm, -outline[i + 1]! * ppm);
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+    const front = Math.max(...outline.filter((_, i) => i % 2 === 0));
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(front * ppm, 0);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   if (fill) {
     ctx.fillStyle = fill;
     ctx.fillRect((-l / 2) * ppm, (-w / 2) * ppm, l * ppm, w * ppm);
@@ -503,18 +526,18 @@ function draw(): void {
     const g = replay.ghost;
     const i = idx(g.t, t);
     if (replay.overlay) drawPath(g, t, css("--ghost"), [5, 4]);
-    if (i >= 0) drawRobotShape(g.x[i]!, g.y[i]!, g.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--ghost"), true);
+    if (i >= 0) drawRobotShape(g.x[i]!, g.y[i]!, g.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--ghost"), true, robotObj.outline);
   }
   // real robot (sim-vs-real overlay)
   if (replay.overlay && $<HTMLInputElement>("opt-overlay").checked) {
     const o = replay.overlay;
     drawPath(o, t, css("--real"), []);
     const i = idx(o.t, t);
-    if (i >= 0) drawRobotShape(o.x[i]!, o.y[i]!, o.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--real"));
+    if (i >= 0) drawRobotShape(o.x[i]!, o.y[i]!, o.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--real"), false, robotObj.outline);
   }
   // robot
   const rp = poseAt(rt, Math.max(t, rt.t[0]!));
-  if (rp) drawRobotShape(rp.x, rp.y, rp.yaw, robotObj.dims.l!, robotObj.dims.w!, "rgba(74,79,87,0.85)", allianceColor);
+  if (rp) drawRobotShape(rp.x, rp.y, rp.yaw, robotObj.dims.l!, robotObj.dims.w!, "rgba(74,79,87,0.85)", allianceColor, false, robotObj.outline);
   updatePanel();
   drawCharts();
 }
@@ -535,6 +558,79 @@ function updatePanel(): void {
   const ti = idx(replay.telemetry.map((f) => f.t), t);
   $("telemetry").textContent = ti >= 0 ? replay.telemetry[ti]!.lines.join("\n") : "";
   for (const li of $("events").children) (li as HTMLElement).classList.toggle("past", Number((li as HTMLElement).dataset.t) <= t);
+  drawCamera(t);
+}
+
+// ------------------------------------------------------------------ camera panel
+
+const cameraImages = new Map<number, HTMLImageElement>();
+
+/** The camera frame at time t: the recorded picture (faithful mode) and the frame's detections. */
+function drawCamera(t: number): void {
+  if (!replay || replay.camera.length === 0) return;
+  const canvas = $<HTMLCanvasElement>("camera-canvas");
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d")!;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const frames = replay.camera;
+  const i = idx(frames.map((f) => f.t), t);
+  const info = $("camera-info");
+  if (i < 0) {
+    info.textContent = "no frame yet";
+    return;
+  }
+  const f = frames[i]!;
+  const sx = w / f.width;
+  const sy = h / f.height;
+  // the latest recorded picture at or before this frame (pictures are recorded at a lower rate)
+  let j = i;
+  while (j >= 0 && !frames[j]!.image) j--;
+  const pic = j >= 0 && f.t - frames[j]!.t < 0.5 ? frames[j]! : null;
+  if (pic) {
+    let img = cameraImages.get(j);
+    if (!img) {
+      img = new Image();
+      img.onload = () => drawCamera(now);
+      img.src = `data:image/png;base64,${pic.image}`;
+      cameraImages.set(j, img);
+    }
+    if (img.complete && img.naturalWidth) ctx.drawImage(img, 0, 0, w, h);
+  } else {
+    // fast mode: the image frame with the principal-point crosshair
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 0);
+    ctx.lineTo(w / 2, h);
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+  }
+  ctx.lineWidth = 2;
+  ctx.font = "11px system-ui, sans-serif";
+  for (const d of f.tags) {
+    const c = d.corners;
+    ctx.strokeStyle = "#0aac23";
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) (k ? ctx.lineTo : ctx.moveTo).call(ctx, c[2 * k]! * sx, c[2 * k + 1]! * sy);
+    ctx.closePath();
+    ctx.stroke();
+    const label = String(d.id);
+    const lx = d.cx * sx - ctx.measureText(label).width / 2;
+    const ly = Math.min(...[1, 3, 5, 7].map((k) => c[k]! * sy)) - 4;
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fillRect(lx - 2, ly - 10, ctx.measureText(label).width + 4, 13);
+    ctx.fillStyle = "#efefef";
+    ctx.fillText(label, lx, ly);
+  }
+  const near = f.tags.length ? ` · nearest ${Math.min(...f.tags.map((d) => d.range)).toFixed(0)} in` : "";
+  info.textContent = `${f.cam} · ${f.t.toFixed(2)} s · ${f.tags.length} tag${f.tags.length === 1 ? "" : "s"}${near}${pic && pic !== f ? ` · picture ${pic.t.toFixed(2)} s` : ""}`;
 }
 
 function renderResult(): void {

@@ -64,6 +64,13 @@ export function inPolygon(px: number, py: number, poly: { x: number; y: number }
 }
 
 /** Corners of a robot footprint rectangle (length along heading, width across), CCW. */
+/** An outline given in the robot frame (inches), placed at (x, y) with heading h. */
+export function placeOutline(x: number, y: number, h: number, pts: [number, number][]): { x: number; y: number }[] {
+  const c = Math.cos(h);
+  const s = Math.sin(h);
+  return pts.map(([a, b]) => ({ x: x + a * c - b * s, y: y + a * s + b * c }));
+}
+
 export function footprint(x: number, y: number, h: number, length: number, width: number): { x: number; y: number }[] {
   const c = Math.cos(h);
   const s = Math.sin(h);

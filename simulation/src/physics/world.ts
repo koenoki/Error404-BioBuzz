@@ -107,7 +107,14 @@ export class PhysicsWorld {
   }
 
   /** Creates a planar robot body. Returns the body. */
-  addRobot(x: number, y: number, yaw: number, length: number, width: number, height: number, mass: number, yawInertia: number): RAPIER.RigidBody {
+  /**
+   * The robot: a box, or stacked convex prisms (metres, robot frame, z up from the floor) within
+   * the same height.
+   */
+  addRobot(
+    x: number, y: number, yaw: number, length: number, width: number, height: number, mass: number, yawInertia: number,
+    prisms?: { zLo: number; zHi: number; poly: [number, number][] }[],
+  ): RAPIER.RigidBody {
     const clearance = 0.01;
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
@@ -119,13 +126,28 @@ export class PhysicsWorld {
         .setLinearDamping(0)
         .setAngularDamping(0),
     );
-    const desc = RAPIER.ColliderDesc.cuboid(length / 2, width / 2, height / 2)
-      .setMassProperties(mass, { x: 0, y: 0, z: 0 }, { x: yawInertia, y: yawInertia, z: yawInertia }, { w: 1, x: 0, y: 0, z: 0 })
-      .setFriction(0.2)
-      .setRestitution(0.1)
-      .setCollisionGroups(grp(GROUPS.robot, GROUPS.field | GROUPS.robot | GROUPS.ball))
-      .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
-    this.world.createCollider(desc, body);
+    const shapes: RAPIER.ColliderDesc[] = [];
+    if (prisms?.length) {
+      for (const p of prisms) {
+        // body origin at mid-height
+        const pts = new Float32Array(p.poly.length * 6);
+        p.poly.forEach(([px, py], i) => pts.set([px, py, p.zLo - height / 2, px, py, p.zHi - height / 2], 6 * i));
+        const d = RAPIER.ColliderDesc.convexHull(pts);
+        if (!d) throw new Error("robot shape: a prism is degenerate (flat or a line)");
+        shapes.push(d);
+      }
+    } else shapes.push(RAPIER.ColliderDesc.cuboid(length / 2, width / 2, height / 2));
+    shapes.forEach((desc, i) => {
+      // the first part carries the whole robot's mass and inertia; the others are massless
+      if (i === 0) desc.setMassProperties(mass, { x: 0, y: 0, z: 0 }, { x: yawInertia, y: yawInertia, z: yawInertia }, { w: 1, x: 0, y: 0, z: 0 });
+      else desc.setDensity(0);
+      desc
+        .setFriction(0.2)
+        .setRestitution(0.1)
+        .setCollisionGroups(grp(GROUPS.robot, GROUPS.field | GROUPS.robot | GROUPS.ball))
+        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+      this.world.createCollider(desc, body);
+    });
     return body;
   }
 

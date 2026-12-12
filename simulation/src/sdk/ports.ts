@@ -190,6 +190,8 @@ export interface CameraPort {
   aprilTagEnabled: boolean;
   /** Seconds per frame. */
   framePeriod: number;
+  /** AprilTag decimation set by robot code (faithful camera; default 2). */
+  decimation?: number;
 }
 
 export type DevicePort = MotorPort | ServoPort | CrServoPort | DigitalPort | VoltagePort | ImuPort | PinpointPort | CameraPort;

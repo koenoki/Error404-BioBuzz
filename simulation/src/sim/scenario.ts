@@ -30,7 +30,16 @@ export interface Scenario {
   launcherSpreadScale: number;
   launcherEfficiencyScale: number;
   intakeSuccessScale: number;
-  camera: { rangeNoise: number; angleNoiseDeg: number; dropout: number; extraLatencyS: number };
+  camera: {
+    rangeNoise: number;
+    angleNoiseDeg: number;
+    dropout: number;
+    extraLatencyS: number;
+    /** Faithful camera: brightness multiplier (lighting, exposure; default 1). */
+    lightingGain?: number;
+    /** Faithful camera: sensor read noise, luminance units 0..255 (default 2). */
+    pixelNoise?: number;
+  };
   /** Cell tip threshold (kg). */
   tipMassKg: number;
   /** Which cells start raised. */

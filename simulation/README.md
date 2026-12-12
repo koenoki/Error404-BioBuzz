@@ -56,11 +56,42 @@ is a minimal example. Without network on the first run, OpModes that import Pedr
 
 ### Camera
 
-The webcam is simulated from geometry (no images): detections have the FTC SDK's pose and
-range/bearing, with latency, noise growing with distance, random dropouts, field-of-view, range,
-viewing-angle and minimum-size limits, occlusion by field structures and elements, and motion blur
-from turning or driving during the exposure (`exposureMs` in the camera config, default 10 ms).
-The CELL tags face down from about 50 in up, so they leave the image when the robot gets close.
+Two camera modes:
+
+- **fast** (the default, and what batches use): detections are computed from geometry, without
+  images. They have the FTC SDK's pose and range/bearing, with latency, noise growing with
+  distance, random dropouts, field of view and range limits, a decode probability from the tag's
+  shortest projected side, the decimation and the viewing angle, occlusion (the whole tag and its
+  white border must be in view), and motion blur from turning or driving during the exposure
+  (`exposureMs` in the camera config, default 10 ms).
+- **faithful** (`--camera faithful`): every frame is rendered (a software rasterizer: the field,
+  HIVE, elements and tag images, lens distortion, motion blur, lighting gain and sensor noise) and
+  decoded by the real AprilTag 3 library (the FTC SDK's detector, compiled to WebAssembly in
+  `native/apriltag/`). About 10x slower: a match takes ~35 s. The viewer's camera panel shows the
+  recorded frames with the detections outlined.
+
+```sh
+bun sim run MyAuto --camera faithful          # one match with rendered frames
+bun sim validate MyIdea OtherIdea [--n 8]     # finalists: re-run scenarios with the faithful camera
+bun sim camera-check [--decimation 2]         # do fast and faithful agree? (by tag size, angle, range)
+```
+
+The fast model's decode thresholds were fitted to the faithful camera with `camera-check`
+(December 2026, 300 random poses at 640x480: 791 fast vs 829 faithful detections at decimation
+2, 1199 vs 1300 at decimation 1; at 320x240 and decimation 1, 669 vs 669). The CELL tags face down from about 50 in up, so they leave the image when the robot gets
+close. `setDecimation()` in an OpMode is honoured by both modes.
+
+### Robot from photos
+
+```sh
+bun sim robot-from-photos configs/robots/photos/our-robot.yaml   # -> our-robot.yaml, .obj, -preview.png
+bun sim run MyAuto --robot configs/robots/photos/our-robot.yaml
+```
+
+Photos of the robot from above, the front and a side, plus its tape-measured length, width and
+height, give the simulator its shape: stacked convex prisms for collisions, the footprint outline
+for the rules (zones, wall contact) and the viewer, and an OBJ mesh. How to take the photos and
+check the result: [doc/simulation/ROBOT-FROM-PHOTOS.md](../doc/simulation/ROBOT-FROM-PHOTOS.md).
 
 ## Optimizing an autonomous
 
@@ -102,6 +133,11 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
 - `variants/`: sim variants of autonomous OpModes (not in git)
 - `src/calib/`: system identification: log reader, playback, fitter, sim-vs-real overlay, shots
 - `configs/robots/`: robot descriptions (`starter-bot.yaml`; fitted calibrations `*.fitted.yaml` extend them)
+- `src/vision/`: faithful camera: renderer, scene, AprilTag detector binding, camera-check
+- `src/robot/photos.ts`, `fromPhotos.ts`, `preview.ts`: robot from photos
+- `native/`: C libraries compiled to WebAssembly, with their build scripts and licences: AprilTag 3
+  (`apriltag/`) and stb_image (`stb_image/`, photo decoding). The `.wasm` files are committed, so
+  only changing them needs zig
 - `viewer/`: browser replay viewer (served by `bun sim view`)
 - `src/libs/`: third-party Java libraries the simulator fetches and translates (Pedro Pathing)
 - `tests/`: tests (`bun test`); `tests/java/equiv/` holds the Java equivalence cases, `tests/java/pedro/`

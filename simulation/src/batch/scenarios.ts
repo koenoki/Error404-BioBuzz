@@ -29,7 +29,7 @@ export interface ScenarioSetSpec {
   launcherSpreadScale?: Range;
   launcherEfficiencyScale?: Range;
   intakeSuccessScale?: Range;
-  camera?: Partial<Record<"rangeNoise" | "angleNoiseDeg" | "dropout" | "extraLatencyS", Range>>;
+  camera?: Partial<Record<"rangeNoise" | "angleNoiseDeg" | "dropout" | "extraLatencyS" | "lightingGain" | "pixelNoise", Range>>;
   tipMassKg?: Range;
   odometryScaleError?: Sigma<"x" | "y">;
   imuDriftDegPerMin?: Range;
@@ -114,6 +114,8 @@ export function sampleScenarios(set: ScenarioSet, opmodeStart: string, motorName
         angleNoiseDeg: u("can", cam.angleNoiseDeg, base.camera.angleNoiseDeg),
         dropout: u("cdo", cam.dropout, base.camera.dropout),
         extraLatencyS: u("clat", cam.extraLatencyS, base.camera.extraLatencyS),
+        lightingGain: u("clight", cam.lightingGain, 1),
+        pixelNoise: u("cpix", cam.pixelNoise, 2),
       },
       tipMassKg: u("tip", spec.tipMassKg, base.tipMassKg),
       odometryScaleError: { x: g("ox", odo?.x), y: g("oy", odo?.y) },

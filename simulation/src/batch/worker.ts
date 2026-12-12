@@ -20,6 +20,8 @@ export interface MatchJob {
   scenario: Scenario;
   /** Where to write the replay (null: don't record). */
   replayPath: string | null;
+  /** Camera fidelity (default fast). */
+  camera?: "fast" | "faithful";
 }
 
 export type MatchReply = { ok: true; result: MatchResult; wallS: number } | { ok: false; error: string };
@@ -54,7 +56,7 @@ self.onmessage = async (e: MessageEvent<MatchJob | { workerId: number }>) => {
     const fresh = await freshCtor(job.op);
     cleanup = fresh.cleanup;
     const op: CompiledOpMode = { ...job.op, ctor: fresh.ctor };
-    const r = await runMatch(op, job.robot, job.scenario, { record: job.replayPath !== null });
+    const r = await runMatch(op, job.robot, job.scenario, { record: job.replayPath !== null, camera: job.camera ?? "fast" });
     if (r.replay && job.replayPath) writeReplay(job.replayPath, r.replay);
     self.postMessage({ ok: true, result: r.result, wallS: r.wallS } satisfies MatchReply);
   } catch (err) {

@@ -81,6 +81,7 @@ export function detectTags(
   t: number,
   motion: CamMotion = { vx: 0, vy: 0, yawRate: 0 },
   blocked: LineBlocked | null = null,
+  decimation = 2,
 ): CameraDetection[] {
   const sx = port.width / c.width;
   const sy = port.height / c.height;
@@ -128,53 +129,119 @@ export function detectTags(
       corners.push([u, v]);
     }
     if (!inside) continue;
-    const side = Math.max(...corners.map((p, i) => Math.hypot(p[0] - corners[(i + 1) % 4]![0], p[1] - corners[(i + 1) % 4]![1])));
-    if (side < c.minTagPx) continue;
-    // occlusion: the decoder needs the whole tag, so every corner (and the centre) must be in view
-    if (blocked && [tag.center, ...worldCorners].some((p) => blocked(cp.pos, p, tag))) continue;
+    const sides = corners.map((p, i) => Math.hypot(p[0] - corners[(i + 1) % 4]![0], p[1] - corners[(i + 1) % 4]![1]));
+    const side = Math.max(...sides);
+    // Decoding depends on the shortest side (foreshortening) relative to the decimation, and gets
+    // harder with obliquity. Fitted against the faithful camera (`bun sim camera-check`, Dec 2026):
+    // p = 0.5 at r = r50 (0.85 facing the camera, 1.3 at 67 deg, 2.3 at 77 deg), linear over +-0.2.
+    const r = Math.min(...sides) / (c.minTagPx * Math.max(1, decimation));
+    const viewDeg = (Math.acos(Math.min(1, facing)) * 180) / Math.PI;
+    const r50 = 0.85 + 0.007 * Math.max(0, viewDeg - 30) + 0.02 * Math.max(0, viewDeg - 55) + 0.08 * Math.max(0, viewDeg - 68);
+    const pDecode = Math.min(1, Math.max(0, 0.5 + (r - r50) / 0.4));
+    if (pDecode <= 0) continue;
+    // occlusion: the decoder needs the whole tag and its white border, so a 6 x 6 grid over them
+    // (0.8 in apart: thinner than a HIVE leg) must be in view
+    if (blocked && tagGrid(tag, half * 1.25).some((p) => blocked(cp.pos, p, tag))) continue;
+    if (pDecode < 1 && rng.next() > pDecode) continue;
     // motion blur: pixels the tag smears across during the exposure, relative to its size
     const blur = blurPx(c, fx, pc, motion, cp) / side;
     if (blur > 0.5 || rng.next() < Math.max(noise.dropout, (blur - 0.15) / 0.35)) continue;
     // pose noise: grows with range^2, with obliquity and with blur
     const sigma = noise.rangeNoise * dist * dist * (1 + (1 - facing) * 2) * (1 + 4 * blur);
-    const nx = pc.x * (1 + rng.gauss() * sigma);
-    const ny = pc.y * (1 + rng.gauss() * sigma);
-    const nz = pc.z * (1 + rng.gauss() * sigma);
-    // FTC pose: x right, y forward, z up (inches)
-    const X = nx / 0.0254;
-    const Y = nz / 0.0254;
-    const Z = -ny / 0.0254;
-    // tag orientation relative to the camera, from its normal in the FTC frame
-    const nrm = toCamDirVec(cp, tag.normal);
-    const ftcN = { x: nrm.x, y: nrm.z, z: -nrm.y };
-    const up = toCamDirVec(cp, tag.up);
-    const ftcUp = { x: up.x, y: up.z, z: -up.y };
+    const noisy = { x: pc.x * (1 + rng.gauss() * sigma), y: pc.y * (1 + rng.gauss() * sigma), z: pc.z * (1 + rng.gauss() * sigma) };
     const an = noise.angleNoiseDeg;
-    const yaw = (Math.atan2(ftcN.x, -ftcN.y) * 180) / Math.PI + rng.gauss() * an;
-    const pitch = (Math.atan2(ftcN.z, -ftcN.y) * 180) / Math.PI + rng.gauss() * an;
-    const roll = (Math.atan2(ftcUp.x, ftcUp.z) * 180) / Math.PI + rng.gauss() * an;
     const ccx = corners.reduce((s, p) => s + p[0], 0) / 4;
     const ccy = corners.reduce((s, p) => s + p[1], 0) / 4;
-    out.push({
-      id: tag.id,
-      x: X,
-      y: Y,
-      z: Z,
-      yaw,
-      pitch,
-      roll,
-      range: Math.hypot(X, Y),
-      bearing: (Math.atan2(-X, Y) * 180) / Math.PI,
-      elevation: (Math.atan2(Z, Y) * 180) / Math.PI,
-      cx: ccx,
-      cy: ccy,
-      corners,
-      decisionMargin: Math.max(5, Math.min(200, side * 2 * facing)),
-      hamming: 0,
-      captureTime: t,
-    });
+    out.push(
+      ftcDetection(tag.id, noisy, toCamDirVec(cp, tag.normal), toCamDirVec(cp, tag.up), [ccx, ccy], corners, Math.max(5, Math.min(200, side * 2 * facing)), 0, t, [
+        rng.gauss() * an,
+        rng.gauss() * an,
+        rng.gauss() * an,
+      ]),
+    );
   }
   return out;
+}
+
+/** Sample points over a square of half-size `half` on a tag: a 6 x 6 grid including the corners. */
+function tagGrid(tag: TagPose, half: number): V3[] {
+  const out: V3[] = [];
+  for (let i = 0; i < 6; i++)
+    for (let j = 0; j < 6; j++) {
+      const a = (-1 + (2 * i) / 5) * half;
+      const b = (-1 + (2 * j) / 5) * half;
+      out.push({
+        x: tag.center.x + a * tag.right.x + b * tag.up.x,
+        y: tag.center.y + a * tag.right.y + b * tag.up.y,
+        z: tag.center.z + a * tag.right.z + b * tag.up.z,
+      });
+    }
+  return out;
+}
+
+/**
+ * A detection in the FTC SDK's conventions from a tag pose in the camera frame (OpenCV axes, metres):
+ * centre position, outward normal and image-up direction of the tag.
+ */
+export function ftcDetection(
+  id: number,
+  pc: V3,
+  normalCam: V3,
+  upCam: V3,
+  center: [number, number],
+  corners: [number, number][],
+  decisionMargin: number,
+  hamming: number,
+  t: number,
+  angleNoiseDeg: [number, number, number] = [0, 0, 0],
+): CameraDetection {
+  // FTC pose: x right, y forward, z up (inches)
+  const X = pc.x / 0.0254;
+  const Y = pc.z / 0.0254;
+  const Z = -pc.y / 0.0254;
+  // tag orientation relative to the camera, from its normal and up in the FTC frame
+  const ftcN = { x: normalCam.x, y: normalCam.z, z: -normalCam.y };
+  const ftcUp = { x: upCam.x, y: upCam.z, z: -upCam.y };
+  return {
+    id,
+    x: X,
+    y: Y,
+    z: Z,
+    yaw: (Math.atan2(ftcN.x, -ftcN.y) * 180) / Math.PI + angleNoiseDeg[0],
+    pitch: (Math.atan2(ftcN.z, -ftcN.y) * 180) / Math.PI + angleNoiseDeg[1],
+    roll: (Math.atan2(ftcUp.x, ftcUp.z) * 180) / Math.PI + angleNoiseDeg[2],
+    range: Math.hypot(X, Y),
+    bearing: (Math.atan2(-X, Y) * 180) / Math.PI,
+    elevation: (Math.atan2(Z, Y) * 180) / Math.PI,
+    cx: center[0],
+    cy: center[1],
+    corners,
+    decisionMargin,
+    hamming,
+    captureTime: t,
+  };
+}
+
+/**
+ * Could any tag appear in a frame (faithful mode renders only then)? Generous: a tag whose face
+ * points at the camera and whose centre projects within a tag's width of the image.
+ */
+export function anyTagInView(c: CameraConfig, width: number, height: number, cp: CamPose, tags: TagPose[]): boolean {
+  const fx = (c.fx * width) / c.width;
+  const fy = (c.fy * height) / c.height;
+  const cx = (c.cx * width) / c.width;
+  const cy = (c.cy * height) / c.height;
+  const size = m(APRILTAG.sizeIn);
+  for (const tag of tags) {
+    const pc = toCam(cp, tag.center);
+    if (pc.z <= 0.05) continue;
+    if (dot(tag.normal, sub(cp.pos, tag.center)) <= 0) continue;
+    const margin = (fx * size) / pc.z;
+    const u = cx + (fx * pc.x) / pc.z;
+    const v = cy + (fy * pc.y) / pc.z;
+    if (u > -margin && u < width + margin && v > -margin && v < height + margin) return true;
+  }
+  return false;
 }
 
 /**

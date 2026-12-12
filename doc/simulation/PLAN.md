@@ -319,6 +319,15 @@ are not doing, so neither is adopted as a base. They are mined for parts (with a
 - The BIOBUZZ field has no randomized element; vision is mainly for aiming and localization against
   the CELL AprilTags, which face downward and are visible only from limited distances/angles —
   camera mount pose matters.
+  (Phase 5: the faithful camera, rendered frames through the real AprilTag 3 detector, showed
+  the first fast model was about twice as optimistic. Tags decode when their shortest projected
+  side is about 10.5 px x the decimation; the fast model was refitted with `bun sim camera-check`.
+  The finalists GardenVolleyVision and GardenVolleyWall scored the same with both cameras in 8 of 8
+  scenarios. The camera intrinsics, distortion and decimation of the real webcam are still
+  estimates.)
+- Robot from photos (Phase 5) gives an approximate shape: convex per height band, and a visual
+  hull at least as big as the robot. Collisions and zone rules use it; mass and dynamics still come
+  from calibration. See ROBOT-FROM-PHOTOS.md.
 
 ## 10. References
 

@@ -11,7 +11,8 @@ import { loadRobotConfig, type RobotConfig } from "../robot/config.ts";
 import { loadScenarioSet, sampleScenarios, type ScenarioSet } from "../batch/scenarios.ts";
 import { defaultWorkers, runBatch } from "../batch/runner.ts";
 import { ResultsDb, type BatchRow, type RunRow } from "../batch/db.ts";
-import { pairedDiff, type Summary } from "../batch/metrics.ts";
+import { pairedDiff, summarize, type Summary } from "../batch/metrics.ts";
+import type { MatchResult } from "../sim/simulation.ts";
 import { createVariant, listVariants, resolveVariant, variantDiff, writeToTeamCode, type Variant } from "../batch/variants.ts";
 import { diffSize } from "../batch/diff.ts";
 import { slug } from "../replay/io.ts";
@@ -514,4 +515,77 @@ ${
     .join("\n") || "(none)"
 }
 `;
+}
+
+// ---------------------------------------------------------------------------------------- validate
+
+/**
+ * Faithful-camera validation of finalists (R-V3, PLAN phase 5): the first n scenarios of a set are
+ * run again with rendered frames and the real AprilTag detector, and compared, scenario by scenario,
+ * with the fast-camera batch. A variant is validated when its points hold up and nothing new goes
+ * wrong (crashes, violations).
+ */
+export async function cmdValidate(args: string[]): Promise<void> {
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, options: { ...RUN_FLAGS, n: { type: "string", default: "8" } } });
+  if (positionals.length === 0) die("usage: bun sim validate <variant|OpMode>... [--set train] [--n 8] [--workers K] [--no-replay] [--json]");
+  const set = loadScenarioSet(values.set);
+  if (set.spec.heldout) die(`${set.spec.name} is a held-out set: validate finalists on a training set`);
+  const o = runOptions(values, set);
+  const db = new ResultsDb(DB_PATH);
+  const out: unknown[] = [];
+  let allPass = true;
+  for (const spec of positionals) {
+    const v = resolveVariant(spec);
+    const { batch } = await batchOf(db, v, o);
+    const fastRuns = new Map(db.runs(batch.id).map((r) => [r.scenarioId, r]));
+    const scenarios = sampleScenarios(set, v.defaultStart, motorNames(o.robot)).slice(0, o.n ?? 8);
+    const op = await compile(v);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const dir = join(RUNS_DIR, `validate-${stamp}-${slug(v.name)}`);
+    if (o.replays) mkdirSync(dir, { recursive: true });
+    if (!o.quiet) console.error(`${v.name}: ${scenarios.length} scenarios with the faithful camera...`);
+    const t0 = performance.now();
+    const items = await runBatch(op, o.robot, scenarios, {
+      workers: o.workers ?? defaultWorkers(),
+      camera: "faithful",
+      timeoutS: 1200,
+      replayPath: o.replays ? (s) => join(dir, `${slug(s.id)}.replay.json.gz`) : undefined,
+    });
+    const rows = items.map((it) => {
+      const f = fastRuns.get(it.scenario.id)!;
+      const fr = f.result as MatchResult;
+      return { scenario: it.scenario.id, start: f.startName, fast: f.autoPoints, faithful: it.result.autoPoints, fastResult: fr, faithfulResult: it.result, replay: it.replayPath };
+    });
+    const fastS = summarize(rows.map((r) => r.fastResult));
+    const faithS = summarize(rows.map((r) => r.faithfulResult));
+    const diff = pairedDiff(new Map(rows.map((r) => [r.scenario, r.faithful])), new Map(rows.map((r) => [r.scenario, r.fast])));
+    const reasons: string[] = [];
+    if (diff.mean < -Math.max(1, 2 * diff.se)) reasons.push(`points drop with the faithful camera (${f1(diff.mean)} ± ${f1(diff.se)})`);
+    if (faithS.crashRate > fastS.crashRate) reasons.push("more crashes");
+    if (faithS.violationRate > fastS.violationRate) reasons.push("more rule violations");
+    if (faithS.simErrors) reasons.push("simulator errors");
+    const pass = reasons.length === 0;
+    allPass &&= pass;
+    const cam = (rs: MatchResult[]) => rs.reduce((a, r) => ({ frames: a.frames + (r.camera?.frames ?? 0), withTags: a.withTags + (r.camera?.withTags ?? 0), detections: a.detections + (r.camera?.detections ?? 0) }), { frames: 0, withTags: 0, detections: 0 });
+    const cf = cam(rows.map((r) => r.fastResult));
+    const cv = cam(rows.map((r) => r.faithfulResult));
+    const wall = (performance.now() - t0) / 1000;
+    const note = `validate (faithful camera, ${set.spec.name} n=${rows.length}): fast ${f1(fastS.mean)} -> faithful ${f1(faithS.mean)} (${diff.mean >= 0 ? "+" : ""}${f1(diff.mean)} ± ${f1(diff.se)}); camera frames with tags ${cf.withTags} -> ${cv.withTags}; ${pass ? "PASS" : "FAIL: " + reasons.join("; ")}`;
+    const vrow = db.variant(v.name);
+    if (vrow) db.addNote(vrow.id, note);
+    if (values.json) {
+      out.push({ variant: v.name, pass, reasons, fast: fastS, faithful: faithS, diff, camera: { fast: cf, faithful: cv }, runs: rows.map(({ fastResult, faithfulResult, ...r }) => r), wallS: wall });
+      continue;
+    }
+    console.log(`${v.name} on ${set.spec.name}, first ${rows.length} scenarios (${wall.toFixed(0)} s)`);
+    console.log(`  fast camera      ${summaryLine(fastS)}`);
+    console.log(`  faithful camera  ${summaryLine(faithS)}`);
+    console.log(`  faithful - fast: ${diff.mean >= 0 ? "+" : ""}${f1(diff.mean)} ± ${f1(diff.se)} points per match (same in ${rows.filter((r) => r.fast === r.faithful).length} of ${rows.length})`);
+    console.log(`  camera: frames with tags ${cf.withTags} fast vs ${cv.withTags} faithful; tag detections ${cf.detections} vs ${cv.detections}${cf.frames === 0 ? " (this OpMode does not use the camera)" : ""}`);
+    for (const r of rows.filter((r) => r.fast !== r.faithful)) console.log(`  differs: ${r.scenario} (${r.start}) ${r.fast} -> ${r.faithful}${r.replay ? `  replay ${relative(RUNS_DIR, r.replay)}` : ""}`);
+    console.log(`  ${pass ? "PASS: validated with rendered frames" : "FAIL: " + reasons.join("; ")}`);
+  }
+  if (values.json) console.log(JSON.stringify(out, null, 2));
+  db.close();
+  if (!allPass) process.exitCode = 1;
 }
