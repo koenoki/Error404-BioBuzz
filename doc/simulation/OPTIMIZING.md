@@ -175,6 +175,8 @@ launcher and a lighter tip threshold, so they no longer apply.
 | HiveGarden | shoot from the start one ball at a time; collect the GARDEN along the audience wall; back into the wall at the start; shoot again; PARK | 11.8 | 19 % |
 | HG1125 … HG1200 | flywheel 1125–1200 ticks/s (no clear winner; 1200 kept) | 11.8–13.4 | 19–27 % |
 | HiveGardenSafe | turn at x = −22 and return to x = −18: from x = −12.75 the corners crossed the centre line (G402 risk) | 16.8 | 44 % |
+| HGSTeamFire | fire as AutonomousUseThisCode does: open the gate at 90 % of the target speed and hold it open for 4 s while the flywheel slows | 19.7 | 58 % |
+| HGSTeamFire1225 | the same at the team's 1225 ticks/s | 18.0 | 50 % |
 
 Held-out, HiveGardenSafe vs the baseline: 14.9 ± 1.2 vs 4.4 ± 0.8 points. The paired gain is
 +10.4 ± 1.3, better in 61 of 64 scenarios, PASS. One caveat on that held-out result: the first
@@ -184,3 +186,15 @@ held-out run had one crossing out of 64, from a 4° start-heading error. The ret
 The variant scores about 50 % of its shots, not the 70 % that AutonomousUseThisCode scores from the
 same spot. It fires each ball at a steady flywheel speed, while the team's code fires while the
 flywheel slows. The fit centred the efficiency on the team's slowing pattern.
+
+### Team firing pattern
+
+HGSTeamFire replaces the one-ball-at-a-time volley with the team's firing loop. On the training set
+it scores 59 % of its shots (HiveGardenSafe: 52 %), and the paired gain over HiveGardenSafe is
++2.9 points, better in 9 scenarios and worse in 2. On the held-out set the two are level: +0.3
+points, better in 11 and worse in 10. HGSTeamFire vs the baseline on the held-out set: 15.2 ± 1.2
+vs 4.4 ± 0.8, a paired gain of +10.8 ± 1.3, better in 62 of 64, PASS. It was exported as
+`SimHiveGardenAuto`, because its firing loop is the one the team already runs on the robot and it
+scores at least as well.
+The shot rate is still below the baseline's 70 %; why has not been looked into yet.
+
