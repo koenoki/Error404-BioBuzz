@@ -9,7 +9,7 @@ a few minutes on a laptop.
 |---|---|---|
 | Measurements | Tape measure and scale | mass, size, wheel positions, launcher exit height and hood angle |
 | Drive and launcher tests | `Sim: System ID` OpMode, logs automatically | motor strength and speed, friction, strafe losses, turning inertia, flywheel inertia and friction, battery resistance |
-| Shots | Fire balls, measure where they land | launcher exit efficiency, speed and angle spread |
+| Shots | Fire balls, measure where they land (or just count how many score) | launcher exit efficiency, speed and angle spread |
 
 ## 1. Measure the robot
 
@@ -138,6 +138,25 @@ For each shot this finds the exit speed that lands the ball there (through the s
 model, from the configured exit height and hood angle) and writes `exitEfficiency` and `spread` into
 `starter-bot.fitted.yaml`. If it warns that the efficiency changes with velocity, the hood angle or
 exit height in the config is probably wrong: measure them again.
+
+### From a hit rate, when there are no measured landings
+
+If all you know is how often the code scores from its start ("from against the wall behind the
+HIVE, 60 to 80% go in"), fit the launcher to that number:
+
+```sh
+bun sim shots rate AutonomousUseThisCode --rate 0.7            # --start, --launcher, --out file.yaml
+```
+
+This runs the OpMode once from its start, records where each shot left and how fast the flywheel
+was turning, then re-flies those shots many times. It assumes the team tuned the velocity for that
+spot, so it picks the exit efficiency that scores best and scales the spread (speed and angle
+together) until the rate matches. It takes a few minutes. One number can't separate a wrong
+velocity from a wide spread, so measured landings (above) are better when you can get them.
+
+The current `starter-bot.yaml` POLLEN launcher comes from this (team: 60-80% at 1225 ticks/s from
+`red-hive`): efficiency 0.582, spread 3.08% speed and 1.48 deg. The NECTAR launcher has no data yet
+and was scaled by the same factors.
 
 ## Trying it without the robot
 

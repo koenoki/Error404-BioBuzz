@@ -180,7 +180,7 @@ describe("variants", () => {
     const d = variantDiff(v2)!;
     expect(diffSize(d)).toBe(4);
     expect(d).toContain("+    public final int POLLEN_TARGET_VELOCITY = 1300;");
-    expect(v2.defaultStart).toBe("red-pos1");
+    expect(v2.defaultStart).toBe("red-hive");
     expect(() => createVariant(name, "AutonomousUseThisCode")).toThrow(/already exists/);
     expect(() => createVariant("lowercase", "AutonomousUseThisCode")).toThrow(/class name/);
     expect(existsSync(join(VARIANTS_DIR, name, "variant.json"))).toBe(true);

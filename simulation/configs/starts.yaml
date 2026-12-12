@@ -1,9 +1,25 @@
 # Named start poses (field frame: +X toward the blue wall, +Y away from the audience, inches,
 # heading in degrees CCW from +X, or "aim:<alliance>" to face that alliance's raised CELL).
-# xIn: wall places the robot flush against its alliance wall (G304.C: must touch the perimeter).
+# xIn: wall places the robot flush against its alliance wall (G304.C: must touch the perimeter);
+# yIn: wall places it flush against the end wall behind its own HIVE's raised cell (audience for
+# red, far for blue). The field is 180-degree rotationally symmetric, so a blue pose is the red
+# pose with x and y negated.
 #
-# UNCONFIRMED: the team still has to tell us where each autonomous really starts. The field is
-# 180-degree rotationally symmetric, so a blue pose is the red pose with x and y negated.
+# CONFIRMED by the team (2026-12-12): AutonomousUseThisCode starts behind the HIVE, against the
+# wall at the end whose cell is raised, and shoots from there (red-hive / blue-hive). The pos1/pos2
+# poses below are still our guesses.
+red-hive:
+  description: behind the red HIVE, flush against the audience wall, facing the raised red CELL (team, confirmed)
+  alliance: red
+  xIn: -12.75
+  yIn: wall
+  heading: aim:red
+blue-hive:
+  description: mirror of red-hive (far wall, behind the blue HIVE)
+  alliance: blue
+  xIn: 12.75
+  yIn: wall
+  heading: aim:blue
 red-pos1:
   description: red wall, audience half, aimed at the raised red CELL (assumed for AutonomousUseThisCode)
   alliance: red

@@ -44,8 +44,13 @@ export const HIVE = {
   lowestPointIn: 30.6,
   /** Frame leg tube size (estimated). */
   legTubeIn: 1.5,
-  /** Calibrated by field staff: a cell tips at 8 POLLEN or 3 NECTAR + 3 POLLEN (198.6 g). */
-  tipMassKg: 0.195,
+  /**
+   * Nominal tip threshold. The setup guide says field staff set a cell to tip at 8 POLLEN or
+   * 3 NECTAR + 3 POLLEN; the team sees tips at 8 POLLEN (199.2 g) up to 4 NECTAR + 3 POLLEN
+   * (239.9 g), varying between fields. Nominal = the lightest load they see tip: 8 POLLEN tips,
+   * 3 NECTAR + 3 POLLEN (198.6 g) does not. Scenario sets vary it up to 0.24 kg.
+   */
+  tipMassKg: 0.199,
   /** Time for a tip to complete (damper contacts frame), s (estimated from match video). */
   tipDurationS: 1.1,
 } as const;

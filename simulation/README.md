@@ -27,7 +27,8 @@ bun sim view                                  # replay viewer at http://127.0.0.
 ```
 
 Start poses are in `configs/starts.yaml`; each OpMode's default is in `configs/opmodes.yaml`.
-**The start poses are guesses until the team confirms them.**
+`red-hive` / `blue-hive` (against the wall behind our HIVE, facing its raised CELL) is the team's
+confirmed start for AutonomousUseThisCode; the `pos1` / `pos2` poses are still guesses.
 
 The viewer shows the field from above (audience at the bottom), the robot and its trail, the
 robot's own odometry estimate (dashed), elements, shot paths (green = into a CELL), the HIVE
@@ -36,8 +37,10 @@ flywheel/battery charts. Keys: space = play/pause, arrows = step (shift = 1 s). 
 can also be dropped onto the page.
 
 `--robot` takes a config file or a name under `configs/robots` (`starter-bot`, `starter-bot.fitted`).
-`--tip` sets the HIVE tip threshold as the field staff calibrated it: `--tip "8 pollen"`,
-`--tip "3 nectar + 3 pollen"` (the default) or a mass in kg.
+`--tip` sets the HIVE tip threshold as the field staff calibrated it: the smallest load that tips,
+such as `--tip "8 pollen"` or `--tip "4 nectar + 3 pollen"`, or a mass in kg. The default is
+0.199 kg: 8 POLLEN tip a cell, 3 NECTAR + 3 POLLEN do not. The team sees fields tip anywhere
+between those two loads, so the scenario sets vary it from 0.199 to 0.24 kg.
 
 ### What a match scores and checks
 
@@ -117,6 +120,7 @@ optimization run are in [doc/simulation/OPTIMIZING.md](../doc/simulation/OPTIMIZ
 bun sim sysid fit runs/sysid/<log>.csv --robot starter-bot     # fit the model to a robot log
 bun sim sysid overlay runs/sysid/<log>.csv --robot starter-bot.fitted   # sim vs real, test by test
 bun sim shots fit shots.yaml --robot starter-bot               # launcher efficiency and spread
+bun sim shots rate AutonomousUseThisCode --rate 0.7            # ... or from a reported hit rate
 bun sim sysid run                                               # the logger OpMode, in the simulator
 ```
 

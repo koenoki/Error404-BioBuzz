@@ -18,6 +18,8 @@ import { driveData, driveResiduals, fitSysId, fittedOverlay, type FitSection } f
 import { relativeMotion, unwrap, wheelOdometry } from "../src/calib/odometry.ts";
 import { overlayLog } from "../src/calib/overlay.ts";
 import { exitSpeedFor, fitShots, landingDistance } from "../src/calib/shots.ts";
+import { fitHitRate, hitRate } from "../src/calib/hitrate.ts";
+import type { LaunchState } from "../src/sim/simulation.ts";
 import { motorSpec } from "../src/physics/motor.ts";
 import { Rng } from "../src/sim/rng.ts";
 
@@ -220,5 +222,38 @@ describe("shots", () => {
     expect(fit.angleDeg).toBeGreaterThan(1.5);
     expect(fit.angleDeg).toBeLessThan(2.5);
     expect(fit.warnings).toEqual([]);
+  });
+});
+
+describe("shots from a reported hit rate", () => {
+  const l = nominal.launchers!.find((x) => x.name === "pollen")!;
+  // one shot from red-hive (against the audience wall behind the red HIVE, facing +y) at 1225 ticks/s
+  const surface = (1225 / (28 / (2 * Math.PI))) * l.flywheelRadiusIn * 0.0254;
+  const launches: LaunchState[] = [{ launcher: "pollen", surface, x: -0.2477, y: -1.4541, z: 0.3302, heading: Math.PI / 2, vx: 0, vy: 0 }];
+  const o = { alliance: "red" as const, hiveUp: { red: "audience" as const, blue: "far" as const }, samples: 40 };
+
+  test("the rate falls as the spread grows and is zero far off the right speed", () => {
+    const at = (k: number, e = 0.55) => hitRate(l, launches, { exitEfficiency: e, speedPct: 3 * k, angleDeg: 1.5 * k }, o);
+    expect(at(0)).toBe(1);
+    expect(at(1)).toBeGreaterThan(at(2));
+    expect(at(2)).toBeGreaterThan(at(4));
+    expect(at(1, 0.35)).toBe(0); // falls short
+    expect(at(1, 0.9)).toBe(0); // flies over
+  });
+
+  test("fits a centred efficiency and the spread that scores the target rate", () => {
+    const fit = fitHitRate(l, launches, 0.7, o);
+    expect(Math.abs(fit.after.rate - 0.7)).toBeLessThan(0.03);
+    expect(fit.noSpreadRate).toBe(1);
+    // centred: the efficiency sits inside the window that scores with no spread
+    const noSpread = (e: number) => hitRate(l, launches, { exitEfficiency: e, speedPct: 0, angleDeg: 0 }, o);
+    expect(noSpread(fit.after.exitEfficiency)).toBe(1);
+    // and the spread keeps the configured speed/angle ratio
+    expect(fit.after.speedPct / fit.after.angleDeg).toBeCloseTo(l.spread.speedPct / l.spread.angleDeg, 6);
+    expect(fit.warnings.filter((w) => !w.startsWith("only"))).toEqual([]);
+  }, 120_000);
+
+  test("rejects a rate that is not a fraction", () => {
+    expect(() => fitHitRate(l, launches, 70, o)).toThrow(/fraction/);
   });
 });

@@ -108,13 +108,15 @@ describe("LEAVE and PARK (10.5.4, assessed at the end of AUTO)", () => {
 });
 
 describe("HIVE TIP (10.5.1; 20 points if complete before TELEOP)", () => {
-  test(`tip threshold: 3 NECTAR already in the cell + 3 POLLEN tips it, + 2 does not (${HIVE.tipMassKg} kg)`, async () => {
-    expect(3 * ELEMENT.nectarRed.massKg + 3 * ELEMENT.pollen.massKg).toBeGreaterThanOrEqual(HIVE.tipMassKg);
+  test(`tip threshold: 3 NECTAR already in the cell + 4 POLLEN tips it, + 3 does not (${HIVE.tipMassKg} kg)`, async () => {
+    expect(3 * ELEMENT.nectarRed.massKg + 3 * ELEMENT.pollen.massKg).toBeLessThan(HIVE.tipMassKg);
+    expect(3 * ELEMENT.nectarRed.massKg + 4 * ELEMENT.pollen.massKg).toBeGreaterThanOrEqual(HIVE.tipMassKg);
+    expect(4 * ELEMENT.nectarRed.massKg + 3 * ELEMENT.pollen.massKg).toBeGreaterThanOrEqual(HIVE.tipMassKg);
     expect(8 * ELEMENT.pollen.massKg).toBeGreaterThanOrEqual(HIVE.tipMassKg);
     expect(7 * ELEMENT.pollen.massKg).toBeLessThan(HIVE.tipMassKg);
     const s = await make();
     s.waitForStart();
-    s.testInsert("pollen", 2, { cell: "red" });
+    s.testInsert("pollen", 3, { cell: "red" });
     s.sleep(3);
     expect(s.hiveState("red")).toEqual({ upCell: "audience", tipping: false, tips: 0 });
     s.testInsert("pollen", 1, { cell: "red" });
@@ -142,7 +144,7 @@ describe("HIVE TIP (10.5.1; 20 points if complete before TELEOP)", () => {
     const s = await make();
     s.waitForStart();
     s.testRunTo(end - HIVE.tipDurationS - 0.5); // starts and completes inside the transition
-    s.testInsert("pollen", 3, { cell: "red" });
+    s.testInsert("pollen", 4, { cell: "red" });
     s.testRunTo(end - 0.3); // last 0.3 s: this one completes after TELEOP starts
     expect(s.hiveState("red").tips).toBe(1);
     s.testInsert("pollen", 8, { cell: "red" });
@@ -158,7 +160,7 @@ describe("HIVE TIP (10.5.1; 20 points if complete before TELEOP)", () => {
   test("tips by the opposing alliance's hive are not ours", async () => {
     const s = await make();
     s.waitForStart();
-    s.testInsert("pollen", 3, { cell: "blue" });
+    s.testInsert("pollen", 4, { cell: "blue" });
     s.sleep(2);
     s.finishMatch();
     expect(s.hiveState("blue").tips).toBe(1);

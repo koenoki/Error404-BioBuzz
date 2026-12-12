@@ -147,3 +147,40 @@ These findings rest on estimates the team should check:
 - The hood angle and launcher efficiency, which set where shots land.
 - Our CELL's opening direction, which comes from the HIVE CAD orientation.
 - Where the GARDEN POLLEN sit, from the setup diagram.
+
+## Second run, with the team's data (12 December 2026)
+
+The team confirmed three things:
+
+- AutonomousUseThisCode starts behind our HIVE, flush against the end wall whose CELL is raised.
+  This is the new `red-hive` / `blue-hive` start.
+- From there, the code's 1225 ticks/s scores 60–80 % of POLLEN.
+- Cells tip somewhere between 8 POLLEN (0.199 kg) and 4 NECTAR + 3 POLLEN (0.240 kg).
+
+What changed:
+
+- **Launcher.** The old estimate (efficiency 0.45) scored 0 % from `red-hive`. `bun sim shots rate`
+  refitted it to 70 %: efficiency 0.582, with the spread scaled ×1.23. The NECTAR launcher has no
+  data, so it was scaled by the same factors. Train now varies the spread ×0.8–1.2 and efficiency
+  ×0.97–1.03, which gives 60–80 % from the start.
+- **Tip threshold.** The nominal is now 0.199 kg, varied 0.199–0.24 (train) and 0.195–0.245
+  (held-out). The field preloads 3 NECTAR, so a TIP now needs 4–5 more POLLEN instead of 3.
+
+The first run's results (above, and `SimGardenVolleyAuto`) assumed the `red-pos1` start, a weaker
+launcher and a lighter tip threshold, so they no longer apply.
+
+| Variant | Change | Train mean | TIP |
+|---|---|---|---|
+| AutonomousUseThisCode | baseline from `red-hive` | 3.9 | 8 % |
+| HiveGarden | shoot from the start one ball at a time; collect the GARDEN along the audience wall; back into the wall at the start; shoot again; PARK | 11.8 | 19 % |
+| HG1125 … HG1200 | flywheel 1125–1200 ticks/s (no clear winner; 1200 kept) | 11.8–13.4 | 19–27 % |
+| HiveGardenSafe | turn at x = −22 and return to x = −18: from x = −12.75 the corners crossed the centre line (G402 risk) | 16.8 | 44 % |
+
+Held-out, HiveGardenSafe vs the baseline: 14.9 ± 1.2 vs 4.4 ± 0.8 points. The paired gain is
++10.4 ± 1.3, better in 61 of 64 scenarios, PASS. One caveat on that held-out result: the first
+held-out run had one crossing out of 64, from a 4° start-heading error. The return margin went from
+−16 to −18 after that run, so that held-out set was looked at once before this pass.
+
+The variant scores about 50 % of its shots, not the 70 % that AutonomousUseThisCode scores from the
+same spot. It fires each ball at a steady flywheel speed, while the team's code fires while the
+flywheel slows. The fit centred the efficiency on the team's slowing pattern.

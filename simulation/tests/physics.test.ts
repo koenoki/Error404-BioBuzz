@@ -117,6 +117,29 @@ describe("start placement", () => {
     }
   });
 
+  test("yIn: wall puts the robot flush against the end wall behind its HIVE's raised cell", async () => {
+    // red's raised cell is at the audience end (-y), blue's at the far end (+y)
+    for (const alliance of ["red", "blue"] as const) {
+      const s = await make({ alliance, xIn: alliance === "red" ? -12.75 : 12.75, yIn: "wall", heading: `aim:${alliance}` });
+      const p = s.startPose();
+      const fp = footprint(p.x / 0.0254, p.y / 0.0254, p.h, robot.lengthIn, robot.widthIn);
+      const ys = fp.map((q) => q.y);
+      if (alliance === "red") expect(Math.min(...ys)).toBeCloseTo(-72, 6);
+      else expect(Math.max(...ys)).toBeCloseTo(72, 6);
+      // facing straight up the HIVE at its raised cell
+      expect(Math.abs(Math.sin(p.h))).toBeCloseTo(1, 6);
+      expect(Math.sign(Math.sin(p.h))).toBe(alliance === "red" ? 1 : -1);
+      expect(s.result().startViolations).toEqual([]);
+      setHost(null);
+      s.free();
+      sim = null;
+    }
+  });
+
+  test("a start cannot be flush against two walls", async () => {
+    await expect(make({ alliance: "red", xIn: "wall", yIn: "wall", heading: 0 })).rejects.toThrow(/one wall/);
+  });
+
   test("a start away from the wall breaks G304.C", async () => {
     const s = await make({ alliance: "red", xIn: -40, yIn: -40, heading: 0 });
     expect(s.result().startViolations.some((v) => v.startsWith("G304.C"))).toBe(true);

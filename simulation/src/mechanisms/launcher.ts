@@ -17,6 +17,8 @@ export interface ShotRequest {
   element: "pollen" | "nectar";
   /** Exit speed (m/s), elevation and yaw relative to the robot (rad). */
   speed: number;
+  /** Flywheel surface speed (m/s) at the feed, before efficiency and spread. */
+  surface: number;
   elevation: number;
   yaw: number;
   /** Robot-frame exit point (m). */
@@ -73,7 +75,7 @@ export class Launcher {
     // the ball takes energy from the wheel
     this.omega *= 1 - this.cfg.speedDropPerShot;
     const IN = 0.0254;
-    return { launcher: this.cfg.name, element: this.cfg.element, speed, elevation, yaw, ex: this.cfg.exit.xIn * IN, ey: this.cfg.exit.yIn * IN, ez: this.cfg.exit.zIn * IN };
+    return { launcher: this.cfg.name, element: this.cfg.element, speed, surface, elevation, yaw, ex: this.cfg.exit.xIn * IN, ey: this.cfg.exit.yIn * IN, ez: this.cfg.exit.zIn * IN };
   }
 }
 

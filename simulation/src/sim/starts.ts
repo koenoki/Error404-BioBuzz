@@ -21,7 +21,7 @@ export function defaultStartFor(opmodeFqn: string, path = join(CONFIGS, "opmodes
 
 /**
  * Resolves a start given as a name from starts.yaml or inline as "alliance,x,y,heading"
- * (x may be "wall"; heading may be "aim:red").
+ * (x or y may be "wall"; heading may be "aim:red").
  */
 export function resolveStart(spec: string, starts = loadStarts()): StartPose {
   const named = starts[spec];
@@ -39,7 +39,7 @@ export function resolveStart(spec: string, starts = loadStarts()): StartPose {
     return {
       alliance: parts[0],
       xIn: parts[1] === "wall" ? "wall" : num(parts[1]!),
-      yIn: num(parts[2]!),
+      yIn: parts[2] === "wall" ? "wall" : num(parts[2]!),
       heading: parts[3]!.startsWith("aim:") ? parts[3]! : num(parts[3]!),
     };
   }

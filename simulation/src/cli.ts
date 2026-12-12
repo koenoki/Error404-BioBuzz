@@ -9,6 +9,7 @@
  *   bun sim starts                       named start poses
  *   bun sim sysid run|fit|overlay ...    system identification (doc/simulation/CALIBRATION.md)
  *   bun sim shots fit <shots.yaml>       launcher calibration from measured shots
+ *   bun sim shots rate <OpMode> --rate R launcher calibration from a reported hit rate
  *   bun sim robot-from-photos <spec.yaml> [--out dir]
  *                                        robot shape (collider, footprint, mesh) from photos + measurements
  *

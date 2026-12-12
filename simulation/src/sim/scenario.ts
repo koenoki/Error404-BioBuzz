@@ -8,7 +8,11 @@ export interface StartPose {
   alliance: Alliance;
   /** Robot centre, inches, field frame; "wall" = flush against the alliance wall. */
   xIn: number | "wall";
-  yIn: number;
+  /**
+   * Robot centre, inches; "wall" = flush against the end wall (audience or far) behind the
+   * alliance's own HIVE's raised cell: the audience wall for red, the far wall for blue.
+   */
+  yIn: number | "wall";
   /** Heading in degrees (0 = +X, toward the blue wall; CCW positive), or "aim:<alliance>" to face that hive's raised cell. */
   heading: number | string;
 }

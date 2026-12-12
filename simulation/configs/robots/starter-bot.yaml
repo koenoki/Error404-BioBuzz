@@ -78,7 +78,7 @@ launchers:
     launchSign: 1               # code runs it FORWARD with positive velocity
     flywheelInertia: 0.00045    # (estimate)
     flywheelRadiusIn: 1.89      # 96 mm wheel
-    exitEfficiency: 0.45        # (calibrate from shots)
+    exitEfficiency: 0.582       # bun sim shots rate: team scores 60-80% at 1225 ticks/s from red-hive
     speedDropPerShot: 0.10      # (calibrate from spin-up logs)
     minSurfaceSpeed: 4.0
     hoodAngleDeg: 55            # (estimate)
@@ -88,14 +88,14 @@ launchers:
       fullTravelS: 0.45
       openRange: [0.2, 1.0]     # code: closed 0.0, open 0.3
     feedIntervalS: 0.28
-    spread: { speedPct: 2.5, angleDeg: 1.2 }
+    spread: { speedPct: 3.08, angleDeg: 1.48 }   # fitted to 70% from red-hive (bun sim shots rate)
   - name: nectar
     element: nectar
     motor: { name: nectar_launcher, hub: control, port: 3, model: goBILDA 5203 6000rpm }
     launchSign: -1              # code sets REVERSE, so launching spins the motor negative in hardware
     flywheelInertia: 0.00045
     flywheelRadiusIn: 1.89
-    exitEfficiency: 0.40
+    exitEfficiency: 0.517       # no NECTAR data: scaled by the POLLEN fit (0.582 / 0.45)
     speedDropPerShot: 0.14
     minSurfaceSpeed: 4.0
     hoodAngleDeg: 55
@@ -105,7 +105,7 @@ launchers:
       fullTravelS: 0.45
       openRange: [0.0, 0.8]     # code sets REVERSE: closed 0.0 -> 1.0 in hardware, open 0.3 -> 0.7
     feedIntervalS: 0.35
-    spread: { speedPct: 3.0, angleDeg: 1.5 }
+    spread: { speedPct: 3.7, angleDeg: 1.85 }    # scaled by the POLLEN fit (x1.23)
 
 intake:
   motors:

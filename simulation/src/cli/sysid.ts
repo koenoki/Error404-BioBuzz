@@ -12,6 +12,9 @@ import { basename, dirname, join, relative } from "node:path";
 import { compileOpMode, runMatch, SIM_ROOT } from "../sim/run.ts";
 import { loadRobotConfig, mergeConfig } from "../robot/config.ts";
 import { fitShots, readShotFile } from "../calib/shots.ts";
+import { fitHitRate } from "../calib/hitrate.ts";
+import { resolveOpModeSpec } from "../sim/opmodes.ts";
+import { defaultStartFor, resolveStart } from "../sim/starts.ts";
 import { defaultScenario } from "../sim/scenario.ts";
 import { slug, writeReplay } from "../replay/io.ts";
 import { readSysIdLog } from "../calib/log.ts";
@@ -204,9 +207,13 @@ function fittedPathFor(file: string): string {
   return join(dirname(file), `${basename(file).replace(/\.yaml$/, "").replace(/\.fitted$/, "")}.fitted.yaml`);
 }
 
+const SHOTS_USAGE = `usage: bun sim shots fit <shots.yaml> [--robot R] [--out file.yaml]
+       bun sim shots rate <OpMode> --rate 0.7 [--launcher pollen] [--start name] [--robot R] [--out file.yaml]`;
+
 export async function cmdShots(args: string[]): Promise<void> {
   const [sub, ...rest] = args;
-  if (sub !== "fit") die("usage: bun sim shots fit <shots.yaml> [--robot R] [--out file.yaml]");
+  if (sub === "rate") return cmdShotsRate(rest);
+  if (sub !== "fit") die(SHOTS_USAGE);
   const { positionals, values } = parseArgs({ args: rest, allowPositionals: true, options: { robot: { type: "string" }, out: { type: "string" }, json: { type: "boolean", default: false } } });
   if (!positionals[0]) die("usage: bun sim shots fit <shots.yaml> [--robot R] [--out file.yaml]");
   const file = robotPath(values.robot);
@@ -239,4 +246,65 @@ export async function cmdShots(args: string[]): Promise<void> {
   console.log(`  spread.angleDeg ${fit.before.angleDeg.toFixed(2)} -> ${fit.angleDeg.toFixed(2)}`);
   for (const w of fit.warnings) console.log(`\nwarning: ${w}`);
   console.log(`\nfitted config: ${rel(out)}`);
+}
+
+/**
+ * `bun sim shots rate`: launcher efficiency and spread from a reported hit rate (src/calib/hitrate.ts).
+ * Runs the OpMode once from its start, then fits the launcher so its shots score at that rate.
+ */
+async function cmdShotsRate(args: string[]): Promise<void> {
+  const { positionals, values } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { rate: { type: "string" }, launcher: { type: "string" }, start: { type: "string" }, robot: { type: "string" }, seed: { type: "string", default: "1" }, out: { type: "string" }, json: { type: "boolean", default: false } },
+  });
+  if (!positionals[0] || !values.rate) die(SHOTS_USAGE);
+  let target = Number(values.rate.replace(/%$/, ""));
+  if (values.rate.endsWith("%") || target > 1) target /= 100;
+  const file = robotPath(values.robot);
+  const robot = loadRobotConfig(file);
+  const { fqn, roots } = resolveOpModeSpec(positionals[0]);
+  const startName = values.start ?? defaultStartFor(fqn) ?? "red-pos1";
+  const scenario = defaultScenario(resolveStart(startName), Number(values.seed));
+  scenario.id = `${startName}-s${values.seed}`;
+  const op = await compileOpMode(fqn, roots);
+  const run = await runMatch(op, robot, scenario, { record: false, keepSim: true });
+  const launches = [...run.sim.launches];
+  run.sim.free();
+  const names = [...new Set(launches.map((s) => s.launcher))];
+  const name = values.launcher ?? (names.length === 1 ? names[0] : undefined);
+  if (!name) die(names.length === 0 ? `${fqn} fired no shots from ${startName}: nothing to calibrate` : `${fqn} uses launchers ${names.join(", ")}: pick one with --launcher`);
+  const l = robot.launchers?.find((x) => x.name === name);
+  if (!l) die(`robot ${robot.name} has no launcher "${name}"`);
+  const fit = fitHitRate(l, launches, target, { alliance: scenario.start.alliance, hiveUp: scenario.hiveUp });
+  const r3 = (v: number) => Number(v.toPrecision(3));
+  let out: string | null = null;
+  if (values.out) {
+    out = values.out;
+    let existing: Record<string, unknown>;
+    if (existsSync(out)) existing = Bun.YAML.parse(readFileSync(out, "utf8")) as Record<string, unknown>;
+    else {
+      const parentRel = relative(dirname(out), file) || basename(file);
+      existing = { extends: parentRel.startsWith(".") ? parentRel : `./${parentRel}`, name: `${robot.name}-fitted` };
+    }
+    const patch = {
+      launchers: [{ name: l.name, exitEfficiency: r3(fit.after.exitEfficiency), spread: { speedPct: r3(fit.after.speedPct), angleDeg: r3(fit.after.angleDeg) } }],
+      calibration: { hitRate: { [l.name]: { opmode: fqn, start: startName, rate: target, shots: fit.launches, fittedAt: new Date().toISOString(), warnings: fit.warnings } } },
+    };
+    writeFileSync(out, `# Fitted by \`bun sim shots rate\`. Only fitted values are here; everything else comes from the config it extends.\n` + Bun.YAML.stringify(mergeConfig(existing, patch), null, 2) + "\n");
+  }
+  if (values.json) {
+    console.log(JSON.stringify({ opmode: fqn, start: startName, ...fit, out }, null, 2));
+    return;
+  }
+  const pct = (v: number) => `${(v * 100).toFixed(0)}%`;
+  console.log(`Hit rate: ${fqn.replace("org.firstinspires.ftc.teamcode.", "")} from ${startName}, launcher ${l.name}, ${fit.launches} shots in the match`);
+  console.log(`  target ${pct(target)}; scores now ${pct(fit.before.rate)}; with no spread at best ${pct(fit.noSpreadRate)}`);
+  console.log(`\n  exitEfficiency  ${fit.before.exitEfficiency.toFixed(3)} -> ${fit.after.exitEfficiency.toFixed(3)}`);
+  console.log(`  spread.speedPct ${fit.before.speedPct.toFixed(2)} -> ${fit.after.speedPct.toFixed(2)}`);
+  console.log(`  spread.angleDeg ${fit.before.angleDeg.toFixed(2)} -> ${fit.after.angleDeg.toFixed(2)}   (rate ${pct(fit.after.rate)})`);
+  console.log(`\n  assumes the team tuned the flywheel velocity for this spot (shots centred on the opening)`);
+  for (const w of fit.warnings) console.log(`\nwarning: ${w}`);
+  if (out) console.log(`\nfitted config: ${rel(out)}`);
+  else console.log(`\n(pass --out <file.yaml> to write these as a fitted overlay, or copy them into the robot config)`);
 }

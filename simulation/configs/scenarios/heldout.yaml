@@ -11,8 +11,8 @@ initWaitS: [0.3, 5.0]
 batteryV: [12.2, 13.7]
 frictionScale: [0.8, 1.2]
 motorVariation: { sigma: { torqueScale: 0.05, speedScale: 0.04 } }
-launcherSpreadScale: [0.8, 1.6]
-launcherEfficiencyScale: [0.94, 1.05]
+launcherSpreadScale: [0.75, 1.3]
+launcherEfficiencyScale: [0.96, 1.04]
 intakeSuccessScale: [0.8, 1.05]
 camera:
   rangeNoise: [0.005, 0.025]
@@ -21,6 +21,7 @@ camera:
   extraLatencyS: [0.0, 0.05]
   lightingGain: [0.55, 1.45]
   pixelNoise: [1, 6]
-tipMassKg: [0.18, 0.205]
+# HIVE tip threshold, kg: the team sees tips from 8 POLLEN (0.199) to 4 NECTAR + 3 POLLEN (0.240)
+tipMassKg: [0.195, 0.245]
 odometryScaleError: { sigma: { x: 0.012, y: 0.012 } }
 imuDriftDegPerMin: [0.0, 1.2]
