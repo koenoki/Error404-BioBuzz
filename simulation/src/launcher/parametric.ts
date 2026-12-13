@@ -29,7 +29,8 @@ export function generate(g: GenerateSpec): Generated {
   const ball = m(ELEMENT[g.ball === "nectar" ? "nectarRed" : "pollen"].diaIn);
   const gap = (g.gapMm ?? ball * 1000 * 0.85) / 1000;
   const exit = deg(g.exitAngleDeg ?? 60);
-  const lane = ball / 2 + 0.003; // side plate half-spacing
+  const laneBall = Math.max(ball, m(ELEMENT[(g.laneBall ?? g.ball) === "nectar" ? "nectarRed" : "pollen"].diaIn));
+  const lane = laneBall / 2 + 0.003; // side plate half-spacing
   const parts: PartMesh[] = [cylinder("Flywheel", R, W, 48)];
   const rc = R + gap; // ramp/hood surface radius
   const entryGap = ball + 0.006; // no squeeze where the ball enters

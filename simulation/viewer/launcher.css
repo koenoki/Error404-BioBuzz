@@ -51,3 +51,13 @@ details summary { cursor: pointer; color: var(--text-secondary); }
 #tooltip { position: fixed; pointer-events: none; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; font-size: 12px; z-index: 10; max-width: 320px; }
 #tooltip b { font-weight: 600; }
 #tooltip .k { color: var(--text-secondary); }
+
+/* angle study: robot aim = series 1, turret aim = series 2 (fixed order) */
+.chart svg.angles { height: 260px; }
+.chart .s-robot { stroke: var(--series-1); fill: var(--series-1); }
+.chart .s-turret { stroke: var(--series-2); fill: var(--series-2); }
+.chart polyline.s-robot, .chart polyline.s-turret { fill: none; stroke-width: 2; }
+.chart circle.s-robot, .chart circle.s-turret { stroke: var(--surface-1); stroke-width: 2; }
+.chart .zero { stroke: var(--text-secondary); stroke-dasharray: 3 3; }
+.chart .end-label { fill: var(--text-primary); font-size: 12px; }
+.swatch-l { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 4px; }

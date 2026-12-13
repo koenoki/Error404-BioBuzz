@@ -12,6 +12,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { BallMeasurements, BallKind } from "../physics/ball.ts";
 import type { Calibration } from "../physics/ballworld.ts";
+import type { CellCalibration } from "../field/cellContact.ts";
+import { servoSpec, type ServoSpec } from "../physics/servo.ts";
 
 export const LAUNCHERS_DIR = resolve(import.meta.dir, "../../configs/launchers");
 
@@ -60,10 +62,54 @@ export interface GenerateSpec {
   gapMm?: number;
   /** Launch angle the ramp/hood's exit points at (deg above horizontal). */
   exitAngleDeg?: number;
-  /** Ball the lane is sized for (side plates). */
+  /** Ball the gap and feed are sized for. */
   ball?: BallKind;
+  /** Ball the lane (side plates) is sized for, if wider: a dual-element launcher's NECTAR. Default `ball`. */
+  laneBall?: BallKind;
   wheelMaterial?: string;
   rampMaterial?: string;
+}
+
+/** A servo, by library name (src/physics/servo.ts) or as a custom spec. */
+export type ServoRef = string | (Omit<ServoSpec, "name"> & { name?: string });
+
+/**
+ * A servo that moves CAD parts (e.g. the back wall, to fit NECTAR or POLLEN). Motors and servos
+ * are usually not in the CAD: the design says what they move and how. Launcher frame, mm.
+ */
+export interface ServoMechanism {
+  servo: ServoRef;
+  /** Globs on CAD part names: the parts it moves (they move together). */
+  parts: string[];
+  /** Turns them about an axis through a pivot... */
+  rotate?: { axis: [number, number, number]; pivotMm: [number, number, number] };
+  /** ...or slides them (a rack, a linkage near its middle). */
+  translate?: { direction: [number, number, number]; mmPerServoDeg: number };
+  /** Rotate: mechanism deg per servo deg (gears, a linkage). Default 1. */
+  ratio?: number;
+  /** Servo position (0-1) the CAD was drawn at. */
+  cadPosition: number;
+  /** Servo position for each element. */
+  positions: Partial<Record<BallKind, number>>;
+}
+
+/** A turret: a servo turns the launcher (or part of it) about a vertical axis. */
+export interface TurretSpec {
+  servo: ServoRef;
+  /** Turret deg per servo deg (gearing). Default 1. */
+  ratio?: number;
+  /** Servo position (0-1) with the launcher at its mount yaw. Default 0.5. */
+  centerPosition?: number;
+  /** Turret travel limits (deg from centre). Default: the servo's range through the ratio. */
+  limitsDeg?: [number, number];
+  /** The vertical axis: its point in the launcher frame (mm, x and y). */
+  pivotMm: [number, number];
+  /** Globs on CAD part names: what turns. Default every part. */
+  carries?: string[];
+  /** The feed turns with the turret (default). False: a fixed transfer feeds the turned launcher at an angle. */
+  feedTurns?: boolean;
+  /** Aim error from gear lash and servo deadband, 1 sigma (deg). Default 0.3. */
+  backlashDeg?: number;
 }
 
 export interface LauncherDesign {
@@ -98,13 +144,22 @@ export interface LauncherDesign {
     velocityMs: [number, number, number];
     /** Seconds between balls in a burst. */
     intervalS?: number;
+    /** A different feed for an element (a dual-element launcher: the bigger ball sits higher). */
+    byElement?: Partial<Record<BallKind, { atMm?: [number, number, number]; velocityMs?: [number, number, number] }>>;
   };
+  /** Servos that move parts (a back wall that fits each element...). */
+  servos?: Record<string, ServoMechanism>;
+  turret?: TurretSpec;
   /** Real-world spread, 1 sigma. Defaults in DEFAULT_VARIATION. */
   variation?: Partial<Variation>;
   /** Measured ball properties (squish, bounce...), per element. */
   balls?: Partial<Record<BallKind, BallMeasurements>>;
-  /** Multipliers fitted to real shots (bun sim launcher fit). */
-  calibration?: Calibration;
+  /**
+   * Multipliers fitted to real shots (bun sim launcher fit). cellRestitution / cellFriction scale
+   * the HIVE CELL's contact (configs/hive.yaml): fit them from bounce-out counts, then move them
+   * into configs/hive.yaml, since the CELL is the same for every launcher.
+   */
+  calibration?: Calibration & CellCalibration;
   battery?: { volts?: number; internalOhm?: number };
 }
 
@@ -180,6 +235,53 @@ export function validate(d: LauncherDesign, path: string): void {
   }
   if (!d.wheels || !Object.keys(d.wheels).length) fail(path, "wheels: at least one wheel group");
   if (!d.cad.generate && (!d.feed?.atMm || !d.feed?.velocityMs)) fail(path, "feed: atMm and velocityMs are required");
+  for (const k of Object.keys(d.feed?.byElement ?? {})) if (!d.elements.includes(k as BallKind)) fail(path, `feed.byElement.${k}: not one of this launcher's elements`);
+  const servo = (where: string, r: ServoRef) => {
+    try {
+      return servoSpec(r);
+    } catch (e) {
+      fail(path, `${where}: ${(e as Error).message}`);
+    }
+  };
+  const unit = (v: number | undefined) => v !== undefined && v >= 0 && v <= 1;
+  const vec = (a: unknown, n: number) => Array.isArray(a) && a.length === n && a.every((x) => Number.isFinite(x));
+  for (const [name, sm] of Object.entries(d.servos ?? {})) {
+    const w = `servos.${name}`;
+    servo(w, sm.servo);
+    if (!Array.isArray(sm.parts) || !sm.parts.length) fail(path, `${w}.parts: the CAD parts it moves (globs)`);
+    if (!!sm.rotate === !!sm.translate) fail(path, `${w}: give rotate { axis, pivotMm } or translate { direction, mmPerServoDeg }`);
+    if (sm.rotate && (!vec(sm.rotate.axis, 3) || !vec(sm.rotate.pivotMm, 3) || Math.hypot(...sm.rotate.axis) === 0)) fail(path, `${w}.rotate: axis [x, y, z] (not zero) and pivotMm [x, y, z]`);
+    if (sm.translate && (!vec(sm.translate.direction, 3) || Math.hypot(...sm.translate.direction) === 0 || !Number.isFinite(sm.translate.mmPerServoDeg))) fail(path, `${w}.translate: direction [x, y, z] (not zero) and mmPerServoDeg`);
+    if (!unit(sm.cadPosition)) fail(path, `${w}.cadPosition: the servo position (0-1) the CAD was drawn at`);
+    if (!sm.positions || typeof sm.positions !== "object") fail(path, `${w}.positions: a position (0-1) per element`);
+    for (const [k, v] of Object.entries(sm.positions)) {
+      if (!d.elements.includes(k as BallKind)) fail(path, `${w}.positions.${k}: not one of this launcher's elements`);
+      if (!unit(v)) fail(path, `${w}.positions.${k}: a servo position 0-1`);
+    }
+  }
+  const t = d.turret;
+  if (t) {
+    const spec = servo("turret", t.servo)!;
+    if (!vec(t.pivotMm, 2)) fail(path, "turret.pivotMm: [x, y] of its vertical axis, launcher frame (mm)");
+    if (t.centerPosition !== undefined && !unit(t.centerPosition)) fail(path, "turret.centerPosition: a servo position 0-1");
+    if (t.ratio !== undefined && !(t.ratio > 0)) fail(path, "turret.ratio: turret deg per servo deg, > 0");
+    if (t.limitsDeg && !(vec(t.limitsDeg, 2) && t.limitsDeg[0] < 0 && t.limitsDeg[1] > 0)) fail(path, "turret.limitsDeg: [min < 0, max > 0]");
+    if (t.backlashDeg !== undefined && !(t.backlashDeg >= 0)) fail(path, "turret.backlashDeg: >= 0");
+    const reach = turretReach({ ...t, servo: spec });
+    if (t.limitsDeg && (t.limitsDeg[0] < reach[0] - 1e-9 || t.limitsDeg[1] > reach[1] + 1e-9)) fail(path, `turret.limitsDeg: the servo reaches only ${reach[0].toFixed(0)} to ${reach[1].toFixed(0)} deg through the ratio`);
+  }
+}
+
+/** The turret angles (deg) the servo can reach, from centre. */
+export function turretReach(t: Omit<TurretSpec, "servo"> & { servo: ServoSpec }): [number, number] {
+  const c = t.centerPosition ?? 0.5;
+  const k = t.servo.rangeDeg * (t.ratio ?? 1);
+  return [-c * k, (1 - c) * k];
+}
+
+/** The turret's limits (deg from centre): given, or what the servo reaches. */
+export function turretLimits(t: TurretSpec): [number, number] {
+  return t.limitsDeg ?? turretReach({ ...t, servo: servoSpec(t.servo) });
 }
 
 /** Glob match (* and ?), case-insensitive. */

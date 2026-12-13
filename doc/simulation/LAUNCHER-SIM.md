@@ -31,9 +31,14 @@ One shot, end to end, in one physics integrator (`src/physics/ballworld.ts`):
    all come out of this; none of them is an input.
 3. **Flight.** Gravity, quadratic drag and Magnus lift from the spin (`src/physics/aero.ts`,
    shared with the match simulator's projectiles).
-4. **The HIVE.** Both CELLs of our HIVE as thin plates (`src/field/hiveMesh.ts`, built from the
-   same geometry the match simulator uses), so a ball meets the rim, can bounce off it, go in, or
-   go in and bounce back out. Scored = still in the raised CELL 0.4 s later (or at rest in it).
+4. **The HIVE.** The CELLs of both HIVEs as thin plates (`src/field/hiveMesh.ts`, built from the
+   same geometry the match simulator uses), and any balls already resting in them
+   (`--cell-balls`), through the CELL physics the match simulator also uses
+   (`src/field/cellContact.ts`, properties in `configs/hive.yaml`). A ball meets the rim, can bounce
+   off it, go in, or go in and come back out: a raised CELL's floor slopes down toward its back
+   wall, and a ball with heavy backspin drives back up it and out (topspin drives it in). Scored =
+   settled in the raised CELL, or unable to climb out with the energy it (and the balls around it)
+   has left. Each shot reports its spin on arrival, split into the CELL's axes.
 
 Each miss is classified: `bounced-out` (went in, came out), `rim-out` (hit the CELL without going
 in), `low` / `high` / `wide` (passed the opening's plane below, above or beside it), `short`,
@@ -79,6 +84,9 @@ bun sim launcher materials                     # the material library
 bun sim launcher shoot example-underhand --tps 1325            # one shot in detail
 bun sim launcher sweep example-underhand --speeds 1150:1450:25 --n 100 --from red-hive
 bun sim launcher sweep example-underhand --distance 40 --lateral 0 --burst 3
+bun sim launcher sweep example-dual-turret --element nectar --cell-balls 3:nectar   # NECTAR, into a CELL holding 3
+bun sim launcher shoot example-dual-turret --bearing 30 --turn-with turret --distance 60
+bun sim launcher angles example-dual-turret --distance 60 --bearings=-60:60:15 --n 40   # robot vs turret aim
 bun sim launcher compare example-underhand observations.yaml  # simulation vs the real launcher
 bun sim launcher fit example-underhand observations.yaml      # fit the calibration multipliers
 bun sim view                                   # http://127.0.0.1:5173/ -> Launcher design
@@ -136,6 +144,72 @@ variation: { feedPositionMm: 1.5, squishPct: 10, frictionPct: 8, robotPositionIn
 calibration: { stiffness: 1.0, wheelFriction: 1.0 }   # written by `launcher fit`
 ```
 
+### Servos (a back wall for NECTAR or POLLEN) and a turret
+
+The CAD usually leaves out the flywheel motor and the servos. The design says what they move:
+
+```yaml
+elements: [pollen, nectar]
+feed:
+  atMm: [-28.3, 0, -93.9]              # POLLEN
+  byElement:
+    nectar: { atMm: [-37.4, 0, -88.4] }  # the bigger ball sits further out
+servos:
+  backwall:
+    servo: goBILDA 2000 Torque          # library (src/physics/servo.ts) or { rangeDeg, secPer60, stallNm }
+    parts: [Hood, Lead-in]              # CAD parts it moves (globs)
+    translate: { direction: [-1, 0, -0.15], mmPerServoDeg: 0.12 }   # a rack (launcher frame)
+    # rotate: { axis: [0, 1, 0], pivotMm: [-60, 0, 20] }  with  ratio: 1  (mechanism deg per servo deg)
+    cadPosition: 0.3                    # servo position the CAD was drawn at
+    positions: { pollen: 0.3, nectar: 0.77 }
+turret:
+  servo: Axon MAX+
+  ratio: 0.5                            # turret deg per servo deg
+  centerPosition: 0.5                   # servo position with the launcher at its mount yaw
+  limitsDeg: [-75, 75]
+  pivotMm: [-40, 0]                     # its vertical axis (launcher frame, x and y)
+  carries: ["*"]                        # parts that turn with it (default all)
+  feedTurns: true                       # false: a fixed transfer feeds the turned launcher at an angle
+  backlashDeg: 0.5                      # aim error, 1 sigma
+```
+
+Each shot sets every servo to its element's position (or `--servo backwall=0.6`). `launcher shoot`
+and `info` report the peak torque the ball puts on each servo against its stall torque (above it,
+the ball pushes the wall back), and the time to switch elements. Servo values in the library are
+nominal at about 6 V: check your servo's datasheet and time a full sweep under load.
+
+Shots are simulated in the turret's frame, so the launcher's meshes never move: turning the turret
+by θ turns the HIVE, the parts that stay with the robot and a fixed feed by −θ instead. Backlash is
+drawn per shot whenever the design has a turret (it is there even when the turret is centred).
+
+### Shooting at an angle
+
+`--bearing` places the robot `--distance` inches from the raised CELL's opening, that many degrees
+around it from straight out (+ = to the left facing the HIVE). Two ways to aim:
+
+- `--turn-with robot`: the robot turns, the turret stays centred.
+- `--turn-with turret`: the robot stays squared to the HIVE (or at `--heading`), the turret turns.
+
+Both aim the launcher's real exit line (where and which way a nominal ball leaves, measured by a
+shot without the HIVE at the aiming speed, the middle of the speeds swept) at the opening's centre;
+the speed then sets how far it carries. A turret carrying the feed turns that line rigidly about
+its axis. A fixed feed meets the turned launcher at an angle: the side plates turn the ball into
+the lane (a little slower, slightly off line, with rifle spin), so the line is measured again at
+the turret's angle.
+
+`launcher angles` sweeps the speeds at each bearing, for each way of aiming, and prints (and saves
+for the page) the best speed and rate, the misses, the spin the ball leaves with (backspin,
+sidespin, rifle) and the spin it reaches the CELL with in the CELL's axes, the robot heading and
+turret angle, and the turret-minus-robot difference in points per bearing. Bearings a turret
+cannot reach are marked. On the page: pick "angles" under Study; the charts show the best rate and
+the backspin at the CELL against bearing, one line per way of aiming.
+
+What differs between the two: where the ball leaves (the turret swings the exit about its axis;
+turning the robot swings it about the robot's centre), how a fixed feed meets a turned launcher,
+and the aim errors (robot heading error from odometry in both; turret backlash with a turret).
+The ball's spin about its own path does not depend on how it was aimed unless the feed is fixed;
+what changes with the bearing is the angle it reaches the CELL at.
+
 STL works too (`files: [ramp.stl, flywheel.stl, ...]`, one part per file, `units: mm`). Open
 (non-watertight) parts get no mass; spinning parts need a closed mesh or `massG`. `launcher info`
 warns about both, about parts no rule matches, and about wheels that aren't round about their
@@ -174,15 +248,23 @@ observations:
 4. **Shots:** exit speed (slow-motion video beside a ruler, 240 fps is enough) or landing
    distances at 3 flywheel speeds; the hit rate from a known position; the flywheel's velocity log
    during a burst. These go in `observations.yaml`.
-5. **The HIVE CELL's material** (it sets how much a ball bounces back out; polycarbonate assumed).
+5. **The HIVE CELL's bounce and grip** (`configs/hive.yaml`: how high a ball dropped onto the
+   CELL's floor rebounds, and the angle at which a ball starts to slide on it), and bounce-out
+   counts (`bouncedOut:` in observations, fitted by `launcher fit` as `cellRestitution` and
+   `cellFriction`). The defaults reproduce what the team saw: shots without much spin stay,
+   heavy backspin comes back out.
 
 ## What it does not model yet
 
 - More than one ball in the launcher at a time (bursts are sequential: each ball leaves before
-  the next is fed). Ball–ball contact is the next addition to BallWorld.
+  the next is fed). BallWorld has ball–ball contact now (used at the HIVE), so this is a matter of
+  feeding the next ball into the same world.
 - Flexing parts other than the contact patch (a hood that bends, a wheel's spokes).
 - Non-round spinning parts in contact (a star-shaped compliant wheel is treated as its outer
   cylinder); the robot moving while it shoots; the HIVE tipping during a burst.
+- Servos as rigid holders: the ball's load is reported against the stall torque, but the servo
+  does not give way during the shot, and the turret does not move while the ball is in the
+  launcher. Servo travel time is reported, not simulated within a match.
 - The ball's own surface (dimples, seams); its Magnus lift is a smooth-sphere fit (`liftScale`).
 
 ## Adding another simulation

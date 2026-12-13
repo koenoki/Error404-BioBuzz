@@ -9,11 +9,10 @@
 import { BallWorld, type StaticBody, type Wheel } from "../physics/ballworld.ts";
 import { ballSpec, type BallKind, type BallSpec } from "../physics/ball.ts";
 import { Battery, MotorUnit } from "../physics/motor.ts";
-import { material } from "../physics/materials.ts";
-import { buildTriMesh } from "../physics/trimesh.ts";
 import { newHub, newMotorPort } from "../sdk/ports.ts";
 import { cellFrame, restTilt } from "../field/hive.ts";
-import { CELL_MATERIAL, cellMesh, insideCell, openingProfileM, upCellOf } from "../field/hiveMesh.ts";
+import { openingProfileM, upCellOf } from "../field/hiveMesh.ts";
+import { cellKey, cellScene, CellWatch, flightSpin, loadHiveContact, nearCells, otherBallsEnergy, packCell, CELL_DT_CONTACT, type CellArrival, type RestingBall } from "../field/cellContact.ts";
 import { FIELD, m, type Alliance, type CellSide } from "../field/spec.ts";
 import type { V3 } from "../field/geometry.ts";
 import type { Rng } from "../sim/rng.ts";
@@ -24,6 +23,7 @@ import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { variationOf } from "./design.ts";
 import type { LauncherModel, ModelWheel } from "./model.ts";
+import { feedFor, fixedBody, servoBodies, servoTorque, turretFrame } from "./actuators.ts";
 
 const IN = 0.0254;
 
@@ -38,6 +38,15 @@ export type Placement =
       lateralIn?: number;
       /** Point the launcher's line (default) or the robot's centre line at the opening. */
       aim?: "launcher" | "robot";
+      /**
+       * Around the CELL (deg from straight out of it, + = to the left when facing the HIVE), at
+       * `distanceIn`. With a bearing the robot is aimed along the launcher's real exit line (from a
+       * shot without the HIVE, src/launcher/aim.ts), turning `turnWith` (default robot).
+       */
+      bearingDeg?: number;
+      /** robot: the robot turns, the turret stays centred. turret: the robot keeps `headingDeg` (default: the launcher squared to the HIVE) and the turret turns. */
+      turnWith?: "robot" | "turret";
+      headingDeg?: number;
     };
 
 export interface Pose {
@@ -45,11 +54,13 @@ export interface Pose {
   y: number;
   h: number;
   alliance: Alliance;
+  /** Turret angle (deg from centre, + = counter-clockwise from above), for a design with a turret. */
+  turretDeg?: number;
 }
 
 /**
- * scored: came to rest in (or stayed 0.4 s in) the raised CELL. bounced-out: went in and came back
- * out. rim-out: hit the CELL's rim or outside without going in. low / high / wide: passed the opening's plane below, above
+ * scored: settled in the raised CELL (src/field/cellContact.ts, shared with the match simulator).
+ * bounced-out: went in and came back out. rim-out: hit the CELL's rim or outside without going in. low / high / wide: passed the opening's plane below, above
  * or beside the opening without touching it. short: never reached the opening's plane. hive: hit the
  * other CELL. jam: still in the launcher after 1 s. dropped: fell out of the launcher.
  */
@@ -59,18 +70,35 @@ export const OUTCOMES: Outcome[] = ["scored", "bounced-out", "rim-out", "low", "
 
 export interface ShotResult {
   outcome: Outcome;
-  /** Ball state as it left the launcher (robot frame). */
-  exit: { t: number; speed: number; elevationDeg: number; yawDeg: number; spinRpm: number; backspinRpm: number; pos: V3 } | null;
+  /**
+   * Ball state as it left the launcher (robot frame). Spin about its own flight path: backspin
+   * (+ lifts it), sidespin (about vertical, + = counter-clockwise from above), rifle (about the path).
+   */
+  exit: { t: number; speed: number; elevationDeg: number; yawDeg: number; spinRpm: number; backspinRpm: number; sidespinRpm: number; rifleRpm: number; pos: V3 } | null;
   /** Wheel speed (ticks/s at the motor) when the ball arrived, lowest during the shot, and the drop (%). */
   wheel: { atFeedTps: number; minTps: number; dropPct: number; recoverS: number | null };
   peakSqueezeN: number;
   timeInLauncherS: number;
+  /** The ball's radius (m) in this shot (it varies from ball to ball). */
+  radius: number;
   flightS: number;
   /** Touched the target CELL (rim, walls) before the end. */
   touchedCell: boolean;
   entrySpeed: number | null;
+  /**
+   * As it reached the target CELL's opening, before touching it: speed, direction relative to
+   * straight in, and spin in the CELL's axes (backspin about its cross axis, which is what bounces
+   * balls back out).
+   */
+  arrival: Omit<CellArrival, "cell"> | null;
+  /** Knocked a ball that was resting in the CELL out of it. */
+  knockedOut: number;
   /** Where the ball first reached the floor (robot frame, m), if it did. */
   landing: V3 | null;
+  /** The turret's angle in this shot (deg; aim plus backlash), 0 without one. */
+  turretDeg: number;
+  /** Each servo that moves parts: its position, and the peak torque the ball put on it against its stall torque. */
+  servoLoads: { name: string; position: number; peakNm: number; stallNm: number }[];
   /** Ball path (robot frame, m): t, x, y, z every few ms. Only if recorded. */
   path?: number[];
   /** Wheel speed trace (t, ticks/s), only if recorded. */
@@ -88,17 +116,20 @@ export interface ShotVariation {
   dxIn: number;
   dyIn: number;
   dhDeg: number;
+  /** Turret aim error (backlash), deg. */
+  dTurretDeg: number;
 }
 
-export const NO_VARIATION: ShotVariation = { feedOffset: { x: 0, y: 0, z: 0 }, feedSpeedScale: 1, diaScale: 1, massScale: 1, squishScale: 1, frictionScale: 1, dxIn: 0, dyIn: 0, dhDeg: 0 };
+export const NO_VARIATION: ShotVariation = { feedOffset: { x: 0, y: 0, z: 0 }, feedSpeedScale: 1, diaScale: 1, massScale: 1, squishScale: 1, frictionScale: 1, dxIn: 0, dyIn: 0, dhDeg: 0, dTurretDeg: 0 };
 
-export function sampleShotVariation(mdl: LauncherModel, rng: Rng): ShotVariation {
+export function sampleShotVariation(mdl: LauncherModel, rng: Rng, element?: BallKind): ShotVariation {
   const v = variationOf(mdl.design);
   const g = () => rng.gauss();
   const f = v.feedPositionMm / 1000;
-  return {
+  const feed = (element && mdl.feeds[element]) || mdl.feed;
+  const out: ShotVariation = {
     feedOffset: { x: g() * f, y: g() * f, z: g() * f },
-    feedSpeedScale: Math.max(0, 1 + (g() * v.feedSpeedMs) / Math.max(0.05, Math.hypot(mdl.feed.vel.x, mdl.feed.vel.y, mdl.feed.vel.z))),
+    feedSpeedScale: Math.max(0, 1 + (g() * v.feedSpeedMs) / Math.max(0.05, Math.hypot(feed.vel.x, feed.vel.y, feed.vel.z))),
     diaScale: 1 + (g() * v.ballDiameterPct) / 100,
     massScale: 1 + (g() * v.ballMassPct) / 100,
     squishScale: Math.max(0.2, 1 + (g() * v.squishPct) / 100),
@@ -106,7 +137,11 @@ export function sampleShotVariation(mdl: LauncherModel, rng: Rng): ShotVariation
     dxIn: g() * v.robotPositionIn,
     dyIn: g() * v.robotPositionIn,
     dhDeg: g() * v.robotHeadingDeg,
+    dTurretDeg: 0,
   };
+  // drawn last, and only with a turret, so designs without one keep their random stream
+  if (mdl.turret) out.dTurretDeg = g() * mdl.turret.backlashDeg;
+  return out;
 }
 
 // ------------------------------------------------------------------ robot placement
@@ -231,13 +266,18 @@ export interface ShotOptions {
   noHive?: boolean;
   /** Integrator settings (tests: convergence). */
   solver?: Partial<Pick<BallWorld, "radPerStep" | "dtContact" | "approachStep" | "dtCoarse">>;
+  /** Balls already resting in the target CELL (packed along its back wall), of the shot's element unless given. */
+  cellBalls?: number | { kind: BallKind; n: number };
+  /** Servo positions (0-1) by servo name, instead of the element's. */
+  servoPositions?: Record<string, number>;
 }
 
 /** Bounds of the launcher (robot frame), expanded by `pad`. */
-function launcherBounds(mdl: LauncherModel, pad: number): { min: number[]; max: number[] } {
+function launcherBounds(mdl: LauncherModel, pad: number, extra: StaticBody[] = []): { min: number[]; max: number[] } {
   const b = mdl.staticMesh.bounds;
   const min = [...b.min];
   const max = [...b.max];
+  for (const e of extra) for (let k = 0; k < 3; k++) (min[k] = Math.min(min[k]!, e.mesh.bounds.min[k]!)), (max[k] = Math.max(max[k]!, e.mesh.bounds.max[k]!));
   for (const w of mdl.wheels)
     for (const c of w.cylinders) {
       const r = Math.hypot(c.radius, c.width / 2);
@@ -252,32 +292,43 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
   const spec: BallSpec = { ...base, radius: base.radius * v.diaScale, mass: base.mass * v.massScale, squishK: base.squishK * v.squishScale };
   const cal = mdl.design.calibration ?? {};
 
-  // field -> robot frame for the HIVE
+  // field -> robot -> turret frame (the simulation's frame: the launcher's meshes never move)
   const pose = { x: o.pose.x + v.dxIn * IN, y: o.pose.y + v.dyIn * IN, h: o.pose.h + (v.dhDeg * Math.PI) / 180 };
+  const turretDeg = mdl.turret ? (o.pose.turretDeg ?? 0) + v.dTurretDeg : 0;
+  const tf = turretFrame(mdl, turretDeg);
   const ch = Math.cos(pose.h), sh = Math.sin(pose.h);
   const toRobot = (p: V3): V3 => {
     const dx = p.x - pose.x, dy = p.y - pose.y;
-    return { x: ch * dx + sh * dy, y: -sh * dx + ch * dy, z: p.z };
+    return tf.toTurret({ x: ch * dx + sh * dy, y: -sh * dx + ch * dy, z: p.z });
   };
-  const toField = (p: V3): V3 => ({ x: pose.x + ch * p.x - sh * p.y, y: pose.y + sh * p.x + ch * p.y, z: p.z });
+  const toField = (q: V3): V3 => {
+    const p = tf.toRobot(q);
+    return { x: pose.x + ch * p.x - sh * p.y, y: pose.y + sh * p.x + ch * p.y, z: p.z };
+  };
 
   const bodies: StaticBody[] = [{ name: "launcher", mesh: mdl.staticMesh, materials: mdl.staticMaterials }];
+  const servoSet = servoBodies(mdl, o.element, o.servoPositions);
+  const servoBodyAt = new Map<number, number>(); // body index -> servoSet index
+  servoSet.forEach((sb, i) => servoBodyAt.set(bodies.push(sb.body) - 1, i));
+  const fixed = fixedBody(mdl, turretDeg);
+  if (fixed) bodies.push(fixed);
   const alliance = o.pose.alliance;
   const up = upCellOf(alliance);
-  const tilt = restTilt(up);
-  const upFrame = cellFrame(alliance, up, tilt);
-  if (!o.noHive) {
-    const cellMat = material(CELL_MATERIAL);
-    for (const side of ["audience", "far"] as CellSide[]) {
-      const cm = cellMesh(cellFrame(alliance, side, tilt));
-      const pos: number[] = [];
-      for (let i = 0; i < cm.positions.length; i += 3) {
-        const p = toRobot({ x: cm.positions[i]!, y: cm.positions[i + 1]!, z: cm.positions[i + 2]! });
-        pos.push(p.x, p.y, p.z);
-      }
-      bodies.push({ name: `cell-${side}`, mesh: buildTriMesh([{ positions: pos, indices: cm.indices, material: 0 }], 0.05), materials: [cellMat] });
-    }
+  const upFrame = cellFrame(alliance, up, restTilt(up));
+  // every CELL of both HIVEs (a shot from the side can meet the other HIVE), at match-start tilts,
+  // and any balls already resting in the target CELL
+  const hiveCfg = loadHiveContact();
+  const resting: RestingBall[] = [];
+  const cb = typeof o.cellBalls === "number" ? { kind: o.element, n: o.cellBalls } : o.cellBalls;
+  if (cb && !o.noHive) {
+    const r = ballSpec(cb.kind, hiveCfg.balls?.[cb.kind]).radius;
+    packCell(upFrame, Array(cb.n).fill(r)).forEach((pos) => resting.push({ alliance, side: up, kind: cb.kind, pos }));
   }
+  const scene = o.noHive
+    ? null
+    : cellScene({ tilts: { red: restTilt(upCellOf("red")), blue: restTilt(upCellOf("blue")) }, cfg: hiveCfg, cal: cal, resting, transform: toRobot });
+  if (scene) bodies.push(...scene.bodies);
+  const targetCell = scene?.cells.find((c) => c.key === cellKey(alliance, up)) ?? null;
 
   const wheels: Wheel[] = [];
   const wheelOwner: number[] = [];
@@ -288,7 +339,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
     }
   });
 
-  const feed = mdl.feed;
+  const feed = feedFor(mdl, o.element, turretDeg);
   const fs = v.feedSpeedScale;
   const world = new BallWorld(
     spec,
@@ -300,7 +351,21 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
       spin: { x: 0, y: 0, z: 0 },
     },
     { ...cal, friction: (cal.friction ?? 1) * v.frictionScale },
+    scene?.others ?? [],
   );
+  const watch = scene ? new CellWatch(scene.cells, spec, targetCell, hiveCfg) : null;
+  const rotField = (q0: V3): V3 => {
+    const q = tf.toRobotVec(q0);
+    return { x: ch * q.x - sh * q.y, y: sh * q.x + ch * q.y, z: q.z };
+  };
+  const peakServo = new Float64Array(servoSet.length);
+  if (servoSet.length)
+    world.onBodyContact = (k, fx, fy, fz, px, py, pz) => {
+      const i = servoBodyAt.get(k);
+      if (i === undefined) return;
+      const tq = Math.abs(servoTorque(servoSet[i]!.servo, { x: fx, y: fy, z: fz }, { x: px, y: py, z: pz }));
+      if (tq > peakServo[i]!) peakServo[i] = tq;
+    };
   if (o.solver) Object.assign(world, o.solver);
   const perDrive = new Float64Array(o.drives.length);
   world.driveWheels = (torques, dt) => {
@@ -315,7 +380,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
     for (let i = 0; i < wheels.length; i++) wheels[i]!.omega = wheelOmega(o.drives[wheelOwner[i]!]!);
   };
 
-  const lb = launcherBounds(mdl, spec.radius + 0.002);
+  const lb = launcherBounds(mdl, spec.radius + 0.002, servoSet.map((sb) => sb.body));
   const inLauncher = (p: V3) => p.x >= lb.min[0]! && p.x <= lb.max[0]! && p.y >= lb.min[1]! && p.y <= lb.max[1]! && p.z >= lb.min[2]! && p.z <= lb.max[2]!;
   const main = o.drives[0];
   const atFeedTps = main ? tpsOf(main) : 0;
@@ -326,11 +391,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
   let lastRec = -1;
   let exit: ShotResult["exit"] = null;
   let outcome: Outcome | null = null;
-  let touchedCell = false;
-  let touchedOther = false;
-  let entrySpeed: number | null = null;
   let landing: V3 | null = null;
-  let insideFor = 0;
   /** Where the ball crossed the opening's plane (inward), in opening coordinates (m), if it did. */
   let crossing: { r: number; u: number } | null = null;
   let prevField: V3 | null = null;
@@ -341,7 +402,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
     const every = exit ? 0.005 : 0.0005;
     if (!force && world.t - lastRec < every) return;
     lastRec = world.t;
-    const p = world.ball.pos;
+    const p = tf.toRobot(world.ball.pos);
     path.push(round(world.t, 5), round(p.x, 5), round(p.y, 5), round(p.z, 5));
     if (main) trace.push(round(world.t, 5), tpsOf(main));
   };
@@ -351,52 +412,46 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
     const info = world.step();
     const b = world.ball;
     if (main) minTps = Math.min(minTps, tpsOf(main));
-    for (const n of info.touching) {
-      if (n === `cell-${up}`) touchedCell = true;
-      else if (n.startsWith("cell-")) touchedOther = true;
-    }
     rec();
     if (!exit) {
       if (!inLauncher(b.pos) && info.contacts === 0) {
         const sp = Math.hypot(b.vel.x, b.vel.y, b.vel.z);
         const horiz = Math.hypot(b.vel.x, b.vel.y);
-        // spin about the axis perpendicular to the flight path, + = backspin (lift)
-        const ax = { x: -b.vel.y / Math.max(horiz, 1e-9), y: b.vel.x / Math.max(horiz, 1e-9) };
-        const backspin = -(b.spin.x * ax.x + b.spin.y * ax.y);
+        const fsp = flightSpin(b.vel, b.spin); // about the ball's own path: the same in any frame turned about z
+        const rv = tf.toRobotVec(b.vel);
         exit = {
           t: world.t,
           speed: sp,
           elevationDeg: (Math.atan2(b.vel.z, horiz) * 180) / Math.PI,
-          yawDeg: (Math.atan2(b.vel.y, b.vel.x) * 180) / Math.PI,
+          yawDeg: (Math.atan2(rv.y, rv.x) * 180) / Math.PI,
           spinRpm: (Math.hypot(b.spin.x, b.spin.y, b.spin.z) * 60) / (2 * Math.PI),
-          backspinRpm: (backspin * 60) / (2 * Math.PI),
-          pos: { ...b.pos },
+          backspinRpm: fsp.backspinRpm,
+          sidespinRpm: fsp.sidespinRpm,
+          rifleRpm: fsp.rifleRpm,
+          pos: tf.toRobot(b.pos),
         };
+        // out of the launcher: the HIVE's step size (shared with the match simulator)
+        if (o.solver?.dtContact === undefined) world.dtContact = CELL_DT_CONTACT;
         rec(true);
       } else if (world.t > 1) outcome = "jam";
       else if (b.pos.z < lb.min[2]! && b.vel.z < 0) outcome = "dropped";
       if (outcome) break;
       continue;
     }
-    // flight and the HIVE (field frame tests)
+    // flight and the HIVE (field frame tests: the shared CELL rules)
     const pf = toField(b.pos);
     if (!o.noHive && !crossing && prevField) crossing = planeCrossing(upFrame, prevField, pf);
     prevField = pf;
-    if (!o.noHive) {
-      if (insideCell(upFrame, pf, spec.radius)) {
-        if (entrySpeed === null) entrySpeed = Math.hypot(b.vel.x, b.vel.y, b.vel.z);
-        insideFor += info.dt;
-        if (insideFor > 0.4 || (insideFor > 0.1 && Math.hypot(b.vel.x, b.vel.y, b.vel.z) < 0.3)) outcome = "scored";
-      } else {
-        insideFor = 0;
-      }
+    if (watch && scene) {
+      const v = watch.update(world.t, info.dt, pf, rotField(b.vel), rotField(b.spin), info.touching, otherBallsEnergy(world.balls, scene.cells));
+      if (v) outcome = v.cell.key === targetCell!.key ? "scored" : "hive";
     }
     if (outcome) break;
     if (b.pos.z <= spec.radius && b.vel.z < 0) {
-      landing = { ...b.pos };
-      outcome = o.noHive ? "short" : classifyMiss(crossing, touchedCell, touchedOther, entrySpeed !== null);
-    } else if (Math.abs(pf.x) > half + 0.5 || Math.abs(pf.y) > half + 0.5) outcome = o.noHive ? "short" : classifyMiss(crossing, touchedCell, touchedOther, entrySpeed !== null);
-    else if (world.t > tMax) outcome = "hive";
+      landing = tf.toRobot(b.pos);
+      outcome = watch ? classifyMiss(crossing, watch, targetCell!.key) : "short";
+    } else if (Math.abs(pf.x) > half + 0.5 || Math.abs(pf.y) > half + 0.5) outcome = watch ? classifyMiss(crossing, watch, targetCell!.key) : "short";
+    else if (world.t > tMax) outcome = watch?.insideNow() ? (watch.insideNow()!.key === targetCell!.key ? "scored" : "hive") : "hive";
   }
   rec(true);
 
@@ -423,19 +478,39 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
     wheel: { atFeedTps, minTps, dropPct: atFeedTps ? (100 * (atFeedTps - minTps)) / atFeedTps : 0, recoverS },
     peakSqueezeN: world.peakNormal,
     timeInLauncherS: exit ? exit.t : world.t,
+    radius: spec.radius,
     flightS: exit ? world.t - exit.t : 0,
-    touchedCell,
-    entrySpeed,
+    touchedCell: watch && targetCell ? watch.touched.has(targetCell.key) : false,
+    entrySpeed: watch && targetCell && watch.wasIn?.key === targetCell.key ? watch.entrySpeed : null,
+    arrival: watch?.arrival ? stripCell(watch.arrival) : null,
+    knockedOut: scene ? knockedOutOf(world, scene.cells, targetCell!.key, toField) : 0,
     landing,
+    turretDeg,
+    servoLoads: servoSet.map((sb, i) => ({ name: sb.servo.name, position: sb.position, peakNm: peakServo[i]!, stallNm: sb.servo.spec.stallNm })),
     ...(o.record ? { path, wheelTrace: trace } : {}),
   };
 }
 
-/** Why a ball missed: off the rim, or where it passed the opening's plane. */
-function classifyMiss(crossing: { r: number; u: number } | null, touchedTarget: boolean, touchedOther: boolean, wasIn: boolean): Outcome {
-  if (wasIn) return "bounced-out";
-  if (touchedTarget) return "rim-out";
-  if (touchedOther) return "hive";
+function stripCell(a: CellArrival): Omit<CellArrival, "cell"> {
+  const { cell: _c, ...rest } = a;
+  return rest;
+}
+
+/** Resting balls no longer in the target CELL at the end of the shot (still moving near it count as in). */
+function knockedOutOf(world: BallWorld, cells: ReturnType<typeof cellScene>["cells"], key: string, toField: (p: V3) => V3): number {
+  let n = 0;
+  for (let i = 1; i < world.balls.length; i++) {
+    const p = toField(world.balls[i]!.state.pos);
+    if (!nearCells(cells.filter((c) => c.key === key), p, 0)) n++;
+  }
+  return n;
+}
+
+/** Why a ball missed: bounced out, off the rim, another CELL, or where it passed the opening's plane. */
+function classifyMiss(crossing: { r: number; u: number } | null, watch: CellWatch, target: string): Outcome {
+  const v = watch.verdictOnLeaving();
+  if (v?.result === "bounced-out") return v.cell.key === target ? "bounced-out" : "hive";
+  if (v?.result === "rim-out") return v.cell.key === target ? "rim-out" : "hive";
   if (!crossing) return "short";
   const prof = openingProfileM();
   const halfW = Math.max(...prof.map((p) => p.r));

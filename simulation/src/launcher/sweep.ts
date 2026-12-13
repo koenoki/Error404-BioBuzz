@@ -10,7 +10,8 @@ import { Rng } from "../sim/rng.ts";
 import type { BallKind } from "../physics/ball.ts";
 import { cellFrame, restTilt } from "../field/hive.ts";
 import { cellMesh, openingProfileM, upCellOf } from "../field/hiveMesh.ts";
-import { OUTCOMES, robotFor, type Pose, cloneDrive, makeBattery, makeDrive, resolvePlacement, sampleShotVariation, simulateShot, spinUp, stepDrive, type Outcome, type Placement, type ShotResult } from "./shot.ts";
+import { resolvePose } from "./aim.ts";
+import { OUTCOMES, robotFor, type Pose, cloneDrive, makeBattery, makeDrive, sampleShotVariation, simulateShot, spinUp, stepDrive, type Outcome, type Placement, type ShotResult } from "./shot.ts";
 import { surfaceSpeed, type LauncherModel } from "./model.ts";
 
 export interface SweepOptions {
@@ -25,6 +26,10 @@ export interface SweepOptions {
   burst?: number;
   /** Recorded example paths per speed (for the viewer). */
   examples?: number;
+  /** Balls already resting in the target CELL (of the element shot, or a given kind). */
+  cellBalls?: number | { kind: BallKind; n: number };
+  /** Servo positions (0-1) by name, instead of the element's (e.g. to test a back wall setting). */
+  servoPositions?: Record<string, number>;
   onProgress?: (done: number, total: number) => void;
 }
 
@@ -48,6 +53,21 @@ export interface SpeedResult {
   yawDeg: Stat;
   /** + = backspin (lift), - = topspin. */
   backspinRpm: Stat;
+  /** + = counter-clockwise seen from above. */
+  sidespinRpm: Stat;
+  /** Spin surface speed / exit speed (+ = backspin): the robot config's `spin.backspinRatio`. */
+  backspinRatio: Stat;
+  sidespinRatio: Stat;
+  /** At the CELL: arrival speed, and backspin about the CELL's cross axis (what decides bounce-outs). */
+  /** Spin about the flight path (a ball fed at an angle). */
+  rifleRpm: Stat;
+  arrivalSpeed: Stat;
+  arrivalBackspinRpm: Stat;
+  arrivalSidespinRpm: Stat;
+  /** About the CELL's horizontal in-axis: the part of the backspin a ball shot at an angle carries along the CELL. */
+  arrivalInAxisRpm: Stat;
+  /** Arrival direction from straight in, seen from above (deg). */
+  arrivalYawDeg: Stat;
   exitHeightIn: Stat;
   /** Exit speed / wheel surface speed. */
   efficiency: number;
@@ -63,7 +83,7 @@ export interface SweepResult {
   design: string;
   element: BallKind;
   placement: Placement;
-  pose: { xIn: number; yIn: number; headingDeg: number; alliance: string };
+  pose: { xIn: number; yIn: number; headingDeg: number; alliance: string; turretDeg: number };
   n: number;
   seed: number;
   burst: number;
@@ -71,11 +91,17 @@ export interface SweepResult {
   /** Best speed and the range within 5 points of its rate. */
   best: { tps: number; rate: number; band: [number, number] } | null;
   /** Fit for the match simulator's launcher model (configs/robots). */
-  profile: { exitEfficiency: number; hoodAngleDeg: number; spread: { speedPct: number; angleDeg: number }; speedDropPerShot: number } | null;
+  profile: { exitEfficiency: number; hoodAngleDeg: number; spread: { speedPct: number; angleDeg: number }; speedDropPerShot: number; spin: { backspinRatio: number; sidespinRatio: number; spreadPct: number } } | null;
   elapsedS: number;
   warnings: string[];
   /** For drawing: the CELLs and the target opening in the robot frame (m), the robot's size. */
   scene: { cells: { side: string; target: boolean; tris: number[] }[]; opening: number[]; robot: { lengthIn: number; widthIn: number; heightIn: number } };
+}
+
+/** The speed a bearing placement is aimed at: the middle of the speeds tried (the robot aims once). */
+export function aimTps(o: Pick<SweepOptions, "speeds">): number {
+  const s = [...o.speeds].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)] ?? 1300;
 }
 
 export function wilson(k: number, n: number, z = 1.96): [number, number] {
@@ -96,7 +122,7 @@ function stat(xs: number[]): Stat {
 
 /** Runs n shots at one speed. */
 export function shotsAtSpeed(mdl: LauncherModel, o: SweepOptions, tps: number, seed: number, done: () => void): { shots: ShotResult[]; ballInBurst: number[] } {
-  const pose = resolvePlacement(mdl, o.placement);
+  const pose = resolvePose(mdl, o.placement, o.element, aimTps(o));
   const battery = makeBattery(mdl);
   const steady = mdl.wheels.map((w) => makeDrive(w, tps));
   spinUp(steady, battery);
@@ -111,8 +137,8 @@ export function shotsAtSpeed(mdl: LauncherModel, o: SweepOptions, tps: number, s
     const drives = steady.map(cloneDrive);
     battery.voltage = steadyVolts;
     for (let k = 0; k < burst && i < o.n; k++, i++) {
-      const variation = sampleShotVariation(mdl, rng.fork(`shot${i}`));
-      const r = simulateShot(mdl, { element: o.element, pose, drives, battery, variation, record: i < examples, recoverS: 0 });
+      const variation = sampleShotVariation(mdl, rng.fork(`shot${i}`), o.element);
+      const r = simulateShot(mdl, { element: o.element, pose, drives, battery, variation, record: i < examples, recoverS: 0, cellBalls: o.cellBalls, servoPositions: o.servoPositions });
       shots.push(r);
       ballInBurst.push(k);
       done();
@@ -163,6 +189,15 @@ export function summarize(mdl: LauncherModel, tps: number, shots: ShotResult[], 
     elevationDeg: stat(exited.map((s) => s.exit!.elevationDeg)),
     yawDeg: stat(exited.map((s) => s.exit!.yawDeg)),
     backspinRpm: stat(exited.map((s) => s.exit!.backspinRpm)),
+    sidespinRpm: stat(exited.map((s) => s.exit!.sidespinRpm)),
+    backspinRatio: stat(exited.filter((s) => s.exit!.speed > 0.1).map((s) => ((s.exit!.backspinRpm * 2 * Math.PI) / 60) * (s.radius / s.exit!.speed))),
+    sidespinRatio: stat(exited.filter((s) => s.exit!.speed > 0.1).map((s) => ((s.exit!.sidespinRpm * 2 * Math.PI) / 60) * (s.radius / s.exit!.speed))),
+    rifleRpm: stat(exited.map((s) => s.exit!.rifleRpm)),
+    arrivalSpeed: stat(shots.filter((s) => s.arrival).map((s) => s.arrival!.speed)),
+    arrivalBackspinRpm: stat(shots.filter((s) => s.arrival).map((s) => s.arrival!.spin.backspinRpm)),
+    arrivalSidespinRpm: stat(shots.filter((s) => s.arrival).map((s) => s.arrival!.spin.sidespinRpm)),
+    arrivalInAxisRpm: stat(shots.filter((s) => s.arrival).map((s) => s.arrival!.spin.rifleRpm)),
+    arrivalYawDeg: stat(shots.filter((s) => s.arrival).map((s) => s.arrival!.yawDeg)),
     exitHeightIn: stat(exited.map((s) => s.exit!.pos.z / 0.0254)),
     efficiency: surface > 0 ? es.mean / surface : NaN,
     wheelDropPct: stat(shots.map((s) => s.wheel.dropPct)),
@@ -188,7 +223,7 @@ export function sweep(mdl: LauncherModel, o: SweepOptions): SweepResult {
 
 /** Best speed, profile, pose: everything but the per-speed runs (shared by the parallel runner). */
 export function finish(mdl: LauncherModel, o: SweepOptions, speeds: SpeedResult[], elapsedS: number): SweepResult {
-  const pose = resolvePlacement(mdl, o.placement);
+  const pose = resolvePose(mdl, o.placement, o.element, aimTps(o));
   let best: SweepResult["best"] = null;
   const top = speeds.reduce<SpeedResult | null>((b, s) => (!b || s.rate > b.rate ? s : b), null);
   if (top && top.rate > 0) {
@@ -205,13 +240,18 @@ export function finish(mdl: LauncherModel, o: SweepOptions, speeds: SpeedResult[
       hoodAngleDeg: round(avg((s) => s.elevationDeg.mean), 1),
       spread: { speedPct: round(avg((s) => (100 * s.exitSpeed.sd) / s.exitSpeed.mean), 2), angleDeg: round(avg((s) => Math.hypot(s.elevationDeg.sd, s.yawDeg.sd) / Math.SQRT2), 2) },
       speedDropPerShot: round(avg((s) => s.wheelDropPct.mean / 100), 3),
+      spin: {
+        backspinRatio: round(avg((s) => s.backspinRatio.mean), 3),
+        sidespinRatio: round(avg((s) => s.sidespinRatio.mean), 3),
+        spreadPct: round(avg((s) => (Math.abs(s.backspinRatio.mean) > 1e-3 ? (100 * s.backspinRatio.sd) / Math.abs(s.backspinRatio.mean) : 0)), 1),
+      },
     };
   }
   return {
     design: mdl.design.name,
     element: o.element,
     placement: o.placement,
-    pose: { xIn: round(pose.x / 0.0254, 2), yIn: round(pose.y / 0.0254, 2), headingDeg: round((pose.h * 180) / Math.PI, 2), alliance: pose.alliance },
+    pose: { xIn: round(pose.x / 0.0254, 2), yIn: round(pose.y / 0.0254, 2), headingDeg: round((pose.h * 180) / Math.PI, 2), alliance: pose.alliance, turretDeg: round(pose.turretDeg ?? 0, 2) },
     n: o.n,
     seed: o.seed ?? 1,
     burst: o.burst ?? 1,
