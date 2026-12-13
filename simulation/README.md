@@ -93,6 +93,13 @@ reads STRATEGIC from the manual's examples: 6 or more at once, 2 or more instanc
 than MOMENTARY (3 s), or 3 or more instances in AUTO. A run's `score` is its AUTO points less its
 foul points, and batches rank variants by it (`src/field/spec.ts` `FOULS`).
 
+**Shots at the HIVE.** A ball that comes near a CELL meets its walls, its rim and the balls already
+in it, with its spin (the same physics as the launcher simulator, `src/field/cellContact.ts`,
+properties in `configs/hive.yaml`). It can settle in, bounce off the rim, or go in and come back
+out: a raised CELL's floor slopes down to its back wall, so heavy backspin rolls a ball back up it.
+Launchers carry `spin.backspinRatio` in the robot config; backspin also lifts the ball in flight.
+`--hive-contact opening` keeps the old rule (crossing the opening is in) for comparison.
+
 ### Robots
 
 | Config | What it is |

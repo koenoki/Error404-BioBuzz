@@ -81,7 +81,7 @@ launchers:
     launchSign: 1               # code runs it FORWARD with positive velocity
     flywheelInertia: 0.00045    # (estimate)
     flywheelRadiusIn: 1.89      # 96 mm wheel
-    exitEfficiency: 0.621       # bun sim shots rate: team scores 60-80% at 1225 ticks/s from red-hive (refit for the 11.5 in exit)
+    exitEfficiency: 0.539       # bun sim shots rate: team scores 60-80% at 1225 ticks/s from red-hive (refit with backspin lift and CELL physics)
     speedDropPerShot: 0.10      # (calibrate from spin-up logs)
     minSurfaceSpeed: 4.0
     hoodAngleDeg: 55            # (estimate)
@@ -91,14 +91,17 @@ launchers:
       fullTravelS: 0.45
       openRange: [0.2, 1.0]     # code: closed 0.0, open 0.3
     feedIntervalS: 0.28
-    spread: { speedPct: 2.77, angleDeg: 1.33 }   # fitted to 70% from red-hive (bun sim shots rate)
+    spread: { speedPct: 1.92, angleDeg: 0.92 }   # fitted to 70% from red-hive (bun sim shots rate; 86 % of crossings stay in)
+    # (estimate) the ball rides over the wheel under a fixed hood: backspin with surface speed =
+    # exit speed (+1), less some slip. Backspin lifts it in flight and can bring it back out of the CELL.
+    spin: { backspinRatio: 0.8, spreadPct: 10 }
   - name: nectar
     element: nectar
     motor: { name: nectar_launcher, hub: control, port: 3, model: goBILDA 5203 6000rpm }
     launchSign: -1              # code sets REVERSE, so launching spins the motor negative in hardware
     flywheelInertia: 0.00045
     flywheelRadiusIn: 1.89
-    exitEfficiency: 0.552       # no NECTAR data: scaled with the POLLEN refit (x 0.621 / 0.582)
+    exitEfficiency: 0.479       # no NECTAR data: scaled with the POLLEN refits (x 0.621 / 0.582, then x 0.539 / 0.621)
     speedDropPerShot: 0.14
     minSurfaceSpeed: 4.0
     hoodAngleDeg: 55
@@ -108,7 +111,8 @@ launchers:
       fullTravelS: 0.45
       openRange: [0.0, 0.8]     # code sets REVERSE: closed 0.0 -> 1.0 in hardware, open 0.3 -> 0.7
     feedIntervalS: 0.35
-    spread: { speedPct: 3.33, angleDeg: 1.66 }   # scaled with the POLLEN refit (x 0.9)
+    spread: { speedPct: 2.31, angleDeg: 1.15 }   # scaled with the POLLEN refits
+    spin: { backspinRatio: 0.8, spreadPct: 10 }   # (estimate) as POLLEN
 
 intake:
   motors:

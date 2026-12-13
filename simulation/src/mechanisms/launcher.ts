@@ -11,6 +11,7 @@ import type { LauncherConfig } from "../robot/config.ts";
 import type { MotorUnit } from "../physics/motor.ts";
 import type { ServoPort } from "../sdk/ports.ts";
 import type { Rng } from "../sim/rng.ts";
+import { ELEMENT } from "../field/spec.ts";
 
 export interface ShotRequest {
   launcher: string;
@@ -25,6 +26,9 @@ export interface ShotRequest {
   ex: number;
   ey: number;
   ez: number;
+  /** Spin about the ball's path (rad/s): backspin (+ lifts) and sidespin (+ counter-clockwise from above). */
+  backspin: number;
+  sidespin: number;
 }
 
 export class Launcher {
@@ -72,10 +76,21 @@ export class Launcher {
     const speed = surface * this.cfg.exitEfficiency * this.efficiencyScale * (1 + rng.gauss() * (sp.speedPct / 100) * this.spreadScale);
     const elevation = ((this.cfg.hoodAngleDeg + rng.gauss() * sp.angleDeg * this.spreadScale) * Math.PI) / 180;
     const yaw = ((this.cfg.exit.yawDeg + rng.gauss() * sp.angleDeg * this.spreadScale) * Math.PI) / 180;
+    // spin: a ratio of the exit speed (no random draw without a spread, so launchers without a
+    // spin setting keep their random stream)
+    let backspin = 0;
+    let sidespin = 0;
+    const spin = this.cfg.spin;
+    if (spin) {
+      const r = (ELEMENT[this.cfg.element === "pollen" ? "pollen" : "nectarRed"].diaIn * 0.0254) / 2;
+      const k = spin.spreadPct ? Math.max(0, 1 + rng.gauss() * (spin.spreadPct / 100) * this.spreadScale) : 1;
+      backspin = ((spin.backspinRatio * speed) / r) * k;
+      sidespin = (((spin.sidespinRatio ?? 0) * speed) / r) * k;
+    }
     // the ball takes energy from the wheel
     this.omega *= 1 - this.cfg.speedDropPerShot;
     const IN = 0.0254;
-    return { launcher: this.cfg.name, element: this.cfg.element, speed, surface, elevation, yaw, ex: this.cfg.exit.xIn * IN, ey: this.cfg.exit.yIn * IN, ez: this.cfg.exit.zIn * IN };
+    return { launcher: this.cfg.name, element: this.cfg.element, speed, surface, elevation, yaw, ex: this.cfg.exit.xIn * IN, ey: this.cfg.exit.yIn * IN, ez: this.cfg.exit.zIn * IN, backspin, sidespin };
   }
 }
 

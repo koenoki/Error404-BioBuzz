@@ -13,7 +13,7 @@
  *     - { velocity: 1225, distanceIn: 98.5, lateralIn: -1.5 }   # ticks/s, in, in (lateral optional, + = left)
  */
 import { readFileSync } from "node:fs";
-import { makeProjectile, stepProjectile } from "../mechanisms/projectile.ts";
+import { launchSpin, makeProjectile, stepProjectile } from "../mechanisms/projectile.ts";
 import { motorSpec } from "../physics/motor.ts";
 import { ELEMENT, m } from "../field/spec.ts";
 import type { LauncherConfig, RobotConfig } from "../robot/config.ts";
@@ -57,7 +57,9 @@ export function landingDistance(l: LauncherConfig, speed: number): number {
   const kind = l.element === "pollen" ? "pollen" : "nectarRed";
   const r = m(ELEMENT[kind].diaIn) / 2;
   const el = (l.hoodAngleDeg * Math.PI) / 180;
-  const p = makeProjectile(0, kind, { x: 0, y: 0, z: m(l.exit.zIn) }, { x: speed * Math.cos(el), y: 0, z: speed * Math.sin(el) }, 0, l.name);
+  // with the launcher's spin (its lift carries a backspinning ball further)
+  const spin = launchSpin(0, ((l.spin?.backspinRatio ?? 0) * speed) / r, ((l.spin?.sidespinRatio ?? 0) * speed) / r);
+  const p = makeProjectile(0, kind, { x: 0, y: 0, z: m(l.exit.zIn) }, { x: speed * Math.cos(el), y: 0, z: speed * Math.sin(el) }, 0, l.name, spin);
   for (let i = 0; i < 20000; i++) {
     const prev = stepProjectile(p, 0.001);
     if (p.pos.z <= r && p.vel.z < 0) {

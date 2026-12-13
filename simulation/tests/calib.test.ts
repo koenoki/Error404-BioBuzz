@@ -233,7 +233,9 @@ describe("shots from a reported hit rate", () => {
   const o = { alliance: "red" as const, hiveUp: { red: "audience" as const, blue: "far" as const }, samples: 40 };
 
   test("the rate falls as the spread grows and is zero far off the right speed", () => {
-    const at = (k: number, e = 0.55) => hitRate(l, launches, { exitEfficiency: e, speedPct: 3 * k, angleDeg: 1.5 * k }, o);
+    // 0.48: the middle of the window that scores with no spread for this launch (with the
+    // launcher's backspin lift: 0.46-0.50)
+    const at = (k: number, e = 0.48) => hitRate(l, launches, { exitEfficiency: e, speedPct: 3 * k, angleDeg: 1.5 * k }, o);
     expect(at(0)).toBe(1);
     expect(at(1)).toBeGreaterThan(at(2));
     expect(at(2)).toBeGreaterThan(at(4));

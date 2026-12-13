@@ -12,6 +12,48 @@ import type { BallSpec } from "./ball.ts";
 /** Surfaces stiffer than this give nothing next to a BIOBUZZ ball (their share is ignored). */
 const RIGID_PA = 5e8;
 
+/**
+ * Solved damping coefficients. For a pure power-law contact (a ball on a rigid surface) the
+ * restitution of Hunt-Crossley damping with chi = c / vImpact depends on c and the exponent only,
+ * not on the stiffness, the mass or the speed, so one solve serves every ball of that exponent and
+ * restitution. Series laws (soft wheels, ball on ball) are keyed by everything.
+ */
+const CHI_CACHE = new Map<string, number>();
+/** Reference ball for pure laws (any stiffness and mass give the same coefficient). */
+const REF_K = 1e5;
+const REF_MASS = 0.025;
+
+/** Restitution of a 1-D impact at v0 with damping coefficient c, for elastic force f(delta). */
+function bounce(f: (d: number) => number, m: number, c: number, v0: number): number {
+  let d = 0;
+  let v = v0; // approach rate
+  const chi = c / v0;
+  const dt = 2e-6;
+  for (let i = 0; i < 200000; i++) {
+    const F = Math.max(0, f(d) * (1 + chi * v));
+    v -= (F / m) * dt;
+    d += v * dt;
+    if (d <= 0) return -v / v0;
+  }
+  return 0;
+}
+
+/** The damping coefficient that makes a 2 m/s impact bounce at restitution e (bisection). */
+function solveChiFor(f: (d: number) => number, m: number, e: number): number {
+  if (e >= 0.98) return 0;
+  let lo = 0;
+  let hi = 50;
+  for (let k = 0; k < 40; k++) {
+    const mid = 0.5 * (lo + hi);
+    if (bounce(f, m, mid, 2) > e) lo = mid;
+    else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
+/** Laws by everything they depend on (a world builds dozens; most repeat from shot to shot). */
+const LAW_CACHE = new Map<string, ContactLaw>();
+
 export class ContactLaw {
   readonly muStatic: number;
   readonly muKinetic: number;
@@ -22,19 +64,32 @@ export class ContactLaw {
   private readonly step: number;
   private readonly ball: BallSpec;
   private readonly surfK: number;
+  /** Squish law of a partner ball (ball-ball contact), in series. */
+  private readonly partner: { k: number; n: number } | null = null;
 
   /**
    * @param surfaceRadius curvature radius of the surface at the contact (Infinity for a flat)
    * @param scale calibration multipliers (squish stiffness, friction, restitution)
    */
-  constructor(ball: BallSpec, readonly surface: Material, surfaceRadius = Infinity, scale: { stiffness?: number; friction?: number; restitution?: number } = {}) {
+  /**
+   * @param partner another ball (ball-ball contact): its own squish law is in series with this
+   *   ball's, and the pair bounces at the lower of the two restitutions (times
+   *   surface.restitutionFactor); `surface` gives the friction and rolling resistance between them
+   */
+  constructor(ball: BallSpec, readonly surface: Material, surfaceRadius = Infinity, scale: { stiffness?: number; friction?: number; restitution?: number } = {}, partner?: BallSpec) {
     this.ball = { ...ball, squishK: ball.squishK * (scale.stiffness ?? 1) };
     this.muStatic = surface.muStatic * (scale.friction ?? 1);
     this.muKinetic = surface.muKinetic * (scale.friction ?? 1);
-    this.restitution = Math.min(0.98, ball.restitution * surface.restitutionFactor * (scale.restitution ?? 1));
+    const e = (partner ? Math.min(ball.restitution, partner.restitution) : ball.restitution) * surface.restitutionFactor;
+    this.restitution = Math.min(0.98, e * (scale.restitution ?? 1));
     this.rolling = surface.rolling;
-    const rStar = Number.isFinite(surfaceRadius) ? 1 / (1 / ball.radius + 1 / surfaceRadius) : ball.radius;
-    this.surfK = surface.youngsPa >= RIGID_PA ? Infinity : (4 / 3) * planeStrain(surface) * Math.sqrt(rStar);
+    if (partner) {
+      this.partner = { k: partner.squishK * (scale.stiffness ?? 1), n: partner.squishExponent };
+      this.surfK = Infinity;
+    } else {
+      const rStar = Number.isFinite(surfaceRadius) ? 1 / (1 / ball.radius + 1 / surfaceRadius) : ball.radius;
+      this.surfK = surface.youngsPa >= RIGID_PA ? Infinity : (4 / 3) * planeStrain(surface) * Math.sqrt(rStar);
+    }
     // tabulate F(delta) up to the ball radius
     const n = 256;
     this.step = ball.radius / (n - 1);
@@ -45,11 +100,12 @@ export class ContactLaw {
   /** Total approach (m) at force F. */
   private approach(F: number): number {
     const b = Math.pow(F / this.ball.squishK, 1 / this.ball.squishExponent);
+    if (this.partner) return b + Math.pow(F / this.partner.k, 1 / this.partner.n);
     return Number.isFinite(this.surfK) ? b + Math.pow(F / this.surfK, 2 / 3) : b;
   }
 
   private invert(delta: number): number {
-    if (!Number.isFinite(this.surfK)) return this.ball.squishK * Math.pow(delta, this.ball.squishExponent);
+    if (!Number.isFinite(this.surfK) && !this.partner) return this.ball.squishK * Math.pow(delta, this.ball.squishExponent);
     let lo = 0;
     let hi = this.ball.squishK * Math.pow(delta, this.ball.squishExponent);
     for (let k = 0; k < 60; k++) {
@@ -82,43 +138,48 @@ export class ContactLaw {
   /** Damping coefficient c in chi = c / vImpact, solved so a 2 m/s impact bounces at `restitution`. */
   private chiCoef = -1;
 
+  /** A law with these inputs, shared (laws are immutable once built). */
+  static of(ball: BallSpec, surface: Material, surfaceRadius = Infinity, scale: { stiffness?: number; friction?: number; restitution?: number } = {}, partner?: BallSpec): ContactLaw {
+    const b = ball;
+    const m = surface;
+    const key = [
+      b.radius, b.mass, b.squishK, b.squishExponent, b.restitution,
+      m.name, m.youngsPa, m.poisson, m.muStatic, m.muKinetic, m.restitutionFactor, m.rolling,
+      surfaceRadius, scale.stiffness ?? 1, scale.friction ?? 1, scale.restitution ?? 1,
+      partner ? `${partner.squishK}|${partner.squishExponent}|${partner.restitution}` : "-",
+    ].join("|");
+    let law = LAW_CACHE.get(key);
+    if (!law) {
+      if (LAW_CACHE.size > 4096) LAW_CACHE.clear();
+      LAW_CACHE.set(key, (law = new ContactLaw(ball, surface, surfaceRadius, scale, partner)));
+    }
+    return law;
+  }
+
   /**
    * Damping factor chi (F = F_elastic (1 + chi x approach rate)) for an impact at vImpact (m/s).
    * Hunt-Crossley form; the coefficient is solved numerically for this pair's squish law (the
    * closed forms, Hunt-Crossley's and Flores', are off by 10 % for a soft, bouncy-ish ball).
    */
   dampingChi(vImpact: number): number {
-    if (this.chiCoef < 0) this.chiCoef = this.solveChi();
+    if (this.chiCoef < 0) {
+      const pure = !Number.isFinite(this.surfK) && !this.partner;
+      const key = pure
+        ? `p|${this.ball.squishExponent}|${this.restitution}`
+        : `s|${this.ball.squishK}|${this.ball.squishExponent}|${this.ball.mass}|${this.surfK}|${this.partner?.k}|${this.partner?.n}|${this.restitution}`;
+      let c = CHI_CACHE.get(key);
+      if (c === undefined) {
+        if (CHI_CACHE.size > 4096) CHI_CACHE.clear();
+        // a pure law is solved for a fixed reference ball, so the result never depends on which ball asked first
+        CHI_CACHE.set(key, (c = pure ? solveChiFor((d) => REF_K * Math.pow(d, this.ball.squishExponent), REF_MASS, this.restitution) : this.solveChi()));
+      }
+      this.chiCoef = c;
+    }
     return this.chiCoef / Math.max(0.2, vImpact);
   }
 
-  /** Restitution of a 1-D impact at v0 with damping coefficient c. */
-  private bounce(c: number, v0: number): number {
-    const m = this.ball.mass;
-    let d = 0;
-    let v = v0; // approach rate
-    const chi = c / v0;
-    const dt = 2e-6;
-    for (let i = 0; i < 200000; i++) {
-      const f = Math.max(0, this.force(d) * (1 + chi * v));
-      v -= (f / m) * dt;
-      d += v * dt;
-      if (d <= 0) return -v / v0;
-    }
-    return 0;
-  }
-
   private solveChi(): number {
-    const e = this.restitution;
-    if (e >= 0.98) return 0;
-    let lo = 0;
-    let hi = 50;
-    for (let k = 0; k < 40; k++) {
-      const mid = 0.5 * (lo + hi);
-      if (this.bounce(mid, 2) > e) lo = mid;
-      else hi = mid;
-    }
-    return 0.5 * (lo + hi);
+    return solveChiFor((d) => this.force(d), this.ball.mass, this.restitution);
   }
 }
 
@@ -144,6 +205,10 @@ export interface ContactResult {
   slip: number;
   /** Normal stiffness at this approach (N/m), for choosing the step. */
   stiffness: number;
+  /** The rolling-resistance part of the torque (already in tx..tz): the partner of a ball-ball contact gets its opposite. */
+  rollX: number;
+  rollY: number;
+  rollZ: number;
 }
 
 /**
@@ -237,11 +302,17 @@ export function contactForce(
   wy -= wn * n[1];
   wz -= wn * n[2];
   const w = Math.hypot(wx, wy, wz);
+  out.rollX = 0;
+  out.rollY = 0;
+  out.rollZ = 0;
   if (w > 1e-9 && law.rolling > 0) {
     const tr = (law.rolling * ball.radius * fn) / (w + 1);
-    out.tx -= tr * wx;
-    out.ty -= tr * wy;
-    out.tz -= tr * wz;
+    out.rollX = -tr * wx;
+    out.rollY = -tr * wy;
+    out.rollZ = -tr * wz;
+    out.tx += out.rollX;
+    out.ty += out.rollY;
+    out.tz += out.rollZ;
   }
   out.normal = fn;
   out.slip = Math.hypot(tx, ty, tz);
