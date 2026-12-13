@@ -10,6 +10,7 @@ import org.firstinspires.ftc.vision.VisionPortal;
 import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagGameDatabase;
 import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
+import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
 
 import java.util.List;
 
@@ -123,7 +124,10 @@ public class HiveTipDetector {
         double pitch = Math.toRadians(CAMERA_PITCH_DEG);
         int best = -1;
         double bestHeight = RAISED_MIN_HEIGHT_IN;
-        for (AprilTagDetection d : dets) {
+        for (AprilTagDetection det : dets) {
+            // SDK 12: the tag id is on single-tag detections (a cluster has none)
+            if (!(det instanceof AprilTagSingleDetection)) continue;
+            AprilTagSingleDetection d = (AprilTagSingleDetection) det;
             if (d.id < 30 || d.id > 45 || d.ftcPose == null) continue;
             // ftcPose: y = out of the lens, z = up in the image; tilt them back to the floor's vertical
             double height = CAMERA_HEIGHT_IN + d.ftcPose.y * Math.sin(pitch) + d.ftcPose.z * Math.cos(pitch);

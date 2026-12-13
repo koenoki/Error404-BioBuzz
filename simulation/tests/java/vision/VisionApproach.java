@@ -14,6 +14,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.vision.VisionPortal;
 import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
+import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
 
 /**
  * Vision-driven auto: turn until a tag of our raised CELL is seen, then drive at it, steering on
@@ -35,7 +36,8 @@ public class VisionApproach extends LinearOpMode {
     }
 
     AprilTagDetection find(AprilTagProcessor tags) {
-        for (AprilTagDetection d : tags.getDetections()) if (d.id == TAG && d.metadata != null) return d;
+        for (AprilTagDetection d : tags.getDetections())
+            if (d instanceof AprilTagSingleDetection && ((AprilTagSingleDetection) d).id == TAG && d.metadata != null) return d;
         return null;
     }
 

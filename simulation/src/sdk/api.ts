@@ -346,13 +346,15 @@ export const API: Record<string, ApiClass> = {
     fqn: "org.firstinspires.ftc.vision.apriltag.AprilTagDetection",
     kind: "class",
     members:
-      ".id:int .hamming:int .decisionMargin:float .center:Point .corners:Point[] .metadata:AprilTagMetadata " +
+      // SDK 12: `id` is on AprilTagSingleDetection only (a cluster has none)
+      ".hamming:int .decisionMargin:float .center:Point .corners:Point[] .metadata:AprilTagMetadata " +
       ".ftcPose:AprilTagPoseFtc .rawPose:AprilTagPoseRaw .robotPose:Pose3D .frameAcquisitionNanoTime:long",
   },
   AprilTagSingleDetection: {
     fqn: "org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection",
     kind: "class",
     supers: ["AprilTagDetection"],
+    members: ".id:int",
   },
   AprilTagClusterDetection: {
     fqn: "org.firstinspires.ftc.vision.apriltag.AprilTagClusterDetection",
