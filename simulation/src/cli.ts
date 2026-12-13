@@ -5,7 +5,7 @@
  *   bun sim list                         OpModes in TeamCode
  *   bun sim translate <OpMode>           translate only; report errors
  *   bun sim run <OpMode> [options]       run one match, write a replay, print the result
- *   bun sim view [--port 5173]           replay viewer in the browser
+ *   bun sim view [--port 5173]           viewer in the browser: every simulation (match replays, launcher design)
  *   bun sim starts                       named start poses
  *   bun sim sysid run|fit|overlay ...    system identification (doc/simulation/CALIBRATION.md)
  *   bun sim shots fit <shots.yaml>       launcher calibration from measured shots
@@ -31,6 +31,14 @@
  *   bun sim run <OpMode> --camera faithful   one match with rendered frames (shown in the viewer)
  *   bun sim camera-check [--resolution 640x480] [--decimation 2]
  *                                        fast vs faithful camera agreement and detector accuracy
+ *
+ * Launcher design (doc/simulation/LAUNCHER-SIM.md):
+ *   bun sim launcher list | info <design> | materials
+ *   bun sim launcher shoot <design> [--tps 1300] [--from red-hive | --distance 40]
+ *   bun sim launcher sweep <design> [--speeds 1000:1600:50] [--n 100] [--element pollen] [--burst 3]
+ *                                        success rate against flywheel speed
+ *   bun sim launcher compare|fit <design> <observations.yaml>
+ *                                        calibrate against measurements of the real launcher
  *
  * HIVE:
  *   bun sim hive-check [--tip kg|"8 pollen"] [--kick kg] [--toss m/s] [--shot m/s]
@@ -192,7 +200,8 @@ async function cmdView(args: string[]): Promise<void> {
   const { values } = parseArgs({ args, options: { port: { type: "string", default: "5173" }, host: { type: "string", default: "127.0.0.1" } } });
   const { startViewer } = await import("../viewer/server.ts");
   const server = startViewer({ port: Number(values.port), hostname: values.host, runsDir: RUNS_DIR });
-  console.log(`replay viewer: http://${values.host}:${server.port}/   (replays from ${relative(process.cwd(), RUNS_DIR) || "runs"})`);
+  const base = `http://${values.host}:${server.port}`;
+  console.log(`simulations: ${base}/   (match replays ${base}/match, launcher design ${base}/launcher; files from ${relative(process.cwd(), RUNS_DIR) || "runs"})`);
 }
 
 async function main(): Promise<void> {
@@ -228,6 +237,8 @@ async function main(): Promise<void> {
       return (await import("./cli/camera.ts")).cmdCameraCheck(rest);
     case "robot-from-photos":
       return (await import("./cli/photos.ts")).cmdRobotFromPhotos(rest);
+    case "launcher":
+      return (await import("./cli/launcher.ts")).cmdLauncher(rest);
     case "hive-check":
       return (await import("./cli/hive-check.ts")).cmdHiveCheck(rest);
     case "starts":

@@ -1,0 +1,15 @@
+/* Home page: one card per simulation (viewer/sims/registry.ts). Same tokens as style.css. */
+body.home-page { display: block; height: auto; min-height: 100vh; }
+.crumb { color: var(--text-secondary); }
+.home-main { display: block; max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+.intro { color: var(--text-secondary); margin: 0 0 20px; max-width: 70ch; }
+.cards { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.card:hover { border-color: var(--text-secondary); }
+.card h2 { margin: 0; font-size: 16px; }
+.card h2 a { color: var(--text-primary); text-decoration: none; }
+.card h2 a::after { content: " →"; color: var(--text-secondary); }
+.card p { margin: 0; color: var(--text-secondary); }
+.card .pages { display: flex; gap: 8px; flex-wrap: wrap; }
+.card .pages a { color: var(--text-primary); text-decoration: none; border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; background: var(--surface-2); }
+.card code { color: var(--text-secondary); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }

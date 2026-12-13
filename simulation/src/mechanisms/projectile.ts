@@ -1,14 +1,12 @@
 /**
- * Ballistic flight of a launched element with quadratic air drag. Flight is integrated by the
+ * Ballistic flight of a launched element with quadratic air drag (src/physics/aero.ts, shared
+ * with the launcher simulator). Flight is integrated by the
  * simulator (not the rigid-body engine) so that cell entry can be tested exactly against the
  * opening polygon; when the ball lands or hits the hive it becomes a rigid body again.
  */
 import { ELEMENT, m, type ElementKind } from "../field/spec.ts";
 import type { V3 } from "../field/geometry.ts";
-
-const RHO = 1.2;
-const CD = 0.5;
-const G = 9.81;
+import { dragFactor, GRAVITY as G } from "../physics/aero.ts";
 
 export interface Projectile {
   id: number;
@@ -27,8 +25,7 @@ export interface Projectile {
 export function makeProjectile(id: number, kind: ElementKind, pos: V3, vel: V3, t: number, launcher: string): Projectile {
   const spec = ELEMENT[kind];
   const r = m(spec.diaIn) / 2;
-  const area = Math.PI * r * r;
-  return { id, kind, pos: { ...pos }, vel: { ...vel }, radius: r, k: (0.5 * RHO * CD * area) / spec.massKg, launchedAt: t, launcher, path: [{ ...pos }] };
+  return { id, kind, pos: { ...pos }, vel: { ...vel }, radius: r, k: dragFactor(r, spec.massKg), launchedAt: t, launcher, path: [{ ...pos }] };
 }
 
 /** Semi-implicit Euler step; returns the previous position. */

@@ -24,8 +24,11 @@ bun sim run AutonomousUseThisCode --start blue-pos1 --seed 4
 bun sim run MyAuto --partner 3@2,4@15                 # our alliance partner scores POLLEN into our HIVE
 bun sim run path/to/MyVariant.java            # any .java file (uses TeamCode for its imports)
 bun sim starts                                # named start poses (configs/starts.yaml)
-bun sim view                                  # replay viewer at http://127.0.0.1:5173/
+bun sim view                                  # viewer at http://127.0.0.1:5173/: pick a simulation
 ```
+
+`bun sim view` opens a home page listing the simulations: the **FTC match** (replays at `/match`,
+optimization dashboard at `/dashboard`) and the **launcher design** simulator (`/launcher`).
 
 Start poses are in `configs/starts.yaml`; each OpMode's default is in `configs/opmodes.yaml`.
 `red-hive` / `blue-hive` (against the wall behind our HIVE, facing its raised CELL) is the team's
@@ -163,6 +166,20 @@ height, give the simulator its shape: stacked convex prisms for collisions, the 
 for the rules (zones, wall contact) and the viewer, and an OBJ mesh. How to take the photos and
 check the result: [doc/simulation/ROBOT-FROM-PHOTOS.md](../doc/simulation/ROBOT-FROM-PHOTOS.md).
 
+## Launcher design
+
+A second simulation: a launcher from its Onshape CAD and materials, the ball squeezed by the
+flywheel (soft contact, friction, spin), its flight and the HIVE CELL's rim, as a hit rate against
+flywheel speed, calibrated against the real launcher. Design files are in `configs/launchers/`
+(two generated examples until the CAD arrives). Plan, file format and what to measure:
+[doc/simulation/LAUNCHER-SIM.md](../doc/simulation/LAUNCHER-SIM.md).
+
+```sh
+bun sim launcher info example-underhand
+bun sim launcher sweep example-underhand --speeds 1150:1450:25 --n 100 --from red-hive
+bun sim launcher fit example-underhand observations.yaml
+```
+
 ## Optimizing an autonomous
 
 ```sh
@@ -200,7 +217,9 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
 
 - `src/translator/`: Java → TypeScript translator and Java-semantics runtime
 - `src/sdk/`: the simulated FTC SDK (`api.ts` is the manifest of supported classes and methods)
-- `src/physics/`, `src/mechanisms/`, `src/sensors/`, `src/field/`: the simulation
+- `src/physics/`, `src/mechanisms/`, `src/sensors/`, `src/field/`: the simulation (`src/physics/` is
+  shared by both simulations: motors, materials, ball contact and flight)
+- `src/launcher/`, `src/cad/`, `configs/launchers/`: the launcher design simulator and CAD loaders
 - `src/sim/`: simulator, scenarios, match runner
 - `src/batch/`: scenario sets, parallel runner, results DB, metrics, variants (`src/cli/batch.ts` has the commands)
 - `configs/scenarios/`: training and held-out scenario sets
@@ -212,7 +231,8 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
 - `native/`: C libraries compiled to WebAssembly, with their build scripts and licences: AprilTag 3
   (`apriltag/`) and stb_image (`stb_image/`, photo decoding). The `.wasm` files are committed, so
   only changing them needs zig
-- `viewer/`: browser replay viewer (served by `bun sim view`)
+- `viewer/`: browser viewer (served by `bun sim view`): home page, match replays, dashboard,
+  launcher design; `viewer/sims/registry.ts` lists the simulations
 - `src/libs/`: third-party Java libraries the simulator fetches and translates (Pedro Pathing)
 - `tests/`: tests (`bun test`); `tests/java/equiv/` holds the Java equivalence cases, `tests/java/pedro/`
   and `tests/java/vision/` example OpModes

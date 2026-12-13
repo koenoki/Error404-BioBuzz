@@ -339,7 +339,7 @@ function renderRuns() {
     { key: "fric", label: "friction ×", value: (r) => r.scenario.frictionScale, html: (r) => r.scenario.frictionScale.toFixed(2) },
     { key: "tip", label: "tip kg", value: (r) => r.scenario.tipMassKg, html: (r) => r.scenario.tipMassKg.toFixed(3) },
     { key: "prob", label: "problems", left: true, value: (r) => problems(r), html: (r) => (problems(r) ? `<span class="status bad">${esc(problems(r))}</span>` : "") },
-    { key: "replay", label: "replay", left: true, value: (r) => r.replay ?? "", html: (r) => (r.replay ? `<a href="/?replay=${encodeURIComponent(r.replay)}" target="_blank">open</a>` : "–") },
+    { key: "replay", label: "replay", left: true, value: (r) => r.replay ?? "", html: (r) => (r.replay ? `<a href="/match?replay=${encodeURIComponent(r.replay)}" target="_blank">open</a>` : "–") },
   ];
   renderTable($<HTMLTableElement>("runs"), cols, rows, runSort, renderRuns);
 }

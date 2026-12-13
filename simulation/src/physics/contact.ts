@@ -1,0 +1,249 @@
+/**
+ * Soft contact between a BIOBUZZ ball and a surface: the forces a flywheel launcher works with.
+ *
+ * Normal: the ball's squish law (F = k d^n) in series with the surface's Hertz compliance (only
+ * soft wheels, TPU or compliant rubber, give noticeably), with Hunt-Crossley damping solved from
+ * the pair's restitution. Tangential: a stick spring (Cundall-Strack) capped by Coulomb friction, static
+ * then kinetic. Rolling resistance: a torque against the relative spin.
+ */
+import { planeStrain, type Material } from "./materials.ts";
+import type { BallSpec } from "./ball.ts";
+
+/** Surfaces stiffer than this give nothing next to a BIOBUZZ ball (their share is ignored). */
+const RIGID_PA = 5e8;
+
+export class ContactLaw {
+  readonly muStatic: number;
+  readonly muKinetic: number;
+  readonly restitution: number;
+  readonly rolling: number;
+  /** F(delta) table on a uniform delta grid (series of ball squish and surface Hertz). */
+  private readonly table: Float64Array;
+  private readonly step: number;
+  private readonly ball: BallSpec;
+  private readonly surfK: number;
+
+  /**
+   * @param surfaceRadius curvature radius of the surface at the contact (Infinity for a flat)
+   * @param scale calibration multipliers (squish stiffness, friction, restitution)
+   */
+  constructor(ball: BallSpec, readonly surface: Material, surfaceRadius = Infinity, scale: { stiffness?: number; friction?: number; restitution?: number } = {}) {
+    this.ball = { ...ball, squishK: ball.squishK * (scale.stiffness ?? 1) };
+    this.muStatic = surface.muStatic * (scale.friction ?? 1);
+    this.muKinetic = surface.muKinetic * (scale.friction ?? 1);
+    this.restitution = Math.min(0.98, ball.restitution * surface.restitutionFactor * (scale.restitution ?? 1));
+    this.rolling = surface.rolling;
+    const rStar = Number.isFinite(surfaceRadius) ? 1 / (1 / ball.radius + 1 / surfaceRadius) : ball.radius;
+    this.surfK = surface.youngsPa >= RIGID_PA ? Infinity : (4 / 3) * planeStrain(surface) * Math.sqrt(rStar);
+    // tabulate F(delta) up to the ball radius
+    const n = 256;
+    this.step = ball.radius / (n - 1);
+    this.table = new Float64Array(n);
+    for (let i = 1; i < n; i++) this.table[i] = this.invert(i * this.step);
+  }
+
+  /** Total approach (m) at force F. */
+  private approach(F: number): number {
+    const b = Math.pow(F / this.ball.squishK, 1 / this.ball.squishExponent);
+    return Number.isFinite(this.surfK) ? b + Math.pow(F / this.surfK, 2 / 3) : b;
+  }
+
+  private invert(delta: number): number {
+    if (!Number.isFinite(this.surfK)) return this.ball.squishK * Math.pow(delta, this.ball.squishExponent);
+    let lo = 0;
+    let hi = this.ball.squishK * Math.pow(delta, this.ball.squishExponent);
+    for (let k = 0; k < 60; k++) {
+      const mid = 0.5 * (lo + hi);
+      if (this.approach(mid) > delta) hi = mid;
+      else lo = mid;
+    }
+    return 0.5 * (lo + hi);
+  }
+
+  /** Elastic normal force (N) at approach delta (m). */
+  force(delta: number): number {
+    if (delta <= 0) return 0;
+    const x = delta / this.step;
+    const i = Math.floor(x);
+    const t = this.table;
+    if (i >= t.length - 1) {
+      const last = t.length - 1;
+      return t[last]! + (t[last]! - t[last - 1]!) * (x - last);
+    }
+    return t[i]! + (t[i + 1]! - t[i]!) * (x - i);
+  }
+
+  /** Normal stiffness dF/d(delta) (N/m). */
+  stiffness(delta: number): number {
+    const h = this.step * 0.5;
+    return Math.max(1, (this.force(delta + h) - this.force(Math.max(0, delta - h))) / (delta + h - Math.max(0, delta - h)));
+  }
+
+  /** Damping coefficient c in chi = c / vImpact, solved so a 2 m/s impact bounces at `restitution`. */
+  private chiCoef = -1;
+
+  /**
+   * Damping factor chi (F = F_elastic (1 + chi x approach rate)) for an impact at vImpact (m/s).
+   * Hunt-Crossley form; the coefficient is solved numerically for this pair's squish law (the
+   * closed forms, Hunt-Crossley's and Flores', are off by 10 % for a soft, bouncy-ish ball).
+   */
+  dampingChi(vImpact: number): number {
+    if (this.chiCoef < 0) this.chiCoef = this.solveChi();
+    return this.chiCoef / Math.max(0.2, vImpact);
+  }
+
+  /** Restitution of a 1-D impact at v0 with damping coefficient c. */
+  private bounce(c: number, v0: number): number {
+    const m = this.ball.mass;
+    let d = 0;
+    let v = v0; // approach rate
+    const chi = c / v0;
+    const dt = 2e-6;
+    for (let i = 0; i < 200000; i++) {
+      const f = Math.max(0, this.force(d) * (1 + chi * v));
+      v -= (f / m) * dt;
+      d += v * dt;
+      if (d <= 0) return -v / v0;
+    }
+    return 0;
+  }
+
+  private solveChi(): number {
+    const e = this.restitution;
+    if (e >= 0.98) return 0;
+    let lo = 0;
+    let hi = 50;
+    for (let k = 0; k < 40; k++) {
+      const mid = 0.5 * (lo + hi);
+      if (this.bounce(mid, 2) > e) lo = mid;
+      else hi = mid;
+    }
+    return 0.5 * (lo + hi);
+  }
+}
+
+/** Persistent state of one contact (stick spring, sliding flag, impact speed). */
+export interface ContactState {
+  /** Tangential spring stretch (m). */
+  xi: [number, number, number];
+  sliding: boolean;
+  vImpact: number;
+  /** Contact normal last step (from the surface to the ball centre). */
+  n: [number, number, number];
+}
+
+export interface ContactResult {
+  fx: number;
+  fy: number;
+  fz: number;
+  /** Torque on the ball about its centre. */
+  tx: number;
+  ty: number;
+  tz: number;
+  normal: number;
+  slip: number;
+  /** Normal stiffness at this approach (N/m), for choosing the step. */
+  stiffness: number;
+}
+
+/**
+ * Force and torque on a ball from one contact.
+ * @param n unit normal from the contact point toward the ball centre
+ * @param delta approach (m)
+ * @param vb, wb ball linear and angular velocity; vs surface velocity at the contact point; ws surface angular velocity
+ */
+export function contactForce(
+  law: ContactLaw,
+  ball: BallSpec,
+  st: ContactState,
+  n: [number, number, number],
+  delta: number,
+  vb: { x: number; y: number; z: number },
+  wb: { x: number; y: number; z: number },
+  vs: [number, number, number],
+  ws: [number, number, number],
+  dt: number,
+  out: ContactResult,
+): void {
+  const r = ball.radius - delta * 0.5;
+  // contact point relative to the ball centre: -r n
+  const rx = -r * n[0], ry = -r * n[1], rz = -r * n[2];
+  // ball surface velocity at the contact: v + w x rc
+  const px = vb.x + (wb.y * rz - wb.z * ry);
+  const py = vb.y + (wb.z * rx - wb.x * rz);
+  const pz = vb.z + (wb.x * ry - wb.y * rx);
+  const ux = px - vs[0], uy = py - vs[1], uz = pz - vs[2];
+  const un = ux * n[0] + uy * n[1] + uz * n[2]; // > 0 separating
+  const tx = ux - un * n[0], ty = uy - un * n[1], tz = uz - un * n[2];
+
+  const fe = law.force(delta);
+  // Hunt-Crossley damping with the impact speed; a contact that keeps closing faster than it
+  // started (a ball pulled into a converging gap) uses that rate, so damping stays <= (1 + c) x elastic
+  if (-un > st.vImpact) st.vImpact = -un;
+  let fn = fe * (1 - law.dampingChi(st.vImpact) * un);
+  if (fn < 0) fn = 0;
+
+  // tangential stick spring: rotate the old stretch into the new tangent plane, keep its length
+  let [xx, xy, xz] = st.xi;
+  const xn = xx * n[0] + xy * n[1] + xz * n[2];
+  const l0 = Math.hypot(xx, xy, xz);
+  xx -= xn * n[0];
+  xy -= xn * n[1];
+  xz -= xn * n[2];
+  const l1 = Math.hypot(xx, xy, xz);
+  if (l1 > 1e-15) {
+    xx *= l0 / l1;
+    xy *= l0 / l1;
+    xz *= l0 / l1;
+  }
+  xx += tx * dt;
+  xy += ty * dt;
+  xz += tz * dt;
+  const kn = law.stiffness(delta);
+  const kt = 0.8 * kn;
+  const mt = ball.mass * (ball.inertiaFactor / (1 + ball.inertiaFactor));
+  const ct = 2 * 0.5 * Math.sqrt(mt * kt);
+  let ftx = -kt * xx - ct * tx;
+  let fty = -kt * xy - ct * ty;
+  let ftz = -kt * xz - ct * tz;
+  const ft = Math.hypot(ftx, fty, ftz);
+  const limit = (st.sliding ? law.muKinetic : law.muStatic) * fn;
+  if (ft > limit) {
+    const s = ft > 1e-15 ? (law.muKinetic * fn) / ft : 0;
+    ftx *= s;
+    fty *= s;
+    ftz *= s;
+    // the spring holds what friction can: stretch consistent with the sliding force
+    xx = -ftx / kt;
+    xy = -fty / kt;
+    xz = -ftz / kt;
+    st.sliding = true;
+  } else if (ft < law.muKinetic * fn) st.sliding = false;
+  st.xi[0] = xx;
+  st.xi[1] = xy;
+  st.xi[2] = xz;
+
+  out.fx = fn * n[0] + ftx;
+  out.fy = fn * n[1] + fty;
+  out.fz = fn * n[2] + ftz;
+  // torque = rc x Ft
+  out.tx = ry * ftz - rz * fty;
+  out.ty = rz * ftx - rx * ftz;
+  out.tz = rx * fty - ry * ftx;
+  // rolling resistance against the relative spin (perpendicular to the normal)
+  let wx = wb.x - ws[0], wy = wb.y - ws[1], wz = wb.z - ws[2];
+  const wn = wx * n[0] + wy * n[1] + wz * n[2];
+  wx -= wn * n[0];
+  wy -= wn * n[1];
+  wz -= wn * n[2];
+  const w = Math.hypot(wx, wy, wz);
+  if (w > 1e-9 && law.rolling > 0) {
+    const tr = (law.rolling * ball.radius * fn) / (w + 1);
+    out.tx -= tr * wx;
+    out.ty -= tr * wy;
+    out.tz -= tr * wz;
+  }
+  out.normal = fn;
+  out.slip = Math.hypot(tx, ty, tz);
+  out.stiffness = kn;
+}

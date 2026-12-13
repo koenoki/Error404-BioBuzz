@@ -1,0 +1,520 @@
+/**
+ * Launcher design page: set up and run a sweep (or open a saved one), then the hit rate against
+ * flywheel speed, where the misses go, example shots inside the launcher and in flight, and the
+ * per-speed numbers.
+ */
+import type { SpeedResult, SweepResult } from "../src/launcher/sweep.ts";
+import type { Outcome } from "../src/launcher/shot.ts";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const css = (v: string) => getComputedStyle(document.body).getPropertyValue(v).trim();
+const IN = 0.0254;
+
+interface DesignInfo {
+  name: string;
+  description: string;
+  elements: string[];
+  source: string;
+  parts: { name: string; material: string; massG: number; massFrom: string; wheel: string | null; contact: boolean }[];
+  wheels: { name: string; motor: string; ticksPerRev: number; ratio: number; inertiaKgMm2: number; axis: { x: number; y: number; z: number }; cylinders: { part: string; center: number[]; radius: number; width: number; material: string }[] }[];
+  feed: { pos: { x: number; y: number; z: number } };
+  mount: { yawDeg?: number };
+  calibration: Record<string, number>;
+  warnings: string[];
+  surfacePerTps: number;
+  tris: number[];
+  trisShown: number;
+  trisTotal: number;
+}
+
+/** Outcome groups for the stacked bars (5 categorical slots, fixed order). */
+const GROUPS: { key: string; label: string; color: string; of: Outcome[] }[] = [
+  { key: "scored", label: "scored", color: "--o-scored", of: ["scored"] },
+  { key: "rim", label: "rim or bounced out", color: "--o-rim", of: ["rim-out", "bounced-out"] },
+  { key: "low", label: "low or short", color: "--o-low", of: ["low", "short"] },
+  { key: "high", label: "high", color: "--o-high", of: ["high"] },
+  { key: "other", label: "wide, other CELL, jam, dropped", color: "--o-other", of: ["wide", "hive", "jam", "dropped"] },
+];
+const MISSES: Outcome[] = ["bounced-out", "rim-out", "low", "high", "short", "wide", "hive", "jam", "dropped"];
+const groupOf = (o: Outcome) => GROUPS.find((g) => g.of.includes(o))!;
+
+let designs: { name: string; description: string; elements: string[]; error?: string }[] = [];
+let info: DesignInfo | null = null;
+let result: SweepResult | null = null;
+let selected = 0;
+
+// ------------------------------------------------------------------ setup form
+
+async function getJson<T>(url: string): Promise<T> {
+  const r = await fetch(url);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error ?? r.statusText);
+  return j as T;
+}
+
+async function loadDesign(name: string): Promise<void> {
+  $("error").hidden = true;
+  try {
+    info = await getJson<DesignInfo>(`/api/launcher/designs/${encodeURIComponent(name)}`);
+  } catch (e) {
+    info = null;
+    showError((e as Error).message);
+    return;
+  }
+  $("design-desc").textContent = `${info.description} · ${info.source}`;
+  $<HTMLSelectElement>("element").innerHTML = info.elements.map((e) => `<option>${e}</option>`).join("");
+  const parts = info.parts.map((p) => `<tr><td class="l">${esc(p.name)}</td><td class="l">${esc(p.material)}</td><td>${p.massG.toFixed(1)} g</td><td class="l">${p.massFrom}${p.wheel ? ` · spins (${esc(p.wheel)})` : ""}${p.contact ? "" : " · no contact"}</td></tr>`).join("");
+  const wheels = info.wheels
+    .map((w) => `<p>${esc(w.name)}: ${esc(w.motor)}, ratio ${w.ratio}, inertia ${w.inertiaKgMm2} kg·mm² · ${w.cylinders.map((c) => `${(c.radius * 2000).toFixed(0)} mm × ${(c.width * 1000).toFixed(0)} mm ${esc(c.material)}`).join(", ")}</p>`)
+    .join("");
+  const cal = Object.keys(info.calibration).length ? `<p>calibration: ${esc(JSON.stringify(info.calibration))}</p>` : `<p class="hint">not calibrated yet (bun sim launcher fit)</p>`;
+  $("design-info").innerHTML = `<table><tbody>${parts}</tbody></table>${wheels}${cal}${info.warnings.map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join("")}`;
+  speedHint();
+}
+
+function speedHint(): void {
+  if (!info) return;
+  const w = info.wheels[0];
+  if (!w) return;
+  const f = Number($<HTMLInputElement>("from").value), t = Number($<HTMLInputElement>("to").value);
+  const rpm = (tps: number) => ((tps / w.ticksPerRev) * 60 * w.ratio).toFixed(0);
+  $("speed-hint").textContent = `wheel ${rpm(f)}–${rpm(t)} rpm, surface ${(f * info.surfacePerTps).toFixed(1)}–${(t * info.surfacePerTps).toFixed(1)} m/s`;
+}
+
+function showError(msg: string): void {
+  $("error").textContent = msg;
+  $("error").hidden = false;
+}
+
+async function runSweep(ev: Event): Promise<void> {
+  ev.preventDefault();
+  $("error").hidden = true;
+  const num = (id: string) => Number($<HTMLInputElement>(id).value);
+  const speeds: number[] = [];
+  for (let v = num("from"); v <= num("to") + 1e-9 && speeds.length < 61; v += Math.max(1, num("step"))) speeds.push(Math.round(v));
+  const place = (document.querySelector('input[name="place"]:checked') as HTMLInputElement).value;
+  const placement = place === "start" ? { start: $<HTMLSelectElement>("start").value } : { alliance: "red", distanceIn: num("distance"), lateralIn: num("lateral") };
+  const body = { design: $<HTMLSelectElement>("design").value, element: $<HTMLSelectElement>("element").value, placement, speeds, n: num("n"), burst: num("burst"), seed: num("seed") };
+  const btn = $<HTMLButtonElement>("run");
+  btn.disabled = true;
+  const bar = $("progress");
+  bar.hidden = false;
+  try {
+    const r = await fetch("/api/launcher/sweep", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    const t0 = performance.now();
+    for (;;) {
+      await new Promise((res) => setTimeout(res, 400));
+      const s = await getJson<{ done: number; total: number; file?: string; error?: string }>(`/api/launcher/jobs/${j.job}`);
+      if (s.error) throw new Error(s.error);
+      const frac = s.total ? s.done / s.total : 0;
+      (bar.firstElementChild as HTMLElement).style.width = `${frac * 100}%`;
+      const el = (performance.now() - t0) / 1000;
+      bar.querySelector("span")!.textContent = `${s.done} / ${s.total} shots${frac > 0.05 && frac < 1 ? ` · ~${Math.round((el / frac) * (1 - frac))} s left` : ""}`;
+      if (s.file) {
+        await loadRuns(s.file);
+        break;
+      }
+    }
+  } catch (e) {
+    showError((e as Error).message);
+  } finally {
+    btn.disabled = false;
+    bar.hidden = true;
+  }
+}
+
+async function loadRuns(open?: string): Promise<void> {
+  const runs = await getJson<{ file: string; design: string; element: string; n: number; speeds: number; best: { tps: number; rate: number } | null; placement: { start?: string; distanceIn?: number } }[]>("/api/launcher/runs");
+  const sel = $<HTMLSelectElement>("runs");
+  sel.innerHTML =
+    `<option value="">–</option>` +
+    runs
+      .map((r) => {
+        const where = r.placement?.start ?? `${r.placement?.distanceIn} in`;
+        const best = r.best ? `best ${r.best.tps} (${Math.round(r.best.rate * 100)} %)` : "no hits";
+        return `<option value="${esc(r.file)}">${esc(r.design)} · ${r.element} · ${esc(String(where))} · ${r.speeds}×${r.n} · ${best} · ${esc(r.file.slice(-24, -5))}</option>`;
+      })
+      .join("");
+  const want = open ?? new URLSearchParams(location.search).get("run") ?? runs[0]?.file;
+  if (want) {
+    sel.value = want;
+    await openRun(want);
+  }
+}
+
+async function openRun(file: string): Promise<void> {
+  if (!file) return;
+  result = await getJson<SweepResult>(`/api/launcher/runs/${encodeURIComponent(file)}`);
+  const q = new URLSearchParams(location.search);
+  q.set("run", file);
+  history.replaceState(null, "", `?${q}`);
+  if (result.design !== info?.name && designs.some((d) => d.name === result!.design)) {
+    $<HTMLSelectElement>("design").value = result.design;
+    await loadDesign(result.design);
+  }
+  const best = result.best ? result.speeds.findIndex((s) => s.tps === result!.best!.tps) : -1;
+  selected = best >= 0 ? best : Math.floor(result.speeds.length / 2);
+  render();
+}
+
+// ------------------------------------------------------------------ charts
+
+const NS = "http://www.w3.org/2000/svg";
+const PAD = { l: 44, r: 14, t: 10, b: 28 };
+
+function xScale(width: number, speeds: SpeedResult[]): (tps: number) => number {
+  const lo = speeds[0]!.tps, hi = speeds[speeds.length - 1]!.tps;
+  const span = Math.max(1, hi - lo);
+  const step = speeds.length > 1 ? span / (speeds.length - 1) : 50;
+  const a = lo - step / 2, b = hi + step / 2;
+  return (t) => PAD.l + ((t - a) / (b - a)) * (width - PAD.l - PAD.r);
+}
+
+function tooltipFor(s: SpeedResult): string {
+  const misses = Object.entries(s.outcomes).filter(([k, v]) => k !== "scored" && v).map(([k, v]) => `${k} ${v}`).join(", ") || "none";
+  return `<b>${s.tps} ticks/s</b> <span class="k">(${s.wheelRpm.toFixed(0)} rpm, surface ${s.surfaceMs.toFixed(1)} m/s)</span><br>
+hit rate <b>${(s.rate * 100).toFixed(0)} %</b> <span class="k">95 % CI ${(s.ci[0] * 100).toFixed(0)}–${(s.ci[1] * 100).toFixed(0)} %, ${s.hits}/${s.n}</span><br>
+exit ${s.exitSpeed.mean.toFixed(2)} ± ${s.exitSpeed.sd.toFixed(2)} m/s at ${s.elevationDeg.mean.toFixed(1)}° <span class="k">(${(s.efficiency * 100).toFixed(0)} % of surface)</span><br>
+${s.backspinRpm.mean >= 0 ? "backspin" : "topspin"} ${Math.abs(s.backspinRpm.mean).toFixed(0)} rpm · flywheel −${s.wheelDropPct.mean.toFixed(1)} %<br>
+<span class="k">misses: ${misses}</span>`;
+}
+
+function showTip(html: string, ev: MouseEvent): void {
+  const t = $("tooltip");
+  t.innerHTML = html;
+  t.hidden = false;
+  const w = t.offsetWidth, h = t.offsetHeight;
+  t.style.left = `${Math.min(window.innerWidth - w - 8, ev.clientX + 14)}px`;
+  t.style.top = `${Math.max(8, ev.clientY - h - 10)}px`;
+}
+const hideTip = () => ($("tooltip").hidden = true);
+
+function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, parent?: Element): SVGElementTagNameMap[K] {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  parent?.appendChild(e);
+  return e;
+}
+
+function speedTicks(svg: SVGSVGElement, speeds: SpeedResult[], x: (t: number) => number, h: number): void {
+  const every = Math.ceil(speeds.length / 10);
+  speeds.forEach((s, i) => {
+    if (i % every) return;
+    svgEl("text", { x: x(s.tps), y: h - 8, "text-anchor": "middle" }, svg).textContent = String(s.tps);
+  });
+}
+
+function hitTargets(svg: SVGSVGElement, speeds: SpeedResult[], x: (t: number) => number, h: number): void {
+  const w = speeds.length > 1 ? x(speeds[1]!.tps) - x(speeds[0]!.tps) : 40;
+  speeds.forEach((s, i) => {
+    const r = svgEl("rect", { class: "hit", x: x(s.tps) - w / 2, y: PAD.t, width: w, height: h - PAD.t - PAD.b }, svg);
+    r.addEventListener("mousemove", (ev) => showTip(tooltipFor(s), ev));
+    r.addEventListener("mouseleave", hideTip);
+    r.addEventListener("click", () => {
+      selected = i;
+      render();
+    });
+  });
+}
+
+function rateChart(r: SweepResult): void {
+  const box = $("rate-chart");
+  box.innerHTML = "";
+  const W = box.clientWidth || 800, H = 280;
+  const svg = svgEl("svg", { class: "rate", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Hit rate against flywheel speed" }, box);
+  const sp = r.speeds;
+  const x = xScale(W, sp);
+  const y = (v: number) => PAD.t + (1 - v) * (H - PAD.t - PAD.b);
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    svgEl("line", { class: "grid", x1: PAD.l, x2: W - PAD.r, y1: y(v), y2: y(v) }, svg);
+    svgEl("text", { x: PAD.l - 6, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = `${v * 100} %`;
+  }
+  if (r.best) {
+    const step = sp.length > 1 ? (x(sp[1]!.tps) - x(sp[0]!.tps)) / 2 : 10;
+    const x0 = x(r.best.band[0]) - step, x1 = x(r.best.band[1]) + step;
+    svgEl("rect", { class: "bestband", x: x0, y: PAD.t, width: x1 - x0, height: H - PAD.t - PAD.b }, svg);
+  }
+  const sel = sp[selected];
+  if (sel) svgEl("line", { class: "selband", x1: x(sel.tps), x2: x(sel.tps), y1: PAD.t, y2: H - PAD.b }, svg);
+  // 95 % interval band
+  const up = sp.map((s) => `${x(s.tps)},${y(s.ci[1])}`);
+  const dn = sp.map((s) => `${x(s.tps)},${y(s.ci[0])}`).reverse();
+  svgEl("polygon", { class: "ci", points: [...up, ...dn].join(" ") }, svg);
+  svgEl("polyline", { class: "line", points: sp.map((s) => `${x(s.tps)},${y(s.rate)}`).join(" ") }, svg);
+  sp.forEach((s, i) => svgEl("circle", { class: `dot${i === selected ? " sel" : ""}`, cx: x(s.tps), cy: y(s.rate), r: 4.5 }, svg));
+  speedTicks(svg, sp, x, H);
+  if (r.best) svgEl("text", { x: x(r.best.tps), y: y(r.best.rate) - 10, "text-anchor": "middle", class: "ref-label" }, svg).textContent = `${(r.best.rate * 100).toFixed(0)} %`;
+  hitTargets(svg, sp, x, H);
+}
+
+function outcomeChart(r: SweepResult): void {
+  const box = $("outcome-chart");
+  box.innerHTML = "";
+  const W = box.clientWidth || 800, H = 190;
+  const svg = svgEl("svg", { class: "outcomes", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Shot outcomes per speed" }, box);
+  const sp = r.speeds;
+  const x = xScale(W, sp);
+  const y = (v: number) => PAD.t + (1 - v) * (H - PAD.t - PAD.b);
+  for (const v of [0, 0.5, 1]) {
+    svgEl("line", { class: "grid", x1: PAD.l, x2: W - PAD.r, y1: y(v), y2: y(v) }, svg);
+    svgEl("text", { x: PAD.l - 6, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = `${v * 100} %`;
+  }
+  const bw = Math.max(3, Math.min(28, (sp.length > 1 ? x(sp[1]!.tps) - x(sp[0]!.tps) : 40) - 6));
+  for (const s of sp) {
+    let acc = 0;
+    for (const g of GROUPS) {
+      const v = g.of.reduce((a, k) => a + (s.outcomes[k] ?? 0), 0) / Math.max(1, s.n);
+      if (v <= 0) continue;
+      const y0 = y(acc), y1 = y(acc + v);
+      // 2 px surface gap between stacked segments
+      svgEl("rect", { x: x(s.tps) - bw / 2, y: y1 + 1, width: bw, height: Math.max(0.5, y0 - y1 - 2), rx: 2, fill: css(g.color) }, svg);
+      acc += v;
+    }
+  }
+  speedTicks(svg, sp, x, H);
+  hitTargets(svg, sp, x, H);
+  $("outcome-legend").innerHTML = GROUPS.map((g) => `<span class="key"><i class="swatch-o" style="background:${css(g.color)}"></i>${g.label}</span>`).join("");
+}
+
+// ------------------------------------------------------------------ side and flight views
+
+function setupCanvas(c: HTMLCanvasElement): CanvasRenderingContext2D {
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(c.clientWidth * dpr);
+  c.height = Math.round(c.clientHeight * dpr);
+  const g = c.getContext("2d")!;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, c.clientWidth, c.clientHeight);
+  return g;
+}
+
+/** Fits world box (s, z in m) into the canvas, same scale both ways, z up. */
+function fit(c: HTMLCanvasElement, s0: number, s1: number, z0: number, z1: number, pad = 18): { sx: (s: number) => number; sz: (z: number) => number; k: number } {
+  const W = c.clientWidth, H = c.clientHeight;
+  const k = Math.min((W - 2 * pad) / (s1 - s0), (H - 2 * pad) / (z1 - z0));
+  const ox = (W - k * (s1 - s0)) / 2, oz = (H - k * (z1 - z0)) / 2;
+  return { sx: (s) => ox + (s - s0) * k, sz: (z) => H - oz - (z - z0) * k, k };
+}
+
+function pathOf(ex: { path: number[] }): { t: number; x: number; y: number; z: number }[] {
+  const p = ex.path;
+  const out = [];
+  for (let i = 0; i < p.length; i += 4) out.push({ t: p[i]!, x: p[i + 1]!, y: p[i + 2]!, z: p[i + 3]! });
+  return out;
+}
+
+function sideView(r: SweepResult, s: SpeedResult): void {
+  const c = $<HTMLCanvasElement>("side");
+  const g = setupCanvas(c);
+  if (!info) return;
+  const yaw = ((info.mount.yawDeg ?? 0) * Math.PI) / 180;
+  const ux = Math.cos(yaw), uy = Math.sin(yaw);
+  const proj = (x: number, y: number) => x * ux + y * uy;
+  const T = info.tris;
+  let s0 = Infinity, s1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  const grow = (sv: number, zv: number, pad = 0) => {
+    s0 = Math.min(s0, sv - pad); s1 = Math.max(s1, sv + pad); z0 = Math.min(z0, zv - pad); z1 = Math.max(z1, zv + pad);
+  };
+  for (let i = 0; i < T.length; i += 3) grow(proj(T[i]!, T[i + 1]!), T[i + 2]!);
+  for (const w of info.wheels) for (const cy of w.cylinders) grow(proj(cy.center[0]!, cy.center[1]!), cy.center[2]!, cy.radius);
+  const ballR = (r.element === "pollen" ? 2.8 : 3.6) * IN / 2;
+  s1 += 0.05; z1 += 0.05;
+  const f = fit(c, s0, s1, z0, z1);
+  g.fillStyle = "rgba(156,156,156,0.10)";
+  g.strokeStyle = "rgba(156,156,156,0.35)";
+  g.lineWidth = 1;
+  for (let i = 0; i < T.length; i += 9) {
+    g.beginPath();
+    g.moveTo(f.sx(proj(T[i]!, T[i + 1]!)), f.sz(T[i + 2]!));
+    g.lineTo(f.sx(proj(T[i + 3]!, T[i + 4]!)), f.sz(T[i + 5]!));
+    g.lineTo(f.sx(proj(T[i + 6]!, T[i + 7]!)), f.sz(T[i + 8]!));
+    g.closePath();
+    g.fill();
+    g.stroke();
+  }
+  // wheels: circles when the axis is across the view, else their outline from the side
+  for (const w of info.wheels)
+    for (const cy of w.cylinders) {
+      const across = Math.abs(w.axis.x * ux + w.axis.y * uy) < 0.5 && Math.abs(w.axis.z) < 0.5;
+      g.strokeStyle = css("--text-secondary");
+      g.fillStyle = "rgba(156,156,156,0.18)";
+      g.lineWidth = 1.5;
+      g.beginPath();
+      if (across) g.arc(f.sx(proj(cy.center[0]!, cy.center[1]!)), f.sz(cy.center[2]!), cy.radius * f.k, 0, Math.PI * 2);
+      else g.rect(f.sx(proj(cy.center[0]!, cy.center[1]!) - cy.width / 2), f.sz(cy.center[2]! + cy.radius), cy.width * f.k, 2 * cy.radius * f.k);
+      g.fill();
+      g.stroke();
+      g.fillStyle = css("--text-secondary");
+      g.font = "11px system-ui";
+      g.fillText(cy.material, f.sx(proj(cy.center[0]!, cy.center[1]!)) - 18, f.sz(cy.center[2]!) + 4);
+    }
+  // ball paths (inside the launcher box) and the ball at a few instants
+  for (const ex of s.examples) {
+    const pts = pathOf(ex).filter((p) => { const sv = proj(p.x, p.y); return sv >= s0 && sv <= s1 && p.z >= z0 && p.z <= z1; });
+    if (!pts.length) continue;
+    const col = css(groupOf(ex.outcome).color);
+    g.strokeStyle = col;
+    g.lineWidth = 2;
+    g.beginPath();
+    pts.forEach((p, i) => (i ? g.lineTo(f.sx(proj(p.x, p.y)), f.sz(p.z)) : g.moveTo(f.sx(proj(p.x, p.y)), f.sz(p.z))));
+    g.stroke();
+    g.lineWidth = 1;
+    for (let i = 0; i < pts.length; i += Math.max(1, Math.floor(pts.length / 6))) {
+      const p = pts[i]!;
+      g.beginPath();
+      g.arc(f.sx(proj(p.x, p.y)), f.sz(p.z), ballR * f.k, 0, Math.PI * 2);
+      g.stroke();
+    }
+  }
+  scaleBar(g, c, f.k);
+}
+
+function scaleBar(g: CanvasRenderingContext2D, c: HTMLCanvasElement, k: number): void {
+  const choices = [0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1];
+  const len = choices.find((v) => v * k > 50) ?? 1;
+  const x = 10, y = c.clientHeight - 10;
+  g.strokeStyle = css("--text-secondary");
+  g.fillStyle = css("--text-secondary");
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(x, y);
+  g.lineTo(x + len * k, y);
+  g.stroke();
+  g.font = "11px system-ui";
+  g.fillText(len >= 0.1 ? `${(len / IN).toFixed(0)} in` : `${len * 1000} mm`, x + len * k + 6, y + 4);
+}
+
+function flightView(r: SweepResult, s: SpeedResult): void {
+  const c = $<HTMLCanvasElement>("flight");
+  const g = setupCanvas(c);
+  // the vertical plane through the robot along the line to the opening centre
+  const O = r.scene.opening;
+  let ox = 0, oy = 0;
+  for (let i = 0; i < O.length; i += 3) (ox += O[i]!), (oy += O[i + 1]!);
+  ox /= O.length / 3; oy /= O.length / 3;
+  const L = Math.hypot(ox, oy);
+  const ux = ox / L, uy = oy / L;
+  const proj = (x: number, y: number) => x * ux + y * uy;
+  const paths = s.examples.map(pathOf);
+  let s1 = L + 0.5, z1 = 2.0;
+  for (const p of paths) for (const q of p) (s1 = Math.max(s1, proj(q.x, q.y))), (z1 = Math.max(z1, q.z));
+  const rl = (r.scene.robot.lengthIn * IN) / 2;
+  const f = fit(c, -rl - 0.1, Math.min(s1 + 0.1, L + 2.5), -0.05, z1 + 0.1);
+  // floor and robot
+  g.strokeStyle = css("--border");
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(0, f.sz(0));
+  g.lineTo(c.clientWidth, f.sz(0));
+  g.stroke();
+  g.fillStyle = "rgba(156,156,156,0.15)";
+  g.fillRect(f.sx(-rl), f.sz(r.scene.robot.heightIn * IN), 2 * rl * f.k, r.scene.robot.heightIn * IN * f.k);
+  // CELLs
+  for (const cell of r.scene.cells) {
+    const T = cell.tris;
+    g.fillStyle = cell.target ? "rgba(239,239,239,0.10)" : "rgba(156,156,156,0.06)";
+    g.strokeStyle = cell.target ? "rgba(239,239,239,0.35)" : "rgba(156,156,156,0.25)";
+    for (let i = 0; i < T.length; i += 9) {
+      g.beginPath();
+      g.moveTo(f.sx(proj(T[i]!, T[i + 1]!)), f.sz(T[i + 2]!));
+      g.lineTo(f.sx(proj(T[i + 3]!, T[i + 4]!)), f.sz(T[i + 5]!));
+      g.lineTo(f.sx(proj(T[i + 6]!, T[i + 7]!)), f.sz(T[i + 8]!));
+      g.closePath();
+      g.fill();
+      g.stroke();
+    }
+  }
+  // the opening
+  g.strokeStyle = css("--text-primary");
+  g.lineWidth = 2;
+  g.beginPath();
+  for (let i = 0; i <= O.length; i += 3) {
+    const j = i % O.length;
+    const X = f.sx(proj(O[j]!, O[j + 1]!)), Z = f.sz(O[j + 2]!);
+    i ? g.lineTo(X, Z) : g.moveTo(X, Z);
+  }
+  g.stroke();
+  g.fillStyle = css("--text-secondary");
+  g.font = "11px system-ui";
+  g.fillText("CELL opening", f.sx(proj(O[6]!, O[7]!)) + 6, f.sz(O[8]!) - 4);
+  // trajectories
+  s.examples.forEach((ex, k) => {
+    const pts = paths[k]!;
+    g.strokeStyle = css(groupOf(ex.outcome).color);
+    g.lineWidth = 2;
+    g.beginPath();
+    pts.forEach((p, i) => (i ? g.lineTo(f.sx(proj(p.x, p.y)), f.sz(p.z)) : g.moveTo(f.sx(proj(p.x, p.y)), f.sz(p.z))));
+    g.stroke();
+  });
+  scaleBar(g, c, f.k);
+  const legend = s.examples.map((ex) => groupOf(ex.outcome).label);
+  g.fillStyle = css("--text-secondary");
+  g.fillText(legend.length ? `${legend.length} example shots: ${[...new Set(legend)].join(", ")}` : "no example shots recorded", 10, 14);
+}
+
+// ------------------------------------------------------------------ table and profile
+
+function table(r: SweepResult): void {
+  const head = ["ticks/s", "wheel rpm", "surface m/s", "hit rate", "95 % CI", "exit m/s", "angle °", "yaw °", "spin rpm (+back)", "exit height in", "% of surface", "flywheel drop", "squeeze N", "in launcher ms", ...MISSES];
+  const rows = r.speeds.map((s, i) => {
+    const cells = [
+      s.tps, s.wheelRpm.toFixed(0), s.surfaceMs.toFixed(2), `${(s.rate * 100).toFixed(0)} %`, `${(s.ci[0] * 100).toFixed(0)}–${(s.ci[1] * 100).toFixed(0)} %`,
+      `${s.exitSpeed.mean.toFixed(2)} ± ${s.exitSpeed.sd.toFixed(2)}`, `${s.elevationDeg.mean.toFixed(1)} ± ${s.elevationDeg.sd.toFixed(2)}`, s.yawDeg.mean.toFixed(1), s.backspinRpm.mean.toFixed(0), s.exitHeightIn.mean.toFixed(1),
+      `${(s.efficiency * 100).toFixed(1)} %`, `${s.wheelDropPct.mean.toFixed(1)} %`, s.peakSqueezeN.mean.toFixed(0), s.timeInLauncherMs.mean.toFixed(0),
+      ...MISSES.map((k) => s.outcomes[k] ?? 0),
+    ];
+    return `<tr data-i="${i}" class="${i === selected ? "sel" : ""}">${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+  });
+  $("table").innerHTML = `<thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody>`;
+  $("table").querySelectorAll("tbody tr").forEach((tr) =>
+    tr.addEventListener("click", () => {
+      selected = Number((tr as HTMLElement).dataset.i);
+      render();
+    }),
+  );
+}
+
+function render(): void {
+  const r = result;
+  $("empty").hidden = !!r;
+  $("result").hidden = !r;
+  if (!r) return;
+  const where = "start" in r.placement ? r.placement.start : `${r.placement.distanceIn} in from the ${r.placement.alliance} CELL`;
+  $("result-info").textContent = `${r.design} · ${r.element} · from ${where} · ${r.n} shots per speed${r.burst > 1 ? ` in bursts of ${r.burst}` : ""} · seed ${r.seed} · ${r.elapsedS} s`;
+  $("best").innerHTML = r.best
+    ? `Best: <b>${r.best.tps} ticks/s</b> (${(r.best.rate * 100).toFixed(0)} %). Within 5 points of it: ${r.best.band[0]}–${r.best.band[1]} ticks/s. The shaded band is that range; the light band around the line is the 95 % interval.`
+    : "No speed scored. Try other speeds or another position.";
+  rateChart(r);
+  outcomeChart(r);
+  const s = r.speeds[selected] ?? r.speeds[0]!;
+  $("sel-speed").textContent = `${s.tps} ticks/s (${(s.rate * 100).toFixed(0)} %)`;
+  sideView(r, s);
+  flightView(r, s);
+  table(r);
+  const p = r.profile;
+  $("profile").textContent = p
+    ? `exitEfficiency: ${p.exitEfficiency}\nhoodAngleDeg: ${p.hoodAngleDeg}\nspread: { speedPct: ${p.spread.speedPct}, angleDeg: ${p.spread.angleDeg} }\nspeedDropPerShot: ${p.speedDropPerShot}`
+    : "–";
+}
+
+// ------------------------------------------------------------------ start
+
+async function main(): Promise<void> {
+  designs = await getJson("/api/launcher/designs");
+  $<HTMLSelectElement>("design").innerHTML = designs.map((d) => `<option value="${esc(d.name)}">${esc(d.name)}${d.error ? " (error)" : ""}</option>`).join("");
+  const starts = await getJson<{ name: string; description: string }[]>("/api/launcher/starts");
+  $<HTMLSelectElement>("start").innerHTML = starts.map((s) => `<option value="${esc(s.name)}" title="${esc(s.description)}">${esc(s.name)}</option>`).join("");
+  $<HTMLSelectElement>("start").value = "red-hive";
+  $("design").addEventListener("change", () => loadDesign($<HTMLSelectElement>("design").value));
+  for (const id of ["from", "to"]) $(id).addEventListener("input", speedHint);
+  $("setup").addEventListener("submit", runSweep);
+  $("runs").addEventListener("change", () => openRun($<HTMLSelectElement>("runs").value));
+  window.addEventListener("resize", render);
+  if (designs[0]) await loadDesign(designs[0].name);
+  await loadRuns();
+}
+
+void main();

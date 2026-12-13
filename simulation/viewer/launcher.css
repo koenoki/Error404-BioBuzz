@@ -1,0 +1,53 @@
+/* Launcher design page. Same tokens as style.css / dashboard.css. */
+.launcher-page {
+  /* outcome colours: categorical slots 1-5 (validated against the dark surface) */
+  --o-scored: var(--series-1);
+  --o-rim: var(--series-2);
+  --o-low: #00a888;
+  --o-high: #d28e05;
+  --o-other: #e24d8b;
+}
+.lz { display: grid; grid-template-columns: 300px minmax(0, 1fr); align-items: start; }
+.setup { position: sticky; top: 45px; max-height: calc(100vh - 45px); overflow: auto; padding: 12px 14px 24px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+.setup h2 { font-size: 15px; margin: 0; }
+.setup label { display: flex; flex-direction: column; gap: 3px; color: var(--text-secondary); }
+.setup label.row { flex-direction: row; align-items: center; gap: 6px; color: var(--text-primary); }
+.setup label.sub { padding-left: 22px; color: var(--text-secondary); }
+.setup fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.setup legend { color: var(--text-secondary); padding: 0 4px; }
+.setup input[type="number"], .setup select { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit; min-width: 0; }
+.setup input[type="number"] { width: 100%; }
+.setup label.row input[type="number"] { width: 64px; }
+.row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.setup button[type="submit"] { padding: 6px 10px; background: var(--series-1); border-color: var(--series-1); color: #fff; font-weight: 600; }
+.setup button[disabled] { opacity: 0.6; cursor: progress; }
+.hint { color: var(--text-secondary); margin: 0; }
+.error { color: var(--critical); margin: 0; white-space: pre-wrap; }
+.progress { position: relative; height: 18px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.progress div { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--series-1); opacity: 0.5; }
+.progress span { position: relative; padding-left: 6px; font-size: 12px; }
+details summary { cursor: pointer; color: var(--text-secondary); }
+#design-info table { margin-top: 6px; font-size: 12px; }
+#design-info td, #design-info th { padding: 2px 6px; }
+#design-info .warn { color: var(--ghost); margin: 6px 0 0; }
+.lz-main { max-width: 1200px; margin: 0; }
+.best { margin: 6px 0 18px; }
+.chart svg.rate { height: 280px; }
+.chart svg.outcomes { height: 190px; }
+.chart .ci { fill: var(--series-1); opacity: 0.18; }
+.chart .line { fill: none; stroke: var(--series-1); stroke-width: 2; }
+.chart .dot { fill: var(--series-1); stroke: var(--surface-1); stroke-width: 2; }
+.chart .dot.sel { stroke: var(--text-primary); }
+.chart .bestband { fill: var(--text-primary); opacity: 0.06; }
+.chart .selband { fill: none; stroke: var(--text-secondary); stroke-dasharray: 3 3; }
+.chart .axis { stroke: var(--border); }
+.views { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; margin-bottom: 18px; }
+.view { margin: 0; padding: 6px; }
+.view figcaption { color: var(--text-secondary); font-size: 12px; padding: 0 2px 4px; }
+.view canvas { display: block; width: 100%; height: 320px; }
+#table tbody tr { cursor: pointer; }
+#table tbody tr.sel { background: var(--surface-2); }
+.swatch-o { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+#tooltip { position: fixed; pointer-events: none; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; font-size: 12px; z-index: 10; max-width: 320px; }
+#tooltip b { font-weight: 600; }
+#tooltip .k { color: var(--text-secondary); }
