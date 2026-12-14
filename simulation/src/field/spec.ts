@@ -139,6 +139,22 @@ export const ROBOT_RULES = {
   transitionSeconds: 8,
 } as const;
 
+/**
+ * Fouls (Competition Manual TU13, section 11): points credited to the opponent. G407 (more than 4
+ * SCORING ELEMENTS CONTROLLED) is a VERBAL WARNING, and a MAJOR FOUL + YELLOW CARD per MATCH if
+ * STRATEGIC. Its examples of STRATEGIC: picking up 6 or more; multiple instances of more than
+ * MOMENTARY (about 3 s) control of 5 or more; REPEATED instances, even with a keep-4 sorter. The
+ * simulator reads "repeated" as 3 or more instances.
+ */
+export const FOULS = {
+  minor: 5,
+  major: 20,
+  momentaryS: 3,
+  g407StrategicHeld: 6,
+  g407StrategicLongInstances: 2,
+  g407RepeatedInstances: 3,
+} as const;
+
 export const POINTS = {
   leave: 3,
   autoPark: 5,

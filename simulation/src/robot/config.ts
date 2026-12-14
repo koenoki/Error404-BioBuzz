@@ -67,6 +67,32 @@ export interface IntakeConfig {
   successProb: number;
   /** Which launcher each element kind goes to. */
   routes: { pollen?: string; nectar?: string };
+  /**
+   * Most elements each route (launcher queue) holds; an element arriving at a full route is not
+   * taken in. Missing = only the robot's total `capacity` limits intake.
+   */
+  routeCapacity?: { pollen?: number; nectar?: number };
+  /**
+   * Seconds from capture until an element reaches its launcher's queue (a sorter's slope): until
+   * then the robot CONTROLS it (G407) but it can't be fired or seen by a queue sensor. Default 0.
+   */
+  sortDelayS?: number;
+}
+
+/**
+ * A distance sensor (REV 2m Distance Sensor class) looking down a launcher's queue: it reads
+ * `emptyIn` with the queue empty, and `pitchIn` less for each element waiting in it. Code counts
+ * the elements from it as round((emptyIn - reading) / pitchIn).
+ */
+export interface QueueSensorConfig extends DeviceRef {
+  /** Launcher whose queue it sees. */
+  watches: string;
+  emptyIn: number;
+  pitchIn: number;
+  /** Gaussian noise of a reading, 1 sigma (in). Default 0.15. */
+  noiseIn?: number;
+  /** Seconds between new measurements (the sensor's timing budget). Default 0.033. */
+  periodS?: number;
 }
 
 export interface CameraConfig {
@@ -153,6 +179,8 @@ export interface RobotConfig {
   servos?: (DeviceRef & { fullTravelS: number })[];
   crservos?: DeviceRef[];
   digital?: DeviceRef[];
+  /** Distance sensors that see how many elements wait in a launcher's queue. */
+  queueSensors?: QueueSensorConfig[];
   imu?: DeviceRef & { noiseDeg?: number; driftDegPerMin?: number };
   pinpoint?: PinpointConfig;
   cameras?: CameraConfig[];
@@ -240,6 +268,11 @@ export function validateRobot(r: RobotConfig, where = "robot config"): void {
   for (const s of r.servos ?? []) dev(s, "servo");
   for (const s of r.crservos ?? []) dev(s, "crservo");
   for (const s of r.digital ?? []) dev(s, "digital channel");
+  for (const s of r.queueSensors ?? []) {
+    dev(s, "queue sensor");
+    need((r.launchers ?? []).some((l) => l.name === s.watches), `queue sensor "${s.name}": watches unknown launcher "${s.watches}"`);
+    need(s.emptyIn > 0 && s.pitchIn > 0, `queue sensor "${s.name}": emptyIn and pitchIn must be positive`);
+  }
   if (r.imu) dev(r.imu, "imu");
   if (r.pinpoint) dev(r.pinpoint, "pinpoint");
   for (const l of r.launchers ?? []) {

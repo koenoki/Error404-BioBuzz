@@ -59,6 +59,8 @@ export interface Scenario {
    * 0.3 s, as if launched in. POLLEN arriving while the HIVE tips misses. Empty = no partner.
    */
   partner?: { atS: number; pollen: number }[];
+  /** Extra elements on the field at the start (field inches), e.g. NECTAR for a drill or a test. */
+  extraElements?: { kind: "pollen" | "nectarRed" | "nectarBlue"; xIn: number; yIn: number }[];
 }
 
 export function defaultScenario(start: StartPose, seed = 1): Scenario {

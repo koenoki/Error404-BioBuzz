@@ -102,6 +102,14 @@ export interface DigitalPort {
   state: boolean;
 }
 
+/** A distance sensor; the simulator writes `distanceMm` (updated every measurement period). */
+export interface DistancePort {
+  kind: "distance";
+  name: string;
+  hub: Hub;
+  distanceMm: number;
+}
+
 export interface VoltagePort {
   kind: "voltage";
   name: string;
@@ -194,7 +202,7 @@ export interface CameraPort {
   decimation?: number;
 }
 
-export type DevicePort = MotorPort | ServoPort | CrServoPort | DigitalPort | VoltagePort | ImuPort | PinpointPort | CameraPort;
+export type DevicePort = MotorPort | ServoPort | CrServoPort | DigitalPort | DistancePort | VoltagePort | ImuPort | PinpointPort | CameraPort;
 
 export function newHub(name: string, transaction: number): Hub {
   return { name, transaction, bulkMode: "OFF", bulkRead: new Set(), bulkValid: false, bulkSnapshot: new Map(), voltage: 12.5 };

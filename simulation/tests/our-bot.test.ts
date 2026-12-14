@@ -1,0 +1,183 @@
+/**
+ * our-bot (configs/robots/our-bot.yaml): the sorter (0.5 s to a slope, 4 per slope), the slope
+ * distance sensors the code counts with, and G407's penalty (Competition Manual TU13: VERBAL
+ * WARNING; MAJOR FOUL + YELLOW CARD per MATCH if STRATEGIC).
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { Simulation } from "../src/sim/simulation.ts";
+import { loadRobotConfig } from "../src/robot/config.ts";
+import { defaultScenario, type Scenario, type StartPose } from "../src/sim/scenario.ts";
+import { compileOpMode, runMatch, TEAMCODE_ROOT } from "../src/sim/run.ts";
+import { resolveStart } from "../src/sim/starts.ts";
+import { setHost } from "../src/sdk/host.ts";
+import type { DistancePort, MotorPort } from "../src/sdk/ports.ts";
+import { FOULS } from "../src/field/spec.ts";
+
+const ourBot = loadRobotConfig(join(import.meta.dir, "../configs/robots/our-bot.yaml"));
+const starter = loadRobotConfig(join(import.meta.dir, "../configs/robots/starter-bot.yaml"));
+let sim: Simulation | null = null;
+afterEach(() => {
+  setHost(null);
+  sim?.free();
+  sim = null;
+});
+
+/** Open floor on our side, facing +X: the intake (at the back) faces -X. */
+const OPEN: StartPose = { alliance: "red", xIn: -40, yIn: -30, heading: 0 };
+
+async function make(robot = ourBot, start: StartPose = OPEN) {
+  sim = await Simulation.create(robot, defaultScenario(start, 1), { record: false });
+  setHost(sim);
+  return sim;
+}
+
+function intake(s: Simulation, power: number) {
+  // left_intake runs "in" with positive power, right_intake with negative (inSign)
+  (s.device("left_intake") as MotorPort).power = power;
+  (s.device("right_intake") as MotorPort).power = -power;
+}
+
+/** Balls the code would count on a slope from its sensor, as BallCounter does. */
+function counted(s: Simulation, sensor: "pollen_count" | "nectar_count"): number {
+  const q = ourBot.queueSensors!.find((x) => x.name === sensor)!;
+  const inches = (s.device(sensor) as DistancePort).distanceMm / 25.4;
+  return Math.max(0, Math.min(4, Math.round((q.emptyIn - inches) / q.pitchIn)));
+}
+
+describe("our-bot", () => {
+  test("is an 18 in cube that starts legally at red-hive with its shooters facing the HIVE", async () => {
+    expect([ourBot.lengthIn, ourBot.widthIn, ourBot.heightIn]).toEqual([18, 18, 18]);
+    const s = await make(ourBot, resolveStart("red-hive"));
+    s.waitForStart();
+    expect(s.result().startViolations).toEqual([]);
+    expect(ourBot.launchers!.every((l) => l.exit.xIn > 0 && l.exit.zIn >= 9 && l.exit.zIn <= 10)).toBe(true);
+    expect(ourBot.intake!.zone.xMaxIn).toBeLessThan(0);
+  });
+
+  test("the slope sensors count the 4 preloaded POLLEN and an empty NECTAR slope", async () => {
+    const s = await make();
+    s.waitForStart();
+    s.sleep(0.1);
+    expect(counted(s, "pollen_count")).toBe(4);
+    expect(counted(s, "nectar_count")).toBe(0);
+  });
+
+  test("a ball taken in is CONTROLLED at once but reaches its slope (and the sensor) 0.5 s later", async () => {
+    const s = await make();
+    s.waitForStart();
+    // a NECTAR just behind the robot, in the intake's reach
+    s.testInsert("nectarRed", 1, { field: { xIn: -40 - 10.5, yIn: -30 } });
+    intake(s, 1);
+    let tHeld = -1;
+    for (let i = 0; i < 100 && tHeld < 0; i++) {
+      s.sleep(0.01);
+      if (s.result().maxHeld === 5) tHeld = i;
+    }
+    expect(tHeld).toBeGreaterThanOrEqual(0);
+    s.sleep(0.3);
+    expect(counted(s, "nectar_count")).toBe(0); // still on its way down the sorter
+    s.sleep(0.3);
+    expect(counted(s, "nectar_count")).toBe(1);
+  });
+
+  test("a full POLLEN slope takes no 5th POLLEN: it stays on the floor", async () => {
+    const s = await make();
+    s.waitForStart();
+    s.testInsert("pollen", 1, { field: { xIn: -40 - 10.5, yIn: -30 } });
+    intake(s, 1);
+    s.sleep(2);
+    const r = s.result();
+    expect(r.maxHeld).toBe(4);
+    expect(r.g407.instances).toBe(0);
+  });
+
+  test("the starter bot has no slope sensors and no sorter delay", () => {
+    expect(starter.queueSensors).toBeUndefined();
+    expect(starter.intake!.sortDelayS ?? 0).toBe(0);
+  });
+});
+
+describe("G407 penalty", () => {
+  test("one MOMENTARY 5th element, let go at once: a VERBAL WARNING, no points", async () => {
+    const s = await make(starter, { alliance: "red", xIn: "wall", yIn: 0, heading: 0 });
+    s.waitForStart();
+    s.testInsert("pollen", 1, "robot");
+    s.sleep(1);
+    s.testRelease(1);
+    s.sleep(0.5);
+    s.finishMatch();
+    const r = s.result();
+    expect(r.g407).toEqual({ instances: 1, longInstances: 0, maxHeld: 5, strategic: false });
+    expect(r.violations.some((v) => v.startsWith("G407:"))).toBe(true);
+    expect(r.foulPoints).toBe(0);
+    expect(r.score).toBe(r.autoPoints);
+  });
+
+  test("6 at once is STRATEGIC: a MAJOR FOUL, 20 points to the opponent", async () => {
+    const s = await make(starter, { alliance: "red", xIn: "wall", yIn: 0, heading: 0 });
+    s.waitForStart();
+    s.testInsert("pollen", 2, "robot");
+    s.sleep(0.2);
+    s.finishMatch();
+    const r = s.result();
+    expect(r.g407.strategic).toBe(true);
+    expect(r.foulPoints).toBe(FOULS.major);
+    expect(r.score).toBe(r.autoPoints - FOULS.major);
+    expect(r.violations.some((v) => v.startsWith("G407 STRATEGIC"))).toBe(true);
+  });
+
+  test("two instances of 5 held longer than MOMENTARY are STRATEGIC", async () => {
+    const s = await make(starter, { alliance: "red", xIn: "wall", yIn: 0, heading: 0 });
+    s.waitForStart();
+    for (let k = 0; k < 2; k++) {
+      s.testInsert("pollen", 1, "robot");
+      s.sleep(FOULS.momentaryS + 0.5);
+      s.testRelease(1);
+      s.sleep(0.5);
+    }
+    s.finishMatch();
+    const r = s.result();
+    expect(r.g407.instances).toBe(2);
+    expect(r.g407.longInstances).toBe(2);
+    expect(r.foulPoints).toBe(FOULS.major);
+  });
+
+  test("5 held after AUTO ends is not judged (the transition)", async () => {
+    const s = await make(starter, { alliance: "red", xIn: "wall", yIn: 0, heading: 0 });
+    s.waitForStart();
+    s.sleep(30.5);
+    s.testInsert("pollen", 2, "robot");
+    s.finishMatch();
+    expect(s.result().foulPoints).toBe(0);
+  });
+});
+
+describe("BallCounter (TeamCode) in a match", () => {
+  // 2 POLLEN kept, then 4 NECTAR in a row behind the robot: 6 would be in reach
+  const drill = (): Scenario => ({
+    ...defaultScenario(OPEN, 1),
+    id: "intake-drill",
+    extraElements: [-51, -55.5, -60, -64.5].map((xIn) => ({ kind: "nectarRed" as const, xIn, yIn: -30 })),
+  });
+
+  test("with the guard it stops at 4; a 5th already in the sorter is dropped at once: a warning, no foul", async () => {
+    const op = await compileOpMode("sorter.IntakeDrill", [join(import.meta.dir, "java"), TEAMCODE_ROOT]);
+    const r = await runMatch(op, ourBot, drill(), { record: true });
+    expect(r.result.crashed).toBeNull();
+    const final = r.replay!.telemetry.flatMap((f) => f.lines).filter((l) => l.startsWith("final")).pop();
+    expect(final).toBe("final : 1 POLLEN 3 NECTAR");
+    // the 3rd NECTAR was taken in before the 2nd reached its slope's sensor (0.5 s blind)
+    expect(r.result.g407).toEqual({ instances: 1, longInstances: 0, maxHeld: 5, strategic: false });
+    expect(r.result.foulPoints).toBe(0);
+  }, 60_000);
+
+  test("without it the robot takes 6: G407 STRATEGIC, a MAJOR FOUL", async () => {
+    const op = await compileOpMode("sorter.IntakeDrillNoGuard", [join(import.meta.dir, "java"), TEAMCODE_ROOT]);
+    const r = await runMatch(op, ourBot, drill(), { record: false });
+    expect(r.result.crashed).toBeNull();
+    expect(r.result.maxHeld).toBe(6);
+    expect(r.result.g407.strategic).toBe(true);
+    expect(r.result.foulPoints).toBe(FOULS.major);
+  }, 60_000);
+});

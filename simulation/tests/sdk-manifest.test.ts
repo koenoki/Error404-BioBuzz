@@ -23,6 +23,7 @@ const IMPLEMENTATION: Record<string, string> = {
   Servo: "ServoImpl",
   VoltageSensor: "VoltageSensorImpl",
   DigitalChannel: "DigitalChannelImpl",
+  DistanceSensor: "DistanceSensorImpl",
   IMU: "BHI260IMU",
   WebcamName: "WebcamNameImpl",
   HardwareDevice: "DcMotorImplEx",

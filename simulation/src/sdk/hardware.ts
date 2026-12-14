@@ -14,6 +14,7 @@ import {
   type CrServoPort,
   type DevicePort,
   type DigitalPort,
+  type DistancePort,
   type Hub,
   type ImuPort,
   type MotorPort,
@@ -538,6 +539,24 @@ export class DigitalChannelImpl extends DigitalChannel {
   }
 }
 
+// ------------------------------------------------------------------------------- distance sensor
+
+/**
+ * com.qualcomm.robotcore.hardware.DistanceSensor, as the REV 2m Distance Sensor implements it:
+ * each read is an I2C transaction through the hub (~1.5x a normal one).
+ */
+export abstract class DistanceSensor extends HardwareDevice {}
+
+export class DistanceSensorImpl extends DistanceSensor {
+  constructor(readonly port: DistancePort) {
+    super(port);
+  }
+  getDistance(unit: { fromMm(v: number): number }): number {
+    host().charge(this.port.hub.transaction * 1.5);
+    return unit.fromMm(this.port.distanceMm);
+  }
+}
+
 // ------------------------------------------------------------------------------- IMU
 
 export class LogoFacingDirection extends JEnum {
@@ -962,6 +981,9 @@ export class HardwareMap {
         break;
       case "digital":
         d = new DigitalChannelImpl(port);
+        break;
+      case "distance":
+        d = new DistanceSensorImpl(port);
         break;
       case "voltage":
         d = new LynxModule(port.hub, port);

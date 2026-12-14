@@ -152,6 +152,12 @@ export const API: Record<string, ApiClass> = {
     supers: ["HardwareDevice"],
     members: "getState:boolean setState:void setMode:void getMode:DigitalChannel.Mode",
   },
+  DistanceSensor: {
+    fqn: `${RC}.hardware.DistanceSensor`,
+    kind: "interface",
+    supers: ["HardwareDevice"],
+    members: "getDistance:double",
+  },
   "DigitalChannel.Mode": { fqn: `${RC}.hardware.DigitalChannel.Mode`, kind: "enum", constants: "INPUT OUTPUT" },
   IMU: {
     fqn: `${RC}.hardware.IMU`,

@@ -29,11 +29,23 @@ export interface Summary {
   meanHiveContacts: number;
   /** Elements still in the robot when AUTO ends (carried into TELEOP). */
   meanHeldAtEnd: number;
+  /** Mean AUTO points before fouls, and foul points credited to the opponent. */
+  meanAutoPoints: number;
+  meanFoulPoints: number;
+  /** Runs with 5 or more elements CONTROLLED at some point (G407), and with a G407 MAJOR FOUL. */
+  overLimitRate: number;
+  foulRate: number;
+}
+
+/** What a run is judged by: AUTO points less foul points (results stored before fouls existed have neither). */
+export function scoreOf(r: MatchResult): number {
+  return r.score ?? r.autoPoints;
 }
 
 export function summarize(results: MatchResult[]): Summary {
   const n = results.length;
-  const pts = results.map((r) => r.autoPoints).sort((a, b) => a - b);
+  // a variant is judged by its score: AUTO points less foul points credited to the opponent
+  const pts = results.map((r) => scoreOf(r)).sort((a, b) => a - b);
   const mean = n ? pts.reduce((s, x) => s + x, 0) / n : 0;
   const sd = n > 1 ? Math.sqrt(pts.reduce((s, x) => s + (x - mean) ** 2, 0) / (n - 1)) : 0;
   const k = Math.max(1, Math.ceil(n * 0.1));
@@ -60,6 +72,10 @@ export function summarize(results: MatchResult[]): Summary {
     meanCollisions: avg((r) => r.collisions),
     meanHiveContacts: avg((r) => r.hiveContacts),
     meanHeldAtEnd: avg((r) => r.heldAtAutoEnd ?? 0),
+    meanAutoPoints: avg((r) => r.autoPoints),
+    meanFoulPoints: avg((r) => r.foulPoints ?? 0),
+    overLimitRate: rate((r) => (r.g407?.instances ?? 0) > 0),
+    foulRate: rate((r) => (r.foulPoints ?? 0) > 0),
   };
 }
 

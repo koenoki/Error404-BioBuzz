@@ -11,7 +11,7 @@ import { loadRobotConfig, type RobotConfig } from "../robot/config.ts";
 import { loadScenarioSet, sampleScenarios, type ScenarioSet } from "../batch/scenarios.ts";
 import { defaultWorkers, runBatch } from "../batch/runner.ts";
 import { ResultsDb, type BatchRow, type RunRow } from "../batch/db.ts";
-import { pairedDiff, summarize, type Summary } from "../batch/metrics.ts";
+import { pairedDiff, scoreOf, summarize, type Summary } from "../batch/metrics.ts";
 import type { MatchResult } from "../sim/simulation.ts";
 import { createVariant, listVariants, resolveVariant, variantDiff, writeToTeamCode, type Variant } from "../batch/variants.ts";
 import { diffSize } from "../batch/diff.ts";
@@ -123,7 +123,7 @@ function summaryLine(s: Summary): string {
 }
 
 function pointsBy(db: ResultsDb, batchId: number): Map<string, number> {
-  return new Map(db.runs(batchId).map((r) => [r.scenarioId, r.autoPoints]));
+  return new Map(db.runs(batchId).map((r) => [r.scenarioId, scoreOf(r.result)]));
 }
 
 function compareLine(db: ResultsDb, a: BatchRow, b: BatchRow): string {

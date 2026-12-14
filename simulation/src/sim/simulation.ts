@@ -10,14 +10,14 @@ import { initPhysics, PhysicsWorld, quatZ, yawOf, RAPIER } from "../physics/worl
 import { Battery, MotorUnit, motorSpec } from "../physics/motor.ts";
 import type { MecanumDrive, WheelState } from "../physics/drivetrain.ts";
 import { buildDrive, motorScales, yawInertiaOf } from "../physics/robot-model.ts";
-import type { RobotConfig, CameraConfig } from "../robot/config.ts";
-import { encoderPosition, newHub, newMotorPort, newServoPort, type CameraDetection, type CameraPort, type DevicePort, type Hub, type ImuPort, type MotorPort, type PinpointPort, type ServoPort } from "../sdk/ports.ts";
+import type { RobotConfig, CameraConfig, QueueSensorConfig } from "../robot/config.ts";
+import { encoderPosition, newHub, newMotorPort, newServoPort, type CameraDetection, type CameraPort, type DevicePort, type DistancePort, type Hub, type ImuPort, type MotorPort, type PinpointPort, type ServoPort } from "../sdk/ports.ts";
 import { OpModeStopped, VirtualFiles, type CostModel, type Host, type TelemetryFrame } from "../sdk/host.ts";
 import { Launcher, stepServo } from "../mechanisms/launcher.ts";
 import { makeProjectile, stepProjectile, type Projectile } from "../mechanisms/projectile.ts";
 import { cellBox, cellFrame, crossesOpening, hivePivot, pointInBox, restTilt, segmentHitsBox, type CellFrame } from "../field/hive.ts";
 import { SHOT_SPEED_MS, tips, type TipModel } from "../field/tip.ts";
-import { ELEMENT, FIELD, FLOWER, HIVE, POINTS, ROBOT_RULES, ZONES, flowerAxis, m, type Alliance, type CellSide, type ElementKind } from "../field/spec.ts";
+import { ELEMENT, FIELD, FLOWER, FOULS, HIVE, POINTS, ROBOT_RULES, ZONES, flowerAxis, m, type Alliance, type CellSide, type ElementKind } from "../field/spec.ts";
 import { footprint, placeOutline, polyOverlapsRect, quatYaw, sub, wrapAngle, type V3 } from "../field/geometry.ts";
 import { anyTagInView, cameraPose, detectTags, type CameraNoise, type LineBlocked } from "../sensors/camera.ts";
 import { FaithfulCamera } from "../vision/faithful.ts";
@@ -67,6 +67,8 @@ interface Element {
   cell: { alliance: Alliance; side: CellSide } | null;
   /** Which launcher queue holds it. */
   holder: string | null;
+  /** Physics time at which a held element reaches its launcher's queue (the sorter's delay). */
+  readyAt: number;
   track: Track;
   lastRec: number[] | null;
   hiddenSince: number | null;
@@ -85,6 +87,12 @@ export interface MatchResult {
   crashed: string | null;
   /** AUTO points earned by our alliance (LEAVE + PARK + TIPs completed before TELEOP). */
   autoPoints: number;
+  /** Foul points credited to the opponent (G407 STRATEGIC: a MAJOR FOUL). */
+  foulPoints: number;
+  /** What a variant is judged by: autoPoints - foulPoints. */
+  score: number;
+  /** G407 (more than 4 elements CONTROLLED) in AUTO: instances of 5+, those longer than MOMENTARY, the most held, and whether it reads as STRATEGIC. */
+  g407: { instances: number; longInstances: number; maxHeld: number; strategic: boolean };
   leave: boolean;
   park: boolean;
   tips: number;
@@ -222,6 +230,8 @@ export class Simulation implements Host {
   private violations: string[] = [];
   private startViolations: string[] = [];
   private maxHeld = 0;
+  private g407 = { over: false, start: 0, longCounted: false, instances: 0, longInstances: 0, maxHeld: 0 };
+  private queueSensors: { cfg: QueueSensorConfig; port: DistancePort; next: number }[] = [];
   private crash: string | null = null;
   private loopCount = 0;
   private lastLoopCountT = 0;
@@ -318,6 +328,11 @@ export class Simulation implements Host {
     }
     for (const c of r.crservos ?? []) this.ports.set(c.name, { kind: "crservo", name: c.name, hub: hub(c.hub), port: c.port, power: 0 });
     for (const d of r.digital ?? []) this.ports.set(d.name, { kind: "digital", name: d.name, hub: hub(d.hub), mode: "INPUT", state: false });
+    for (const q of r.queueSensors ?? []) {
+      const port: DistancePort = { kind: "distance", name: q.name, hub: hub(q.hub), distanceMm: q.emptyIn * 25.4 };
+      this.ports.set(q.name, port);
+      this.queueSensors.push({ cfg: q, port, next: 0 });
+    }
     for (const l of r.launchers ?? []) {
       const gate = this.ports.get(l.gate.servo.name) as ServoPort;
       // gates start where the robot was set up: assume closed (first value of the closed side)
@@ -416,7 +431,7 @@ export class Simulation implements Host {
   private startPoseCache: { x: number; y: number; h: number } | null = null;
 
   private newElement(kind: ElementKind, state: ElementState): Element {
-    const el: Element = { id: this.nextElementId++, kind, state, body: null, cell: null, holder: null, track: { t: [], p: [] }, lastRec: null, hiddenSince: null };
+    const el: Element = { id: this.nextElementId++, kind, state, body: null, cell: null, holder: null, readyAt: -Infinity, track: { t: [], p: [] }, lastRec: null, hiddenSince: null };
     this.elements.set(el.id, el);
     return el;
   }
@@ -453,6 +468,10 @@ export class Simulation implements Host {
     }
     // 5 NECTAR per alliance staged in the alliance area (enter after tips; not on the field in AUTO)
     for (const a of ["red", "blue"] as Alliance[]) for (let k = 0; k < 5; k++) this.newElement(a === "red" ? "nectarRed" : "nectarBlue", "staged");
+    for (const x of this.scenario.extraElements ?? []) {
+      const el = this.newElement(x.kind, "field");
+      el.body = this.physics.addBall(el.id, x.kind, m(x.xIn), m(x.yIn), (ELEMENT[x.kind].diaIn / 2) * 0.0254).body;
+    }
   }
 
   /** G304 starting-configuration checks. */
@@ -657,6 +676,13 @@ export class Simulation implements Host {
       this.imu.yawRate = body.angvel().z;
     }
     if (this.pinpoint) this.updatePinpoint(h, p.x, p.y, yaw);
+    for (const q of this.queueSensors) {
+      if (this.tPhys < q.next) continue;
+      q.next = this.tPhys + (q.cfg.periodS ?? 0.033);
+      const n = this.heldBy(q.cfg.watches).length;
+      const inches = Math.max(1, q.cfg.emptyIn - n * q.cfg.pitchIn + this.rngSensors.gauss() * (q.cfg.noiseIn ?? 0.15));
+      q.port.distanceMm = inches * 25.4;
+    }
     if (!this.open) for (const cam of this.cameras) this.updateCamera(cam, p.x, p.y, yaw);
   }
 
@@ -789,10 +815,18 @@ export class Simulation implements Host {
 
   // =============================================================================== mechanisms
 
+  /** Elements waiting in a launcher's queue (past the sorter). */
   private heldBy(holder: string): Element[] {
     const out: Element[] = [];
-    for (const e of this.elements.values()) if (e.state === "held" && e.holder === holder) out.push(e);
+    for (const e of this.elements.values()) if (e.state === "held" && e.holder === holder && e.readyAt <= this.tPhys) out.push(e);
     return out;
+  }
+
+  /** Elements on their way to, or in, a launcher's queue. */
+  private routedTo(holder: string): number {
+    let n = 0;
+    for (const e of this.elements.values()) if (e.state === "held" && e.holder === holder) n++;
+    return n;
   }
 
   private heldCount(): number {
@@ -876,15 +910,20 @@ export class Simulation implements Host {
       if (!route) continue;
       const ok = this.rngField.next() < ic.successProb * this.scenario.intakeSuccessScale;
       if (!ok) {
-        // failed grab: the element is pushed away a little
-        el.body.applyImpulse({ x: c * 0.004, y: s * 0.004, z: 0 }, true);
+        // failed grab: the element is pushed away from the robot a little (the intake may face back)
+        const away = z.xMinIn + z.xMaxIn >= 0 ? 1 : -1;
+        el.body.applyImpulse({ x: away * c * 0.004, y: away * s * 0.004, z: 0 }, true);
         continue;
       }
       if (this.heldCount() >= this.robot.capacity) continue;
+      // the route (a sorter slope) is full: the element stays at the intake
+      const cap = isPollen ? ic.routeCapacity?.pollen : ic.routeCapacity?.nectar;
+      if (cap !== undefined && this.routedTo(route) >= cap) continue;
       this.physics.removeBody(el.body);
       el.body = null;
       el.state = "held";
       el.holder = route;
+      el.readyAt = this.tPhys + (ic.sortDelayS ?? 0);
       this.hide(el, this.tPhys);
       this.event(this.tPhys, "intake", { element: el.kind });
     }
@@ -981,11 +1020,22 @@ export class Simulation implements Host {
         continue;
       }
       const el = this.newElement(kind, where === "robot" ? "held" : "cell");
-      if (where === "robot") el.holder = this.launchers.find((l) => l.cfg.element === kind)?.cfg.name ?? "storage";
+      if (where === "robot") el.holder = this.launchers.find((l) => l.cfg.element === (kind === "pollen" ? "pollen" : "nectar"))?.cfg.name ?? "storage";
       else {
         el.cell = { alliance: where.cell, side: this.hives[where.cell].upCell };
         if (landingSpeedMs > 0) this.landed(where.cell, kind, landingSpeedMs);
       }
+    }
+  }
+
+  /** Test support: takes n held elements out of the robot (as if it let go of them). */
+  testRelease(n: number): void {
+    for (const e of this.elements.values()) {
+      if (n <= 0) break;
+      if (e.state !== "held") continue;
+      e.state = "out";
+      e.holder = null;
+      n--;
     }
   }
 
@@ -1099,6 +1149,35 @@ export class Simulation implements Host {
 
   // =============================================================================== rules
 
+  /** G407 instances in AUTO: each stretch of 5 or more elements CONTROLLED is one. */
+  private trackG407(t: number, held: number): void {
+    const g = this.g407;
+    if (held <= ROBOT_RULES.controlLimit) {
+      g.over = false;
+      return;
+    }
+    if (!g.over) {
+      g.over = true;
+      g.start = t;
+      g.longCounted = false;
+      g.instances++;
+    }
+    if (held > g.maxHeld) g.maxHeld = held;
+    if (!g.longCounted && t - g.start > FOULS.momentaryS) {
+      g.longCounted = true;
+      g.longInstances++;
+    }
+  }
+
+  /** G407 STRATEGIC, as the manual's examples read: 6+ held, 2+ long instances, or repeated instances. */
+  private g407Strategic(): string | null {
+    const g = this.g407;
+    if (g.maxHeld >= FOULS.g407StrategicHeld) return `controlled ${g.maxHeld} at once`;
+    if (g.longInstances >= FOULS.g407StrategicLongInstances) return `${g.longInstances} instances of 5+ for more than ${FOULS.momentaryS} s`;
+    if (g.instances >= FOULS.g407RepeatedInstances) return `${g.instances} instances of 5+`;
+    return null;
+  }
+
   private touchingWall(): boolean {
     const p = this.robotBody.translation();
     const h = yawOf(this.robotBody.rotation());
@@ -1121,6 +1200,7 @@ export class Simulation implements Host {
     if (held > this.maxHeld) this.maxHeld = held;
     if (held > ROBOT_RULES.controlLimit && !this.violations.includes("G407: controlled more than 4 scoring elements"))
       this.violations.push("G407: controlled more than 4 scoring elements");
+    if (matchT <= AUTO_S) this.trackG407(t, held);
     if (matchT > AUTO_S) return;
     // AUTO side rule (G402 risk): leaving our side
     if (!this.crossedCenter) {
@@ -1232,6 +1312,10 @@ export class Simulation implements Host {
     const p = this.robotBody.translation();
     const h = yawOf(this.robotBody.rotation());
     const autoPoints = (snap.leave ? POINTS.leave : 0) + (snap.park ? POINTS.autoPark : 0) + tips.length * POINTS.tip;
+    const strategic = this.g407Strategic();
+    const foulPoints = strategic ? FOULS.major : 0;
+    const violations = [...this.violations];
+    if (strategic) violations.push(`G407 STRATEGIC (${strategic}): MAJOR FOUL, ${FOULS.major} points to the opponent, and a YELLOW CARD`);
     let cellElements = 0;
     for (const e of this.elements.values()) if (e.state === "cell" && e.cell?.alliance === this.alliance && e.cell.side === hv.upCell) cellElements++;
     const runFor = Math.max(1e-9, Math.min(this.tCodeEnded || this.tCode, this.tStart + this.autoS) - this.tStart);
@@ -1239,6 +1323,9 @@ export class Simulation implements Host {
       ok: this.crash === null && this.startViolations.length === 0,
       crashed: this.crash,
       autoPoints,
+      foulPoints,
+      score: autoPoints - foulPoints,
+      g407: { instances: this.g407.instances, longInstances: this.g407.longInstances, maxHeld: this.g407.maxHeld, strategic: strategic !== null },
       leave: snap.leave,
       park: snap.park,
       tips: tips.length,
@@ -1250,7 +1337,7 @@ export class Simulation implements Host {
       collisions: this.collisions,
       hiveContacts: this.hiveContacts,
       crossedCenter: this.crossedCenter,
-      violations: [...this.violations],
+      violations,
       startViolations: [...this.startViolations],
       maxHeld: this.maxHeld,
       heldAtAutoEnd: snap.held,

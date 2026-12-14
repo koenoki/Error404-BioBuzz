@@ -208,7 +208,7 @@ describe("robot from photos", () => {
       ...base,
       shape: {
         footprintIn: [[-8.75, -8.5], [3, -8.5], [3, 8.5], [-8.75, 8.5]],
-        prisms: [{ zLoIn: 0, zHiIn: 15, polyIn: [[-8.75, -8.5], [3, -8.5], [3, 8.5], [-8.75, 8.5]] }],
+        prisms: [{ zLoIn: 0, zHiIn: base.heightIn, polyIn: [[-8.75, -8.5], [3, -8.5], [3, 8.5], [-8.75, 8.5]] }],
       },
     };
     validateRobot(cut);
