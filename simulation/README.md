@@ -106,7 +106,7 @@ Launchers carry `spin.backspinRatio` in the robot config; backspin also lifts th
 |---|---|
 | `starter-bot` | goBILDA's FTC StarterBot with Mecanum Wheels (BIOBUZZ), 17.8 x 17.8 x 12.2 in, with the team's hardware map: POLLEN and NECTAR launcher, dual intake, 4 elements |
 | `starter-bot-vision` | the starter bot plus a goBILDA Pinpoint, for the vision autonomous |
-| `our-bot` | ERROR404's robot: an 18 in cube, intake at the back, two underhand shooters in the front corners (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, 4 each, 0.5 s from intake to slope) |
+| `our-bot` | ERROR404's robot (with a goBILDA Pinpoint for Pedro Pathing): an 18 in cube, intake at the back, two underhand shooters in the front corners (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, 4 each, 0.5 s from intake to slope) |
 
 `our-bot` can physically hold 8, so its code has to stop at 4. Each slope has a REV 2m Distance
 Sensor looking down it (`queueSensors`: `pollen_count`, `nectar_count`); every ball waiting on a
@@ -123,6 +123,19 @@ OpModes can use Pedro Pathing 3.0.0. The first run downloads its sources from Ma
 pinned by SHA-256) into `libs/pedro/`, then translates them with the OpMode. A Pinpoint must be in
 the robot config (`tests/fixtures/robots/pinpoint-bot.yaml` shows one); `tests/java/pedro/PedroProbe.java`
 is a minimal example. Without network on the first run, OpModes that import Pedro do not translate.
+
+`our-bot` has a Pinpoint (`pinpoint`, control hub I2C 1; pod offsets are estimates), and
+`TeamCode/.../pedro/Constants.java` builds its Follower (Pinpoint, mecanum, Foresight).
+`SimHiveGardenOurBotPedroAuto` is `SimHiveGardenOurBotAuto` on Pedro paths; it bumps the audience
+wall before its second volley and the alliance wall before parking to reset y and x, since a start
+heading 3 deg off drifts 5 in sideways over 100 in.
+
+`bun sim pedro-tune [--robot our-bot]` runs the team's ForesightTuner
+(`TeamCode/.../pedro/procedures/ForesightTuner.java`, every step back to back) on the simulated robot
+in an open field and prints the ForesightConfig to paste into `Constants.java`. The tuner needs
+Pedro's `tuning` library, which the simulator does not fetch; `src/libs/pedro-tuning/` stands in
+for it (every input takes its default). The values in `Constants.java` come from it: they are as
+good as the drivetrain model, so rerun the Pinpoint and Foresight tuners on the real robot.
 
 ### Camera
 

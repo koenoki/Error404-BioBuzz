@@ -27,6 +27,11 @@ drivetrain:
   wheelbaseIn: 13.0       # (estimate) for an 18 in frame
   trackWidthIn: 15.4      # (estimate)
 
+# goBILDA Pinpoint odometry computer with two 4-bar pods, for Pedro Pathing
+# (TeamCode/.../pedro/Constants.java). Pod positions are (estimate)s: measure them on the robot
+# with the Pinpoint tuner and copy the result here and into Constants.java.
+pinpoint: { name: pinpoint, hub: control, port: 1, xPodOffsetIn: -3.0, yPodOffsetIn: -6.5 }
+
 # 4 per slope: up to 8 held. More than 4 is a G407 violation; the code has to stop at 4.
 capacity: 8
 

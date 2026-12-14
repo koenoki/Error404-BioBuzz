@@ -531,7 +531,7 @@ export const API: Record<string, ApiClass> = {
     typeParams: ["E"],
     supers: ["Iterable"],
     members:
-      "add:boolean addAll:boolean get:E set:E remove:$listRemove size:int isEmpty:boolean clear:void contains:boolean indexOf:int iterator:Iterator<E> forEach:void toArray:Object[] toString:String equals:boolean hashCode:int",
+      "add:boolean addAll:boolean get:E set:E remove:$listRemove size:int isEmpty:boolean clear:void contains:boolean indexOf:int iterator:Iterator<E> forEach:void toArray:$toArray toString:String equals:boolean hashCode:int",
     statics: "of:List",
   },
   ArrayList: { fqn: "java.util.ArrayList", kind: "class", module: "rt", typeParams: ["E"], supers: ["List"], constructible: true },
