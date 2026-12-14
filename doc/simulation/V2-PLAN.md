@@ -10,6 +10,11 @@ from the robot"). The code to use them already exists.
 
 ## 1. Shots: CELL rim bounce and backspin lift
 
+**Done (December 2026)**, with full contact physics instead of the edge bars and bounce-out
+chance below: see `SPIN-TURRET-PLAN.md` part A–B and `src/field/cellContact.ts`. A ball near a
+CELL meets its walls, its rim and the balls in it, with its spin; `--hive-contact opening` keeps
+the old rule for comparison. The original plan is kept below for the record.
+
 **Now.** In `src/sim/simulation.ts` (`stepProjectiles`), any ball whose path crosses the CELL
 opening counts as in: there is no rim, and nothing bounces back out. A ball that hits the outside
 of a CELL box falls with a fixed rebound. In flight (`src/mechanisms/projectile.ts`) the ball has
@@ -84,9 +89,9 @@ counting which ones pick up.
 | Storage | Rule | A count: at most `capacity` (4) elements, each routed to the launcher of its kind. No positions inside the robot, no jams, no ordering. |
 | Gate and feed | Partly physical | The gate servo moves at its real speed; while it is in its open range, one ball feeds every `feedIntervalS` (0.28 s POLLEN, 0.35 s NECTAR). A ball fed to a wheel below `minSurfaceSpeed` dribbles out in front. |
 | Flywheel | Physical | One rotor (inertia × motor model) driven by the team's PIDF through the hub firmware, so spin-up and sag are real dynamics. The ball's effect is the fixed per-shot drop. |
-| Ball exit | Rule | Exit speed = efficiency × surface speed, at the hood angle, from a fixed exit point, plus the robot's own velocity, with random speed and angle spread. No contact with the wheel, no spin. |
-| Flight | Physical | Ballistic with quadratic drag, 1 ms steps, exact crossing test against the CELL opening. No spin or lift. |
-| CELL and TIP | Rule (calibrated) | A ball through the opening is in. A TIP happens when the held load or the landing kick passes thresholds fitted to FIRST's field check. |
+| Ball exit | Rule | Exit speed = efficiency × surface speed, at the hood angle, from a fixed exit point, plus the robot's own velocity, with random speed and angle spread. Spin = a configured ratio of the exit speed (`spin.backspinRatio`). No contact with the wheel. |
+| Flight | Physical | Ballistic with quadratic drag and Magnus lift from the spin, 1 ms steps. |
+| CELL and TIP | Physical / rule (calibrated) | Near a CELL the ball is handed to the shared CELL contact physics (walls, rim, resting balls, spin): it settles in, or bounces back out. A TIP happens when the held load or the landing kick passes thresholds fitted to FIRST's field check. |
 
 ## What we need from the robot
 

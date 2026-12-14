@@ -312,6 +312,7 @@ async function cmdShotsRate(args: string[]): Promise<void> {
   const pct = (v: number) => `${(v * 100).toFixed(0)}%`;
   console.log(`Hit rate: ${fqn.replace("org.firstinspires.ftc.teamcode.", "")} from ${startName}, launcher ${l.name}, ${fit.launches} shots in the match`);
   console.log(`  target ${pct(target)}; scores now ${pct(fit.before.rate)}; with no spread at best ${pct(fit.noSpreadRate)}`);
+  console.log(`  ${pct(fit.retention)} of the balls that cross the opening stay in (CELL physics, ${fit.retentionSamples} flights${l.spin ? `, backspin ratio ${l.spin.backspinRatio}` : ", no spin"}): crossings fitted to ${pct(fit.crossingTarget)}`);
   console.log(`\n  exitEfficiency  ${fit.before.exitEfficiency.toFixed(3)} -> ${fit.after.exitEfficiency.toFixed(3)}`);
   console.log(`  hoodAngleDeg    ${fit.before.hoodAngleDeg!.toFixed(1)} -> ${fit.after.hoodAngleDeg!.toFixed(1)}`);
   console.log(`  spread.speedPct ${fit.before.speedPct.toFixed(2)} -> ${fit.after.speedPct.toFixed(2)}`);

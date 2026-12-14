@@ -497,7 +497,8 @@ function draw(): void {
     const k = Math.min(n, Math.floor((t - s.t) / 0.01) + 1);
     const inFlight = k < n;
     if (!inFlight && !showPaths) continue;
-    ctx.strokeStyle = s.result === "cell" ? css("--good") : s.result === "flying" ? "#fff" : css("--critical");
+    // in, flying, came back out of a CELL (or off its rim), missed
+    ctx.strokeStyle = s.result === "cell" ? css("--good") : s.result === "flying" ? "#fff" : s.result === "bounced-out" || s.result === "rim-out" ? css("--series-2") : css("--critical");
     ctx.globalAlpha = inFlight ? 1 : 0.45;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -813,7 +814,8 @@ function renderResult(): void {
   row("AUTO points", String(r.autoPoints));
   row("LEAVE / PARK", `${r.leave ? "yes" : "no"} / ${r.park ? "yes" : "no"}`);
   row("TIPs", r.tips ? `${r.tips} (${r.tipTimes.join(", ")} s)` : "0");
-  row("shots", `${r.shotsFired} fired, ${r.shotsInCell} in our CELL`);
+  const back = [r.shotsBouncedOut ? `${r.shotsBouncedOut} bounced back out` : "", r.shotsRimOut ? `${r.shotsRimOut} off the rim` : ""].filter(Boolean).join(", ");
+  row("shots", `${r.shotsFired} fired, ${r.shotsInCell} in our CELL${back ? ` (${back})` : ""}`);
   row("loop rate", `${Math.round(r.loopHz)} Hz`);
   if (r.crashed) row("crashed", r.crashed.split("\n")[0], true);
   for (const v of [...r.startViolations, ...r.violations]) row("rule", v, true);

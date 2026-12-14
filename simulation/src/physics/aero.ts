@@ -34,13 +34,14 @@ export function addAeroAccel(out: V3, vel: V3, spin: V3 | null, radius: number, 
   out.y -= k * v * vel.y;
   out.z -= k * v * vel.z;
   if (!spin || v < 1e-6 || liftScale === 0) return;
-  const w = Math.hypot(spin.x, spin.y, spin.z);
+  // (sqrt, not Math.hypot: this runs every step of every spinning flight, and hypot is slow)
+  const w = Math.sqrt(spin.x * spin.x + spin.y * spin.y + spin.z * spin.z);
   if (w < 1e-6) return;
   // w x v direction, magnitude 0.5 rho CL A v^2 / m
   const cx = spin.y * vel.z - spin.z * vel.y;
   const cy = spin.z * vel.x - spin.x * vel.z;
   const cz = spin.x * vel.y - spin.y * vel.x;
-  const cn = Math.hypot(cx, cy, cz);
+  const cn = Math.sqrt(cx * cx + cy * cy + cz * cz);
   if (cn < 1e-12) return;
   const cl = liftCoefficient((radius * w) / v) * liftScale;
   const a = (0.5 * AIR_DENSITY * cl * Math.PI * radius * radius * v * v) / mass;

@@ -54,6 +54,14 @@ export interface LauncherConfig {
   /** Seconds between balls entering the flywheel while the gate is open. */
   feedIntervalS: number;
   spread: { speedPct: number; angleDeg: number };
+  /**
+   * Spin the ball leaves with (it lifts the ball in flight and decides whether it stays in the
+   * CELL): backspinRatio = the spin's surface speed / the exit speed (+ backspin, - topspin; about
+   * +1 for a ball rolling off a hood above the wheel, -1 for one rolling on a ramp under the wheel),
+   * sidespinRatio the same about the vertical, spreadPct the shot-to-shot spread (1 sigma, % of the
+   * spin). The launcher simulator reports these for a design (its profile). Default: no spin.
+   */
+  spin?: { backspinRatio: number; sidespinRatio?: number; spreadPct?: number };
 }
 
 export interface IntakeConfig {
@@ -276,6 +284,7 @@ export function validateRobot(r: RobotConfig, where = "robot config"): void {
   if (r.imu) dev(r.imu, "imu");
   if (r.pinpoint) dev(r.pinpoint, "pinpoint");
   for (const l of r.launchers ?? []) {
+    if (l.spin) need(Number.isFinite(l.spin.backspinRatio) && Math.abs(l.spin.backspinRatio) <= 5 && Math.abs(l.spin.sidespinRatio ?? 0) <= 5 && (l.spin.spreadPct ?? 0) >= 0, `launcher ${l.name}: spin.backspinRatio (and sidespinRatio) between -5 and 5, spreadPct >= 0`);
     need(names.has(l.motor.name), `launcher ${l.name}: motor "${l.motor.name}" must be listed under motors`);
     need(names.has(l.gate.servo.name), `launcher ${l.name}: gate servo "${l.gate.servo.name}" must be listed under servos`);
   }

@@ -154,9 +154,19 @@ spot, so it picks the exit efficiency that scores best and scales the spread (sp
 together) until the rate matches. It takes a few minutes. One number can't separate a wrong
 velocity from a wide spread, so measured landings (above) are better when you can get them.
 
+Not every ball that crosses the opening stays in: it can come back off the rim or, with heavy
+backspin, roll back up the CELL's floor. So the fit first measures, on a sample of 64 flights
+through the CELL contact physics (with the 3 preloaded NECTAR resting in it), what
+share of crossings stays in, fits the crossing rate to the target divided by that share, and
+repeats until the two agree. It prints the share ("92 % of the balls that cross the opening stay
+in"). The launcher's `spin.backspinRatio` matters: backspin also lifts the ball in flight, so the
+fitted efficiency or angle changes with it.
+
 The current `starter-bot.yaml` POLLEN launcher comes from this (team: 60-80% at 1225 ticks/s from
-`red-hive`): efficiency 0.582, spread 3.08% speed and 1.48 deg. The NECTAR launcher has no data yet
-and was scaled by the same factors.
+`red-hive`), with backspin ratio 0.8: efficiency 0.539, spread 1.92% speed and 0.92 deg, 86 % of
+crossings stay in. The NECTAR launcher has no data yet and was scaled by the same factors.
+`our-bot.yaml` (underhand, topspin ratio -0.8, `--fit angle`): POLLEN hood angle 66.2 deg, 92 % stay
+in; NECTAR (`--like pollen`) 65.3 deg, but only 72 % stay in, so 70 % needs 97 % of crossings.
 
 ## Trying it without the robot
 

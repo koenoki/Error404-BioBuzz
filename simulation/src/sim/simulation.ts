@@ -14,7 +14,9 @@ import type { RobotConfig, CameraConfig, QueueSensorConfig } from "../robot/conf
 import { encoderPosition, newHub, newMotorPort, newServoPort, type CameraDetection, type CameraPort, type DevicePort, type DistancePort, type Hub, type ImuPort, type MotorPort, type PinpointPort, type ServoPort } from "../sdk/ports.ts";
 import { OpModeStopped, VirtualFiles, type CostModel, type Host, type TelemetryFrame } from "../sdk/host.ts";
 import { Launcher, stepServo } from "../mechanisms/launcher.ts";
-import { makeProjectile, stepProjectile, type Projectile } from "../mechanisms/projectile.ts";
+import { launchSpin, makeProjectile, stepProjectile, type Projectile } from "../mechanisms/projectile.ts";
+import { CellEpisode, cellKey, cellScene, hiveBallSpec, nearCells, packCell, ZONE_MARGIN, type CellRef, type RestingBall } from "../field/cellContact.ts";
+import { insideCell } from "../field/hiveMesh.ts";
 import { cellBox, cellFrame, crossesOpening, hivePivot, pointInBox, restTilt, segmentHitsBox, type CellFrame } from "../field/hive.ts";
 import { SHOT_SPEED_MS, tips, type TipModel } from "../field/tip.ts";
 import { ELEMENT, FIELD, FLOWER, FOULS, HIVE, POINTS, ROBOT_RULES, ZONES, flowerAxis, m, type Alliance, type CellSide, type ElementKind } from "../field/spec.ts";
@@ -55,6 +57,13 @@ export interface SimOptions {
   camera?: "fast" | "faithful";
   /** Faithful mode: recorded frames per second in the replay (0 = none; default 5). */
   recordFramesFps?: number;
+  /**
+   * What happens at the HIVE. "physics" (default): a ball near a CELL meets its walls, its rim and
+   * the balls already in it (src/field/cellContact.ts, shared with the launcher simulator), with
+   * its spin: it can bounce back out. "opening": the old rule, any ball crossing a raised CELL's
+   * opening is in (faster; for comparison).
+   */
+  hiveContact?: "physics" | "opening";
 }
 
 type ElementState = "field" | "held" | "flight" | "cell" | "out" | "staged";
@@ -101,6 +110,9 @@ export interface MatchResult {
   cellElements: number;
   shotsFired: number;
   shotsInCell: number;
+  /** Our shots that went into a raised CELL and came back out, and that hit a CELL's rim without going in. */
+  shotsBouncedOut: number;
+  shotsRimOut: number;
   dropped: number;
   collisions: number;
   hiveContacts: number;
@@ -184,6 +196,11 @@ export function placeStart(s: StartPose, e: { xIn: number; yIn: number; headingD
     h = headingAt(x, y) + (e.headingDeg * Math.PI) / 180;
   }
   return { x: m(x), y: m(y), h };
+}
+
+/** The launcher simulator's name for an element kind. */
+function ballKindOf(k: ElementKind): "pollen" | "nectar" {
+  return k === "pollen" ? "pollen" : "nectar";
 }
 
 /** The robot's outline on the floor (inches) at (x, y) heading h: its shape's, or the box's. */
@@ -325,6 +342,7 @@ export class Simulation implements Host {
       maxS: opts.maxS ?? 300,
       camera: opts.camera ?? "fast",
       recordFramesFps: opts.recordFramesFps ?? 5,
+      hiveContact: opts.hiveContact ?? "physics",
     });
     s.build();
     return s;
@@ -870,7 +888,7 @@ export class Simulation implements Host {
       el.state = "flight";
       el.holder = null;
       this.hide(el, this.tPhys);
-      const pr = makeProjectile(el.id, el.kind, { x: ex, y: ey, z: shot.ez }, vel, this.tPhys, l.cfg.name);
+      const pr = makeProjectile(el.id, el.kind, { x: ex, y: ey, z: shot.ez }, vel, this.tPhys, l.cfg.name, launchSpin(dir, shot.backspin, shot.sidespin));
       this.projectiles.push(pr);
       this.shotsFired++;
       this.launches.push({ launcher: l.cfg.name, surface: shot.surface, x: ex, y: ey, z: shot.ez, heading: yaw, vx: lv.x, vy: lv.y });
@@ -945,6 +963,180 @@ export class Simulation implements Host {
 
   private stepProjectiles(h: number): void {
     if (!this.projectiles.length) return;
+    if (this.opts.hiveContact === "opening") return this.stepProjectilesOpening(h);
+    const keep: Projectile[] = [];
+    for (const pr of this.projectiles) {
+      const el = this.elements.get(pr.id)!;
+      const rec = this.shots.find((s) => s.id === pr.id)!;
+      const done = pr.episode ? this.stepEpisode(pr, el, rec) : this.stepFlight(pr, el, rec, h);
+      if (this.opts.record && (rec.path.length === 0 || this.tPhys - pr.launchedAt >= (rec.path.length / 3) * 0.01)) {
+        const q = pr.episode ? pr.episode.world.ball.pos : pr.pos;
+        rec.path.push(Math.round(q.x * 1000), Math.round(q.y * 1000), Math.round(q.z * 1000));
+      }
+      if (!done && this.tPhys - pr.launchedAt > 9) {
+        if (rec.result === "flying") rec.result = "miss";
+        el.state = "out";
+        continue;
+      }
+      if (!done) keep.push(pr);
+    }
+    this.projectiles = keep;
+  }
+
+  /** Free flight of a projectile for one physics step; hands it to the CELL physics near a CELL. True when it is done (landed, out). */
+  private stepFlight(pr: Projectile, el: Element, rec: ShotRecord, h: number): boolean {
+    const n = 2;
+    for (let k = 0; k < n; k++) {
+      const prev = stepProjectile(pr, h / n);
+      const cells = this.cellRefs();
+      if (nearCells(cells, pr.pos, ZONE_MARGIN)) {
+        this.startEpisode(pr, el, this.tPhys - h + ((k + 1) * h) / n);
+        return this.stepEpisode(pr, el, rec);
+      }
+      const half = m(FIELD.halfIn);
+      if (Math.abs(pr.pos.x) > half || Math.abs(pr.pos.y) > half) {
+        if (pr.pos.z > m(FIELD.wallHeightIn)) {
+          if (rec.result === "flying") rec.result = "out";
+          el.state = "out";
+          this.event(this.tPhys, "out", { element: el.kind, shot: pr.id });
+        } else {
+          if (rec.result === "flying") rec.result = "miss";
+          this.releaseToField(el, clampAbs(prev.x, half - pr.radius), clampAbs(prev.y, half - pr.radius), Math.max(prev.z, pr.radius), -pr.vel.x * 0.3, -pr.vel.y * 0.3, pr.vel.z);
+        }
+        return true;
+      }
+      if (pr.pos.z <= pr.radius) {
+        if (rec.result === "flying") rec.result = "miss";
+        this.releaseToField(el, pr.pos.x, pr.pos.y, pr.radius, pr.vel.x * 0.6, pr.vel.y * 0.6, Math.abs(pr.vel.z) * 0.4);
+        this.event(this.tPhys, "land", { element: el.kind, shot: pr.id });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private cellRefsCache: { red: number; blue: number; refs: CellRef[] } | null = null;
+
+  /** Every CELL of both HIVEs at their tilts now (field frame). */
+  private cellRefs(): CellRef[] {
+    const c = this.cellRefsCache;
+    if (c && c.red === this.hives.red.tilt && c.blue === this.hives.blue.tilt) return c.refs;
+    const refs: CellRef[] = [];
+    for (const a of ["red", "blue"] as Alliance[])
+      for (const side of ["audience", "far"] as CellSide[]) refs.push({ alliance: a, side, key: cellKey(a, side), frame: cellFrame(a, side, this.hives[a].tilt) });
+    this.cellRefsCache = { red: this.hives.red.tilt, blue: this.hives.blue.tilt, refs };
+    return refs;
+  }
+
+  /** The balls resting in each CELL, packed as gravity would place them (same order as `ids`). */
+  private restingBalls(): { balls: RestingBall[]; ids: number[] } {
+    const balls: RestingBall[] = [];
+    const ids: number[] = [];
+    for (const a of ["red", "blue"] as Alliance[])
+      for (const side of ["audience", "far"] as CellSide[]) {
+        const inCell = [...this.elements.values()].filter((e) => e.state === "cell" && e.cell?.alliance === a && e.cell.side === side).sort((p, q) => p.id - q.id);
+        if (!inCell.length) continue;
+        const frame = cellFrame(a, side, this.hives[a].tilt);
+        const pos = packCell(frame, inCell.map((e) => hiveBallSpec(ballKindOf(e.kind)).radius));
+        inCell.forEach((e, i) => {
+          balls.push({ alliance: a, side, kind: ballKindOf(e.kind), pos: pos[i]! });
+          ids.push(e.id);
+        });
+      }
+    return { balls, ids };
+  }
+
+  private episodeResting = new WeakMap<CellEpisode, number[]>();
+
+  /** Hands a projectile to the CELL contact physics (the CELLs and the balls in them). */
+  private startEpisode(pr: Projectile, el: Element, t0: number): void {
+    const { balls, ids } = this.restingBalls();
+    const scene = cellScene({ tilts: { red: this.hives.red.tilt, blue: this.hives.blue.tilt }, resting: balls });
+    const up = this.hives[this.alliance].upCell;
+    const target = scene.cells.find((c) => c.key === cellKey(this.alliance, up)) ?? null;
+    const ep = new CellEpisode(hiveBallSpec(ballKindOf(pr.kind)), { pos: { ...pr.pos }, vel: { ...pr.vel }, spin: { ...pr.spin } }, scene, target, t0, ZONE_MARGIN + 0.04);
+    ep.onEnter = (cell, speed) => this.impact(cell.alliance, cell.side, el.kind, speed);
+    this.episodeResting.set(ep, ids);
+    pr.episode = ep;
+  }
+
+  /** Advances a projectile at the HIVE; true when it is done (it settled in a CELL). */
+  private stepEpisode(pr: Projectile, el: Element, rec: ShotRecord): boolean {
+    const ep = pr.episode!;
+    const end = ep.advanceTo(this.tPhys);
+    if (!end) return false;
+    this.settleResting(ep);
+    pr.episode = null;
+    pr.pos = { ...ep.world.ball.pos };
+    const v = end.verdict;
+    const arrival = ep.watch.arrival;
+    const spinInfo = arrival ? { backspinRpm: Math.round(arrival.spin.backspinRpm), sidespinRpm: Math.round(arrival.spin.sidespinRpm) } : {};
+    if (end.kind === "scored") {
+      const c = v!.cell;
+      const hv = this.hives[c.alliance];
+      const speed = ep.watch.entrySpeed ?? 0;
+      if (hv.tipping || hv.upCell !== c.side) {
+        // it came to rest in a CELL that is tipping or down: it pours out with the rest
+        rec.result = "hive";
+        const f = c.frame;
+        this.releaseToField(el, f.floorCenterAtOpening.x, f.floorCenterAtOpening.y, f.floorCenterAtOpening.z - 0.05, f.along.x * 0.5, f.along.y * 0.5, -0.5);
+        return true;
+      }
+      el.state = "cell";
+      el.cell = { alliance: c.alliance, side: c.side };
+      rec.result = "cell";
+      rec.cell = `${c.alliance}-${c.side}`;
+      if (c.alliance === this.alliance) this.shotsInCell++;
+      this.event(this.tPhys, "cell", { element: el.kind, alliance: c.alliance, cell: c.side, shot: pr.id, speed: Math.round(speed * 100) / 100, ...spinInfo });
+      return true;
+    }
+    // left the CELLs: back to free flight
+    pr.pos = { ...end.state.pos };
+    pr.vel = { ...end.state.vel };
+    pr.spin = { ...end.state.spin };
+    if (v) {
+      const raised = this.hives[v.cell.alliance].upCell === v.cell.side;
+      if (!raised) {
+        // a lowered CELL, or the HIVE's outside
+        if (rec.result === "flying") rec.result = "hive";
+        this.event(this.tPhys, "hive_hit", { element: el.kind, alliance: v.cell.alliance, shot: pr.id });
+      } else {
+        // a ball can meet the HIVE more than once: keep what says most (it went in and came out)
+        if (rec.result === "flying" || rec.result === "rim-out" || rec.result === "hive") rec.result = v.result === "bounced-out" ? "bounced-out" : "rim-out";
+        this.event(this.tPhys, v.result === "bounced-out" ? "bounce_out" : "rim_out", { element: el.kind, alliance: v.cell.alliance, cell: v.cell.side, shot: pr.id, ...spinInfo });
+      }
+    }
+    return false;
+  }
+
+  /** After an episode: resting balls it knocked out of their CELL become field balls. */
+  private settleResting(ep: CellEpisode): void {
+    const ids = this.episodeResting.get(ep) ?? [];
+    const states = ep.restingStates();
+    ids.forEach((id, i) => {
+      const e = this.elements.get(id);
+      const st = states[i];
+      if (!e || !st || e.state !== "cell" || !e.cell) return;
+      const frame = cellFrame(e.cell.alliance, e.cell.side, this.hives[e.cell.alliance].tilt);
+      if (insideCell(frame, st.pos, hiveBallSpec(ballKindOf(e.kind)).radius)) return;
+      this.releaseToField(e, st.pos.x, st.pos.y, Math.max(st.pos.z, 0.05), st.vel.x, st.vel.y, st.vel.z);
+      this.event(this.tPhys, "knocked_out", { element: e.kind, alliance: e.cell?.alliance });
+    });
+  }
+
+  /**
+   * A ball just went into a CELL at this speed. Into the raised CELL of a HIVE that is not tipping,
+   * its landing can knock the HIVE over (its own weight included, as if it stays).
+   */
+  private impact(a: Alliance, side: CellSide, kind: ElementKind, speedMs: number): void {
+    const hv = this.hives[a];
+    if (hv.tipping || hv.upCell !== side) return;
+    const load = this.cellMass(a, side) + ELEMENT[kind].massKg;
+    if (tips(this.tipModel, load, { massKg: ELEMENT[kind].massKg, speedMs })) this.startTip(a, this.tPhys);
+  }
+
+  /** The old HIVE rule (SimOptions.hiveContact = "opening"): any ball crossing a raised CELL's opening is in. */
+  private stepProjectilesOpening(h: number): void {
     const keep: Projectile[] = [];
     for (const pr of this.projectiles) {
       const el = this.elements.get(pr.id)!;
@@ -1032,6 +1224,25 @@ export class Simulation implements Host {
         if (landingSpeedMs > 0) this.landed(where.cell, kind, landingSpeedMs);
       }
     }
+  }
+
+  /**
+   * Test support: launches an element from a field point (m) with this velocity and spin (rad/s),
+   * as a shot of ours. Returns its id, for `testShotResult`.
+   */
+  testShoot(kind: ElementKind, pos: V3, vel: V3, spin: V3 = { x: 0, y: 0, z: 0 }): number {
+    const el = this.newElement(kind, "flight");
+    this.hide(el, this.tPhys);
+    this.projectiles.push(makeProjectile(el.id, el.kind, pos, vel, this.tPhys, "test", spin));
+    this.shotsFired++;
+    this.shots.push({ id: el.id, t: this.mt(this.tPhys), launcher: "test", element: el.kind, path: [], result: "flying" });
+    return el.id;
+  }
+
+  /** Test support: what became of a shot, and where its element is now. */
+  testShotResult(id: number): { result: ShotRecord["result"]; state: string; cell: string | null } {
+    const e = this.elements.get(id)!;
+    return { result: this.shots.find((s) => s.id === id)!.result, state: e.state, cell: e.cell ? `${e.cell.alliance}-${e.cell.side}` : null };
   }
 
   /** Test support: takes n held elements out of the robot (as if it let go of them). */
@@ -1339,6 +1550,8 @@ export class Simulation implements Host {
       cellElements,
       shotsFired: this.shotsFired,
       shotsInCell: this.shotsInCell,
+      shotsBouncedOut: this.shots.filter((x) => x.result === "bounced-out").length,
+      shotsRimOut: this.shots.filter((x) => x.result === "rim-out").length,
       dropped: this.dropped,
       collisions: this.collisions,
       hiveContacts: this.hiveContacts,
@@ -1350,7 +1563,7 @@ export class Simulation implements Host {
       partnerScored: this.events.filter((e) => e.type === "partner_score").length,
       final: { xIn: round3(p.x / 0.0254), yIn: round3(p.y / 0.0254), headingDeg: round3((h * 180) / Math.PI) },
       loopHz: runFor > 0.1 ? round3(this.loopCount / runFor) : 0,
-      timeline: this.events.filter((e) => ["shot", "cell", "tip", "auto_end", "crash", "opmode_end", "crossed_center", "hive_contact", "intake", "drop", "partner_score", "partner_miss", "tip_start"].includes(e.type)).map((e) => ({ t: round3(e.t), type: e.type })),
+      timeline: this.events.filter((e) => ["shot", "cell", "tip", "auto_end", "crash", "opmode_end", "crossed_center", "hive_contact", "intake", "drop", "partner_score", "partner_miss", "tip_start", "bounce_out", "rim_out", "knocked_out"].includes(e.type)).map((e) => ({ t: round3(e.t), type: e.type })),
       ...(this.cameraStats.frames
         ? { camera: { mode: this.opts.camera, ...this.cameraStats, renderMs: Math.round(this.cameraStats.renderMs) } }
         : {}),

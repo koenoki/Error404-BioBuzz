@@ -1,0 +1,44 @@
+# How a ball behaves at the HIVE's CELLs: read by the match simulator and the launcher simulator
+# (src/field/cellContact.ts). Field properties, the same for every robot.
+#
+# All (estimate) until measured. Why these values: with the CELL bouncing a ball back at its full
+# drop-test restitution (polycarbonate, factor 1), a ball entering at 4-5 m/s rebounds off the back
+# wall fast enough to climb the CELL's 30 deg floor and leave: only about 1 in 10 straight-in shots
+# would stay, against the team's 60-80 % scored. With these values a straight-in POLLEN at 4-5 m/s
+# stays 96 % of the time without spin, 79 % with the backspin of a ball rolling off a hood
+# (1500 rpm), and under 10 % with heavy backspin (3000 rpm and more): the team's observation that
+# launchers with a lot of backspin bounce balls back out. Measure (doc/simulation/LAUNCHER-SIM.md,
+# "The HIVE"):
+#   - restitutionFactor: drop a ball from 1 m onto a CELL panel (or the CELL's back wall laid flat),
+#     rebound height h: restitution = sqrt(h / 1 m); factor = that / the ball's own drop-test value.
+#   - muStatic: tilt a CELL panel until a ball (glued pair, so it can't roll) starts sliding:
+#     mu = tan(angle). Kinetic about 0.85 of it.
+#   - Or count bounce-outs of real shots and fit both: bun sim launcher fit (cellRestitution, cellFriction).
+
+cell:
+  material: Polycarbonate     # (estimate) not given in the game manual
+  restitutionFactor: 0.3      # (estimate) POLLEN bounces off the CELL at 0.55 x 0.3 = 0.17
+  muStatic: 0.45              # (estimate)
+  muKinetic: 0.38             # (estimate)
+
+# a ball meeting one already resting in a CELL
+restingBalls:
+  muStatic: 0.5               # (estimate)
+  muKinetic: 0.42
+  rolling: 0.02
+  # (estimate) A ball resting on others is backed by them and the CELL, so a hit on a pile loses
+  # more than two free balls bouncing (0.55 x 0.4 = 0.22, near the CELL's 0.17). Chosen so a CELL
+  # holding the 3 NECTAR every match starts with keeps shots without much spin about as well as an
+  # empty one (the team's 60-80 % is with them in). At 1 it threw back 2 in 3 topspin shots.
+  restitutionFactor: 0.4
+
+# a ball has settled in a CELL (it scores) once slower than speedMs for forS, or inside for maxS
+settle:
+  speedMs: 0.05
+  forS: 0.15
+  maxS: 4
+
+# Measured ball properties, for both simulators (launcher designs can override per launcher).
+# balls:
+#   pollen: { squish: { forceN: 20, atMm: 10 }, restitution: 0.55 }
+#   nectar: { squish: { forceN: 25, atMm: 10 }, restitution: 0.50 }

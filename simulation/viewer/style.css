@@ -65,6 +65,10 @@ figure canvas { width: 100%; height: 110px; display: block; }
 i.swatch { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 2px; }
 i.swatch.real { border-color: var(--real); }
 i.swatch.ghost { border-color: var(--ghost); border-top-style: dashed; }
+i.swatch.shot-in { border-color: var(--good); }
+i.swatch.shot-out { border-color: var(--series-2); }
+i.swatch.shot-miss { border-color: var(--critical); }
+.shot-key { color: var(--text-secondary, inherit); margin-left: 4px; }
 #fly-pick { margin-left: 8px; padding: 0 4px; font-size: 11px; }
 [hidden] { display: none !important; }
 

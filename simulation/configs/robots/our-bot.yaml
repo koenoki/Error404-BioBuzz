@@ -2,8 +2,8 @@
 # mecanum drivetrain and hardware map (left/right intake, pollen/nectar launcher + gate).
 #
 # - Intake on one side, two underhand shooters in the two corners of the opposite side. Each
-#   flywheel sits above a ramp, so the ball rolls out under the wheel: barely any backspin, maybe
-#   some topspin (the flight model has no spin yet: doc/simulation/V2-PLAN.md, idea 1).
+#   flywheel sits above a ramp, so the ball rolls out under the wheel: topspin, not backspin
+#   (spin.backspinRatio below; topspin drives a ball into the CELL rather than back out).
 # - A passive sorter: a wide slope leads to the NECTAR shooter, a narrower one under it to the
 #   POLLEN shooter. A ball takes about 0.5 s from the intake to its shooter. Each slope holds 4.
 # - Balls leave at about 9-10 in. From the back wall facing the HIVE (red-hive) the team's code
@@ -36,16 +36,20 @@ launchers:
     # wheel's surface speed (less a little slip): efficiency 0.48. The launch angle was then
     # fitted so the team's code scores 70 % from red-hive (bun sim shots rate --fit angle).
     exitEfficiency: 0.48        # (estimate) underhand: half the surface speed, a little slip
-    hoodAngleDeg: 63.0          # fitted: 70 % from red-hive at 1225 ticks/s (shots rate --fit angle)
+    hoodAngleDeg: 66.2          # fitted: 70 % from red-hive at 1225 ticks/s (shots rate --fit angle; topspin drops it)
     exit: { xIn: 7.5, yIn: -7.0, zIn: 9.5, yawDeg: 0 }    # right corner of the shooter side
     feedIntervalS: 0.28
-    spread: { speedPct: 2.81, angleDeg: 1.35 }   # fitted with the angle
+    spread: { speedPct: 2.52, angleDeg: 1.21 }   # fitted with the angle (92 % of crossings stay in)
+    # (estimate) rolling on the ramp under the wheel: topspin with surface speed = exit speed (-1),
+    # less some slip. Measure it with the launcher simulator (bun sim launcher) once the CAD is in.
+    spin: { backspinRatio: -0.8, spreadPct: 10 }
   - name: nectar
     exitEfficiency: 0.48        # (estimate)
-    hoodAngleDeg: 62.3          # fitted: 70 % from red-hive at 1250 ticks/s (--like pollen --velocity-ratio 1250/1225)
+    hoodAngleDeg: 65.3          # fitted: 70 % from red-hive at 1250 ticks/s (--like pollen --velocity-ratio 1250/1225)
     exit: { xIn: 7.5, yIn: 7.0, zIn: 9.5, yawDeg: 0 }     # left corner
     feedIntervalS: 0.35
-    spread: { speedPct: 2.31, angleDeg: 1.11 }   # fitted with the angle
+    spread: { speedPct: 1.28, angleDeg: 0.61 }   # fitted with the angle; only 72 % of NECTAR crossings stay in (3 NECTAR resting), so 70 % needs 97 % crossings: little room
+    spin: { backspinRatio: -0.8, spreadPct: 10 }   # (estimate) as POLLEN
 
 intake:
   # at the back, the full width between the shooters' corners

@@ -117,10 +117,13 @@ async function cmdRun(args: string[]): Promise<void> {
       kick: { type: "string" },
       partner: { type: "string" },
       camera: { type: "string", default: "fast" },
+      "hive-contact": { type: "string", default: "physics" },
     },
   });
-  if (!positionals[0]) die('usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--tip "8 pollen"|kg] [--kick kg] [--partner 4@3,2@15] [--camera fast|faithful] [--out file] [--json]');
+  if (!positionals[0]) die('usage: bun sim run <OpMode> [--start name|alliance,x,y,heading] [--seed N] [--robot file.yaml] [--tip "8 pollen"|kg] [--kick kg] [--partner 4@3,2@15] [--camera fast|faithful] [--hive-contact physics|opening] [--out file] [--json]');
   if (values.camera !== "fast" && values.camera !== "faithful") die("--camera is fast or faithful");
+  const hiveContact = values["hive-contact"];
+  if (hiveContact !== "physics" && hiveContact !== "opening") die("--hive-contact is physics (balls meet the CELL, can bounce out) or opening (crossing the opening is in)");
   const { fqn, roots } = resolveOpMode(positionals[0]);
   const robot = loadRobotConfig(robotPath(values.robot));
   const startName = values.start ?? defaultStartFor(fqn) ?? "red-pos1";
@@ -161,7 +164,7 @@ async function cmdRun(args: string[]): Promise<void> {
     }
     throw e;
   }
-  const r = await runMatch(op, robot, scenario, { record: !values["no-replay"], dt: values.dt ? Number(values.dt) : undefined, camera: values.camera });
+  const r = await runMatch(op, robot, scenario, { record: !values["no-replay"], dt: values.dt ? Number(values.dt) : undefined, camera: values.camera, hiveContact });
   let replayPath: string | null = null;
   if (r.replay) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -182,7 +185,8 @@ function printResult(fqn: string, scenarioId: string, res: import("./sim/simulat
   for (const v of res.startViolations) console.log(`  start rule: ${v}`);
   for (const v of res.violations) console.log(`  violation: ${v}`);
   console.log(`  AUTO points ${res.autoPoints}  (LEAVE ${yes(res.leave)}, PARK ${yes(res.park)}, TIPs ${res.tips}${res.tipTimes.length ? " at " + res.tipTimes.join(", ") + " s" : ""})`);
-  console.log(`  shots ${res.shotsFired}, into our CELL ${res.shotsInCell}, dropped ${res.dropped}; elements in our raised CELL ${res.cellElements}`);
+  const out = [res.shotsBouncedOut ? `${res.shotsBouncedOut} bounced back out` : "", res.shotsRimOut ? `${res.shotsRimOut} off the rim` : ""].filter(Boolean).join(", ");
+  console.log(`  shots ${res.shotsFired}, into our CELL ${res.shotsInCell}${out ? ` (${out})` : ""}, dropped ${res.dropped}; elements in our raised CELL ${res.cellElements}`);
   if (res.foulPoints) console.log(`  fouls: ${res.foulPoints} points to the opponent; score ${res.score}`);
   if (res.g407.instances) console.log(`  G407: ${res.g407.instances} time(s) with 5+ elements, most ${res.g407.maxHeld}${res.g407.longInstances ? `, ${res.g407.longInstances} longer than 3 s` : ""}`);
   console.log(`  held: most ${res.maxHeld} at once, ${res.heldAtAutoEnd} at AUTO end`);

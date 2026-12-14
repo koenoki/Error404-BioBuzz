@@ -65,7 +65,8 @@ export interface ShotRecord {
   element: string;
   /** Path samples in mm: [x, y, z, ...] every ~10 ms. */
   path: number[];
-  result: "cell" | "miss" | "hive" | "out" | "flying";
+  /** cell: settled in a CELL; bounced-out: went into a raised CELL and came back out; rim-out: hit a raised CELL without going in; hive: hit another part of a HIVE. */
+  result: "cell" | "bounced-out" | "rim-out" | "miss" | "hive" | "out" | "flying";
   /** For cell hits: which cell. */
   cell?: string;
 }

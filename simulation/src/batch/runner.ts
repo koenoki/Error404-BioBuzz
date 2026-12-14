@@ -49,6 +49,8 @@ function failed(scenario: Scenario, error: string): MatchResult {
     cellElements: 0,
     shotsFired: 0,
     shotsInCell: 0,
+    shotsBouncedOut: 0,
+    shotsRimOut: 0,
     dropped: 0,
     collisions: 0,
     hiveContacts: 0,
