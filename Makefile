@@ -1,4 +1,7 @@
-.PHONY: claude codex git-terminal
+.PHONY: list claude codex git-terminal
+
+list: ## list all available make commands
+	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
 claude: ## launch Claude Code
 	claude --dangerously-skip-permissions --model opus

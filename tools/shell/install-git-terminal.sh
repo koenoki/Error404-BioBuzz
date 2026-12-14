@@ -50,4 +50,11 @@ set_default alias.unstage 'restore --staged'
 set_default alias.lg "log --graph --pretty=format:'%C(yellow)%h%C(reset) -%C(auto)%d%C(reset) %s %C(green)(%cr) %C(blue)<%an>%C(reset)' --abbrev-commit"
 
 echo
+# `make` runs us in a child process, so we can't reload the shell that called
+# us. When run from an interactive terminal, start a fresh zsh so the new
+# prompt shows up right away (type `exit` to return to the old shell).
+if [ -t 0 ] && [ -t 1 ] && command -v zsh >/dev/null; then
+  echo "Done. Starting a fresh zsh with the new prompt..."
+  exec zsh -i
+fi
 echo "Done. Open a new terminal or run: source $rc"
