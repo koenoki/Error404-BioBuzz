@@ -1,9 +1,11 @@
 /**
  * Launcher design page: set up and run a sweep (or open a saved one), then the hit rate against
  * flywheel speed, where the misses go, example shots inside the launcher and in flight, and the
- * per-speed numbers.
+ * per-speed numbers. An angle study (around the HIVE, aiming by turning the robot or the turret)
+ * shows the best rate and the spin at the CELL against bearing.
  */
 import type { SpeedResult, SweepResult } from "../src/launcher/sweep.ts";
+import type { AngleRow, AnglesResult } from "../src/launcher/angles.ts";
 import type { Outcome } from "../src/launcher/shot.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,6 +21,9 @@ interface DesignInfo {
   parts: { name: string; material: string; massG: number; massFrom: string; wheel: string | null; contact: boolean }[];
   wheels: { name: string; motor: string; ticksPerRev: number; ratio: number; inertiaKgMm2: number; axis: { x: number; y: number; z: number }; cylinders: { part: string; center: number[]; radius: number; width: number; material: string }[] }[];
   feed: { pos: { x: number; y: number; z: number } };
+  servos: { name: string; servo: string; stallNm: number; motion: string; positions: Record<string, number>; cadPosition: number; parts: string[] }[];
+  switchS: number | null;
+  turret: { servo: string; ratio: number; limitsDeg: [number, number]; feedTurns: boolean; backlashDeg: number } | null;
   mount: { yawDeg?: number };
   calibration: Record<string, number>;
   warnings: string[];
@@ -42,6 +47,7 @@ const groupOf = (o: Outcome) => GROUPS.find((g) => g.of.includes(o))!;
 let designs: { name: string; description: string; elements: string[]; error?: string }[] = [];
 let info: DesignInfo | null = null;
 let result: SweepResult | null = null;
+let anglesResult: AnglesResult | null = null;
 let selected = 0;
 
 // ------------------------------------------------------------------ setup form
@@ -69,7 +75,17 @@ async function loadDesign(name: string): Promise<void> {
     .map((w) => `<p>${esc(w.name)}: ${esc(w.motor)}, ratio ${w.ratio}, inertia ${w.inertiaKgMm2} kg·mm² · ${w.cylinders.map((c) => `${(c.radius * 2000).toFixed(0)} mm × ${(c.width * 1000).toFixed(0)} mm ${esc(c.material)}`).join(", ")}</p>`)
     .join("");
   const cal = Object.keys(info.calibration).length ? `<p>calibration: ${esc(JSON.stringify(info.calibration))}</p>` : `<p class="hint">not calibrated yet (bun sim launcher fit)</p>`;
-  $("design-info").innerHTML = `<table><tbody>${parts}</tbody></table>${wheels}${cal}${info.warnings.map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join("")}`;
+  const servos = info.servos
+    .map((sv) => `<p>servo ${esc(sv.name)}: ${esc(sv.servo)} (stall ${sv.stallNm.toFixed(2)} N·m), ${sv.motion}s ${esc(sv.parts.join(", "))}; ${Object.entries(sv.positions).map(([e, v]) => `${esc(e)} ${v}`).join(", ")}</p>`)
+    .join("");
+  const sw = info.switchS !== null && info.servos.length ? `<p>switching elements: ${info.switchS.toFixed(2)} s</p>` : "";
+  const t = info.turret;
+  const turret = t ? `<p>turret: ${esc(t.servo)} × ${t.ratio}, ${t.limitsDeg[0]}° to ${t.limitsDeg[1]}°, feed ${t.feedTurns ? "turns with it" : "fixed"}, backlash ${t.backlashDeg}°</p>` : "";
+  $("design-info").innerHTML = `<table><tbody>${parts}</tbody></table>${wheels}${servos}${sw}${turret}${cal}${info.warnings.map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join("")}`;
+  const tw = $<HTMLInputElement>("tw-turret");
+  tw.disabled = !t;
+  if (!t) tw.checked = false;
+  $("tw-turret-note").textContent = t ? "" : "(no turret)";
   speedHint();
 }
 
@@ -95,13 +111,21 @@ async function runSweep(ev: Event): Promise<void> {
   for (let v = num("from"); v <= num("to") + 1e-9 && speeds.length < 61; v += Math.max(1, num("step"))) speeds.push(Math.round(v));
   const place = (document.querySelector('input[name="place"]:checked') as HTMLInputElement).value;
   const placement = place === "start" ? { start: $<HTMLSelectElement>("start").value } : { alliance: "red", distanceIn: num("distance"), lateralIn: num("lateral") };
-  const body = { design: $<HTMLSelectElement>("design").value, element: $<HTMLSelectElement>("element").value, placement, speeds, n: num("n"), burst: num("burst"), seed: num("seed") };
+  const study = studyKind();
+  const bearings: number[] = [];
+  for (let b = num("b-from"); b <= num("b-to") + 1e-9 && bearings.length < 26; b += Math.max(1, num("b-step"))) bearings.push(b);
+  const turnWith = [...($<HTMLInputElement>("tw-robot").checked ? ["robot"] : []), ...($<HTMLInputElement>("tw-turret").checked ? ["turret"] : [])];
+  if (study === "angles" && !turnWith.length) return showError("Pick at least one way to aim (robot or turret).");
+  const body =
+    study === "angles"
+      ? { design: $<HTMLSelectElement>("design").value, element: $<HTMLSelectElement>("element").value, alliance: "red", distanceIn: num("distance"), bearings, turnWith, speeds, n: num("n"), seed: num("seed") }
+      : { design: $<HTMLSelectElement>("design").value, element: $<HTMLSelectElement>("element").value, placement, speeds, n: num("n"), burst: num("burst"), seed: num("seed") };
   const btn = $<HTMLButtonElement>("run");
   btn.disabled = true;
   const bar = $("progress");
   bar.hidden = false;
   try {
-    const r = await fetch("/api/launcher/sweep", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const r = await fetch(study === "angles" ? "/api/launcher/angles" : "/api/launcher/sweep", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error);
     const t0 = performance.now();
@@ -126,8 +150,21 @@ async function runSweep(ev: Event): Promise<void> {
   }
 }
 
+function studyKind(): "sweep" | "angles" {
+  return (document.querySelector('input[name="study"]:checked') as HTMLInputElement).value === "angles" ? "angles" : "sweep";
+}
+
+function studyChanged(): void {
+  const angles = studyKind() === "angles";
+  $("angles-setup").hidden = !angles;
+  $<HTMLButtonElement>("run").textContent = angles ? "Run angle study" : "Run sweep";
+  // an angle study stands at the distance: the start pose does not apply
+  if (angles) (document.querySelector('input[name="place"][value="distance"]') as HTMLInputElement).checked = true;
+  $<HTMLInputElement>("burst").disabled = angles;
+}
+
 async function loadRuns(open?: string): Promise<void> {
-  const runs = await getJson<{ file: string; design: string; element: string; n: number; speeds: number; best: { tps: number; rate: number } | null; placement: { start?: string; distanceIn?: number } }[]>("/api/launcher/runs");
+  const runs = await getJson<{ file: string; kind?: string; design: string; element: string; n: number; speeds: number; bearings?: number; best: { tps: number; rate: number } | null; placement: { start?: string; distanceIn?: number } }[]>("/api/launcher/runs");
   const sel = $<HTMLSelectElement>("runs");
   sel.innerHTML =
     `<option value="">–</option>` +
@@ -135,7 +172,8 @@ async function loadRuns(open?: string): Promise<void> {
       .map((r) => {
         const where = r.placement?.start ?? `${r.placement?.distanceIn} in`;
         const best = r.best ? `best ${r.best.tps} (${Math.round(r.best.rate * 100)} %)` : "no hits";
-        return `<option value="${esc(r.file)}">${esc(r.design)} · ${r.element} · ${esc(String(where))} · ${r.speeds}×${r.n} · ${best} · ${esc(r.file.slice(-24, -5))}</option>`;
+        const what = r.kind === "angles" ? `angles · ${r.bearings} bearings × ${r.speeds}×${r.n}` : `${r.speeds}×${r.n}`;
+        return `<option value="${esc(r.file)}">${esc(r.design)} · ${r.element} · ${esc(String(where))} · ${what} · ${best} · ${esc(r.file.slice(-24, -5))}</option>`;
       })
       .join("");
   const want = open ?? new URLSearchParams(location.search).get("run") ?? runs[0]?.file;
@@ -147,14 +185,22 @@ async function loadRuns(open?: string): Promise<void> {
 
 async function openRun(file: string): Promise<void> {
   if (!file) return;
-  result = await getJson<SweepResult>(`/api/launcher/runs/${encodeURIComponent(file)}`);
+  const got = await getJson<SweepResult | AnglesResult>(`/api/launcher/runs/${encodeURIComponent(file)}`);
   const q = new URLSearchParams(location.search);
   q.set("run", file);
   history.replaceState(null, "", `?${q}`);
-  if (result.design !== info?.name && designs.some((d) => d.name === result!.design)) {
-    $<HTMLSelectElement>("design").value = result.design;
-    await loadDesign(result.design);
+  if (got.design !== info?.name && designs.some((d) => d.name === got.design)) {
+    $<HTMLSelectElement>("design").value = got.design;
+    await loadDesign(got.design);
   }
+  if ("kind" in got && got.kind === "angles") {
+    anglesResult = got;
+    result = null;
+    render();
+    return;
+  }
+  anglesResult = null;
+  result = got as SweepResult;
   const best = result.best ? result.speeds.findIndex((s) => s.tps === result!.best!.tps) : -1;
   selected = best >= 0 ? best : Math.floor(result.speeds.length / 2);
   render();
@@ -479,8 +525,10 @@ function table(r: SweepResult): void {
 
 function render(): void {
   const r = result;
-  $("empty").hidden = !!r;
+  $("empty").hidden = !!r || !!anglesResult;
   $("result").hidden = !r;
+  $("angles").hidden = !anglesResult;
+  if (anglesResult) renderAngles(anglesResult);
   if (!r) return;
   const where = "start" in r.placement ? r.placement.start : `${r.placement.distanceIn} in from the ${r.placement.alliance} CELL`;
   $("result-info").textContent = `${r.design} · ${r.element} · from ${where} · ${r.n} shots per speed${r.burst > 1 ? ` in bursts of ${r.burst}` : ""} · seed ${r.seed} · ${r.elapsedS} s`;
@@ -496,8 +544,122 @@ function render(): void {
   table(r);
   const p = r.profile;
   $("profile").textContent = p
-    ? `exitEfficiency: ${p.exitEfficiency}\nhoodAngleDeg: ${p.hoodAngleDeg}\nspread: { speedPct: ${p.spread.speedPct}, angleDeg: ${p.spread.angleDeg} }\nspeedDropPerShot: ${p.speedDropPerShot}`
+    ? `exitEfficiency: ${p.exitEfficiency}\nhoodAngleDeg: ${p.hoodAngleDeg}\nspread: { speedPct: ${p.spread.speedPct}, angleDeg: ${p.spread.angleDeg} }\nspeedDropPerShot: ${p.speedDropPerShot}` +
+      (p.spin ? `\nspin: { backspinRatio: ${p.spin.backspinRatio}, sidespinRatio: ${p.spin.sidespinRatio}, spreadPct: ${p.spin.spreadPct} }` : "")
     : "–";
+}
+
+// ------------------------------------------------------------------ angle study
+
+const AIMS: { key: "robot" | "turret"; label: string; cls: string }[] = [
+  { key: "robot", label: "turning the robot", cls: "s-robot" },
+  { key: "turret", label: "turning the turret", cls: "s-turret" },
+];
+
+function angleTip(row: AngleRow): string {
+  const head = `<b>bearing ${row.bearingDeg}°, ${row.turnWith === "robot" ? "robot turns" : "turret turns"}</b>`;
+  if (!row.ok) return `${head}<br><span class="k">${esc(row.error ?? "cannot aim")}</span>`;
+  const f = (v: number | undefined, d = 0) => (v === undefined || !Number.isFinite(v) ? "–" : v.toFixed(d));
+  const misses = row.outcomes ? Object.entries(row.outcomes).filter(([k, v]) => k !== "scored" && v).map(([k, v]) => `${k} ${v}`).join(", ") || "none" : "–";
+  return `${head}<br>
+best ${row.best ? `<b>${(row.best.rate * 100).toFixed(0)} %</b> at ${row.best.tps} ticks/s <span class="k">(95 % CI ${(row.best.ci[0] * 100).toFixed(0)}–${(row.best.ci[1] * 100).toFixed(0)} %)</span>` : "<b>0 %</b>"}<br>
+robot heading ${row.headingDeg.toFixed(1)}°${row.turnWith === "turret" ? `, turret ${row.turretDeg.toFixed(1)}°` : ""}<br>
+leaves with backspin ${f(row.exit?.backspinRpm.mean)} · sidespin ${f(row.exit?.sidespinRpm.mean)} · rifle ${f(row.exit?.rifleRpm.mean)} rpm<br>
+at the CELL: ${f(row.arrival?.speed.mean, 2)} m/s, ${f(row.arrival?.yawDeg.mean, 1)}° off straight, backspin ${f(row.arrival?.backspinRpm.mean)} · sidespin ${f(row.arrival?.sidespinRpm.mean)} · along the CELL ${f(row.arrival?.inAxisRpm.mean)} rpm<br>
+<span class="k">misses: ${misses}</span>`;
+}
+
+/** A line chart against bearing, one series per aim; null values leave a gap. */
+function bearingChart(box: HTMLElement, r: AnglesResult, value: (row: AngleRow) => number | null, fmt: (v: number) => string, fixed?: [number, number], label?: string): void {
+  box.innerHTML = "";
+  const W = box.clientWidth || 800, H = 260;
+  const svg = svgEl("svg", { class: "angles", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label ?? "Against bearing" }, box);
+  const bearings = [...new Set(r.rows.map((x) => x.bearingDeg))].sort((a, b) => a - b);
+  const vals = r.rows.map(value).filter((v): v is number => v !== null && Number.isFinite(v));
+  let [lo, hi] = fixed ?? [Math.min(0, ...vals), Math.max(0, ...vals)];
+  if (hi - lo < 1e-9) hi = lo + 1;
+  // round ticks: 1, 2 or 5 × 10^k, four or five intervals
+  let tick = (hi - lo) / 4;
+  if (!fixed) {
+    const p10 = 10 ** Math.floor(Math.log10(tick));
+    tick = [1, 2, 5, 10].map((m) => m * p10).find((m) => m >= tick)!;
+    lo = Math.floor(lo / tick) * tick;
+    hi = Math.ceil(hi / tick) * tick;
+  }
+  const b0 = bearings[0]!, b1 = bearings[bearings.length - 1]!;
+  const span = Math.max(1, b1 - b0);
+  const step = bearings.length > 1 ? span / (bearings.length - 1) : 10;
+  const R = 140; // room for end labels
+  const x = (b: number) => PAD.l + ((b - (b0 - step / 2)) / (span + step)) * (W - PAD.l - R);
+  const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
+  for (let v = lo; v <= hi + tick * 1e-6; v += tick) {
+    svgEl("line", { class: "grid", x1: PAD.l, x2: W - R, y1: y(v), y2: y(v) }, svg);
+    svgEl("text", { x: PAD.l - 6, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = fmt(v);
+  }
+  if (lo < 0 && hi > 0) svgEl("line", { class: "zero", x1: PAD.l, x2: W - R, y1: y(0), y2: y(0) }, svg);
+  for (const b of bearings) svgEl("text", { x: x(b), y: H - 8, "text-anchor": "middle" }, svg).textContent = `${b}°`;
+  const ends: { y: number; text: string }[] = [];
+  for (const aim of AIMS) {
+    const rows = bearings.map((b) => r.rows.find((x) => x.bearingDeg === b && x.turnWith === aim.key)).filter((x): x is AngleRow => !!x);
+    if (!rows.length) continue;
+    // polyline segments between reachable points
+    let seg: string[] = [];
+    const flush = () => {
+      if (seg.length > 1) svgEl("polyline", { class: aim.cls, points: seg.join(" ") }, svg);
+      seg = [];
+    };
+    for (const row of rows) {
+      const v = value(row);
+      if (v === null || !Number.isFinite(v)) flush();
+      else seg.push(`${x(row.bearingDeg)},${y(v)}`);
+    }
+    flush();
+    let last: { b: number; v: number } | null = null;
+    for (const row of rows) {
+      const v = value(row);
+      if (v === null || !Number.isFinite(v)) continue;
+      svgEl("circle", { class: aim.cls, cx: x(row.bearingDeg), cy: y(v), r: 4.5 }, svg);
+      last = { b: row.bearingDeg, v };
+    }
+    if (last) ends.push({ y: y(last.v), text: aim.label });
+  }
+  // direct labels at the right end, pushed apart
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i]!.y - ends[i - 1]!.y < 14) ends[i]!.y = ends[i - 1]!.y + 14;
+  for (const e of ends) svgEl("text", { class: "end-label", x: W - R + 8, y: e.y + 4 }, svg).textContent = e.text;
+  // hover: one target per bearing column, showing both aims
+  const w = bearings.length > 1 ? x(bearings[1]!) - x(bearings[0]!) : 60;
+  for (const b of bearings) {
+    const rect = svgEl("rect", { class: "hit", x: x(b) - w / 2, y: PAD.t, width: w, height: H - PAD.t - PAD.b }, svg);
+    const rows = r.rows.filter((x) => x.bearingDeg === b);
+    rect.addEventListener("mousemove", (ev) => showTip(rows.map(angleTip).join("<hr>"), ev));
+    rect.addEventListener("mouseleave", hideTip);
+  }
+}
+
+function renderAngles(r: AnglesResult): void {
+  $("angles-info").textContent = `${r.design} · ${r.element} · ${r.distanceIn} in from the ${r.alliance} CELL · speeds ${r.speeds[0]}–${r.speeds[r.speeds.length - 1]} ticks/s × ${r.n} shots · seed ${r.seed} · ${r.elapsedS} s`;
+  const present = AIMS.filter((a) => r.rows.some((x) => x.turnWith === a.key));
+  $("angles-legend").innerHTML = present.map((a) => `<span class="key"><i class="swatch-l ${a.cls}" style="border-color:${css(a.key === "robot" ? "--series-1" : "--series-2")}"></i>aim by ${a.label}</span>`).join("");
+  bearingChart($("angles-rate"), r, (row) => (row.ok ? (row.best?.rate ?? 0) : null), (v) => `${Math.round(v * 100)} %`, [0, 1], "Best hit rate against bearing");
+  bearingChart($("angles-spin"), r, (row) => (row.ok && row.arrival && Number.isFinite(row.arrival.backspinRpm.mean) ? row.arrival.backspinRpm.mean : null), (v) => v.toFixed(0), undefined, "Backspin at the CELL against bearing");
+  const diffs = r.difference.filter((d) => d.points !== null);
+  const blocked = r.rows.filter((x) => !x.ok);
+  $("angles-diff").innerHTML =
+    (diffs.length ? `Turret minus robot, at each one's best speed: ${diffs.map((d) => `${d.bearingDeg}°: <b>${d.points! >= 0 ? "+" : ""}${d.points}</b> points`).join(" · ")}.` : "") +
+    (blocked.length ? ` Cannot aim: ${blocked.map((x) => `${x.bearingDeg}° by ${x.turnWith}`).join(", ")}.` : "");
+  const f = (v: number | undefined, d = 0) => (v === undefined || !Number.isFinite(v) ? "–" : v.toFixed(d));
+  const rows = [...r.rows].sort((a, b) => a.bearingDeg - b.bearingDeg || a.turnWith.localeCompare(b.turnWith));
+  $("angles-table").innerHTML =
+    `<thead><tr><th>bearing</th><th class="l">aim</th><th>heading</th><th>turret</th><th>best ticks/s</th><th>rate</th><th>95 % CI</th><th>exit back / side / rifle rpm</th><th>at CELL m/s</th><th title="spin in the CELL's axes: about its cross axis (+ = backspin), the vertical, and its horizontal in-axis">CELL back / side / in rpm</th><th>yaw at CELL</th></tr></thead><tbody>` +
+    rows
+      .map((x) =>
+        x.ok
+          ? `<tr><td>${x.bearingDeg}°</td><td class="l">${x.turnWith}</td><td>${x.headingDeg.toFixed(1)}°</td><td>${x.turnWith === "turret" ? `${x.turretDeg.toFixed(1)}°` : "–"}</td><td>${x.best?.tps ?? "–"}</td><td>${x.best ? (x.best.rate * 100).toFixed(0) : 0} %</td><td>${x.best ? `${(x.best.ci[0] * 100).toFixed(0)}–${(x.best.ci[1] * 100).toFixed(0)} %` : "–"}</td><td>${f(x.exit?.backspinRpm.mean)} / ${f(x.exit?.sidespinRpm.mean)} / ${f(x.exit?.rifleRpm.mean)}</td><td>${f(x.arrival?.speed.mean, 2)}</td><td>${f(x.arrival?.backspinRpm.mean)} / ${f(x.arrival?.sidespinRpm.mean)} / ${f(x.arrival?.inAxisRpm?.mean)}</td><td>${f(x.arrival?.yawDeg.mean, 1)}°</td></tr>`
+          : `<tr><td>${x.bearingDeg}°</td><td class="l">${x.turnWith}</td><td colspan="9" class="l">cannot aim: ${esc(x.error ?? "")}</td></tr>`,
+      )
+      .join("") +
+    "</tbody>";
 }
 
 // ------------------------------------------------------------------ start
@@ -511,6 +673,7 @@ async function main(): Promise<void> {
   $("design").addEventListener("change", () => loadDesign($<HTMLSelectElement>("design").value));
   for (const id of ["from", "to"]) $(id).addEventListener("input", speedHint);
   $("setup").addEventListener("submit", runSweep);
+  for (const el of document.querySelectorAll('input[name="study"]')) el.addEventListener("change", studyChanged);
   $("runs").addEventListener("change", () => openRun($<HTMLSelectElement>("runs").value));
   window.addEventListener("resize", render);
   if (designs[0]) await loadDesign(designs[0].name);

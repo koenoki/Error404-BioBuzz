@@ -178,12 +178,14 @@ check the result: [doc/simulation/ROBOT-FROM-PHOTOS.md](../doc/simulation/ROBOT-
 A second simulation: a launcher from its Onshape CAD and materials, the ball squeezed by the
 flywheel (soft contact, friction, spin), its flight and the HIVE CELL's rim, as a hit rate against
 flywheel speed, calibrated against the real launcher. Design files are in `configs/launchers/`
-(two generated examples until the CAD arrives). Plan, file format and what to measure:
+(generated examples until the CAD arrives). Servos the CAD leaves out (a back wall set for NECTAR
+or POLLEN, a turret) are described in the design file. Plan, file format and what to measure:
 [doc/simulation/LAUNCHER-SIM.md](../doc/simulation/LAUNCHER-SIM.md).
 
 ```sh
 bun sim launcher info example-underhand
 bun sim launcher sweep example-underhand --speeds 1150:1450:25 --n 100 --from red-hive
+bun sim launcher angles example-dual-turret --distance 60 --bearings=-60:60:15   # turning the robot vs the turret
 bun sim launcher fit example-underhand observations.yaml
 ```
 

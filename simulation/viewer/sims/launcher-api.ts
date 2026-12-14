@@ -7,6 +7,7 @@
  *   GET  /api/launcher/runs                saved sweeps (runs/launcher/*.json), newest first
  *   GET  /api/launcher/runs/:file          one saved sweep
  *   POST /api/launcher/sweep               { design, element, placement, speeds, n, burst, seed } -> { job }
+ *   POST /api/launcher/angles              { design, element, alliance, distanceIn, bearings, turnWith, speeds, n, seed } -> { job }
  *   GET  /api/launcher/jobs/:id            { done, total, file?, error? }
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -14,6 +15,8 @@ import { join } from "node:path";
 import { listDesigns, loadDesign } from "../../src/launcher/design.ts";
 import { buildModel, surfaceSpeed } from "../../src/launcher/model.ts";
 import { sweepParallel } from "../../src/launcher/parallel.ts";
+import { angles } from "../../src/launcher/angles.ts";
+import { switchTimeS } from "../../src/launcher/actuators.ts";
 import { loadStarts } from "../../src/sim/starts.ts";
 import type { Placement } from "../../src/launcher/shot.ts";
 
@@ -62,6 +65,10 @@ function designGeometry(name: string) {
       cylinders: w.cylinders.map((c) => ({ part: c.part, center: c.center, radius: c.radius, width: c.width, material: c.material.name })),
     })),
     feed: mdl.feed,
+    feeds: mdl.feeds,
+    servos: mdl.servos.map((sv) => ({ name: sv.name, servo: sv.spec.name, stallNm: sv.spec.stallNm, motion: sv.motion.kind, positions: sv.positions, cadPosition: sv.cadPosition, parts: mdl.parts.filter((p) => p.servo === sv.name).map((p) => p.name) })),
+    switchS: mdl.design.elements.length > 1 ? switchTimeS(mdl, mdl.design.elements[0]!, mdl.design.elements[1]!) : null,
+    turret: mdl.turret ? { servo: mdl.turret.spec.name, ratio: mdl.turret.ratio, limitsDeg: mdl.turret.limitsDeg, feedTurns: mdl.turret.feedTurns, backlashDeg: mdl.turret.backlashDeg } : null,
     mount: mdl.design.mount,
     calibration: mdl.design.calibration ?? {},
     warnings: mdl.warnings,
@@ -80,7 +87,12 @@ function listRuns(dir: string) {
       const st = statSync(join(dir, f));
       try {
         const r = JSON.parse(readFileSync(join(dir, f), "utf8"));
-        return { file: f, mtime: st.mtimeMs, design: r.design, element: r.element, placement: r.placement, n: r.n, speeds: r.speeds?.length ?? 0, best: r.best };
+        if (r.kind === "angles") {
+          const ok = (r.rows ?? []).filter((x: { ok: boolean }) => x.ok);
+          const top = ok.reduce((b: { rate: number; tps: number } | null, x: { best: { rate: number; tps: number } | null }) => (x.best && (!b || x.best.rate > b.rate) ? x.best : b), null);
+          return { file: f, mtime: st.mtimeMs, kind: "angles", design: r.design, element: r.element, placement: { distanceIn: r.distanceIn }, n: r.n, speeds: r.speeds?.length ?? 0, bearings: new Set((r.rows ?? []).map((x: { bearingDeg: number }) => x.bearingDeg)).size, best: top };
+        }
+        return { file: f, mtime: st.mtimeMs, kind: "sweep", design: r.design, element: r.element, placement: r.placement, n: r.n, speeds: r.speeds?.length ?? 0, best: r.best };
       } catch {
         return null;
       }
@@ -150,6 +162,47 @@ export function launcherRoutes(runsDir: string) {
           .then((r) => {
             mkdirSync(dir, { recursive: true });
             const file = `${r.design}-${r.element}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`;
+            writeFileSync(join(dir, file), JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
+            job.file = file;
+            job.done = job.total;
+          })
+          .catch((e) => (job.error = (e as Error).message));
+        return Response.json({ job: id });
+      },
+    },
+    "/api/launcher/angles": {
+      POST: async (req: Request) => {
+        let body: { design?: string; element?: string; alliance?: string; distanceIn?: number; bearings?: number[]; turnWith?: string[]; speeds?: number[]; n?: number; seed?: number };
+        try {
+          body = await req.json();
+        } catch {
+          return bad("JSON body expected");
+        }
+        const speeds = body.speeds ?? [];
+        const bearings = body.bearings ?? [];
+        const turnWith = body.turnWith ?? ["robot"];
+        const n = Math.round(body.n ?? 30);
+        if (!body.design) return bad("design is required");
+        if (!speeds.length || speeds.length > 40 || speeds.some((s) => !(s > 0 && s < 10000))) return bad("speeds: 1-40 motor speeds in ticks/s");
+        if (!bearings.length || bearings.length > 25 || bearings.some((b) => !(Math.abs(b) <= 90))) return bad("bearings: 1-25 angles from -90 to 90 deg");
+        if (!turnWith.length || turnWith.some((t) => t !== "robot" && t !== "turret")) return bad("turnWith: robot and/or turret");
+        if (!(n >= 1 && n <= 1000)) return bad("n: 1-1000 shots per speed");
+        if (!(body.distanceIn! > 5 && body.distanceIn! < 200)) return bad("distanceIn: 5-200");
+        if (body.element !== "pollen" && body.element !== "nectar") return bad("element: pollen or nectar");
+        let loaded;
+        try {
+          loaded = loadDesign(body.design);
+        } catch (e) {
+          return bad((e as Error).message);
+        }
+        if (turnWith.includes("turret") && !loaded.design.turret) return bad(`${loaded.design.name} has no turret`);
+        const id = String(++jobSeq);
+        const job: Job = { done: 0, total: speeds.length * n * bearings.length * turnWith.length };
+        jobs.set(id, job);
+        angles(loaded, { element: body.element, alliance: body.alliance === "blue" ? "blue" : "red", distanceIn: body.distanceIn!, bearings, turnWith: turnWith as ("robot" | "turret")[], speeds, n, seed: body.seed ?? 1, onProgress: (d) => (job.done = d) })
+          .then((r) => {
+            mkdirSync(dir, { recursive: true });
+            const file = `${r.design}-angles-${r.element}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`;
             writeFileSync(join(dir, file), JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
             job.file = file;
             job.done = job.total;

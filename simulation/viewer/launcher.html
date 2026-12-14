@@ -12,7 +12,7 @@
     <header>
       <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
       <span class="crumb">Launcher design</span>
-      <label>Saved sweeps <select id="runs" aria-label="Saved sweeps"></select></label>
+      <label>Saved runs <select id="runs" aria-label="Saved runs"></select></label>
       <a class="nav" href="/match">Match replays →</a>
     </header>
     <div class="lz">
@@ -22,6 +22,22 @@
         <p id="design-desc" class="hint"></p>
         <label>Element <select id="element"></select></label>
         <fieldset>
+          <legend>Study</legend>
+          <label class="row"><input type="radio" name="study" value="sweep" checked /> speed sweep from one spot</label>
+          <label class="row"><input type="radio" name="study" value="angles" /> angles: around the HIVE at a distance</label>
+        </fieldset>
+        <fieldset id="angles-setup" hidden>
+          <legend>Bearings around the CELL (deg, + = left facing the HIVE)</legend>
+          <div class="row3">
+            <label>from <input id="b-from" type="number" value="-60" min="-90" max="90" step="5" /></label>
+            <label>to <input id="b-to" type="number" value="60" min="-90" max="90" step="5" /></label>
+            <label>step <input id="b-step" type="number" value="30" min="5" max="90" step="5" /></label>
+          </div>
+          <label class="row"><input type="checkbox" id="tw-robot" checked /> aim by turning the robot</label>
+          <label class="row"><input type="checkbox" id="tw-turret" /> aim by turning the turret <span id="tw-turret-note" class="hint"></span></label>
+          <p class="hint">Uses the distance below. Each bearing and aim is a speed sweep; keep shots/speed small.</p>
+        </fieldset>
+        <fieldset id="place-setup">
           <legend>Robot position</legend>
           <label class="row"><input type="radio" name="place" value="start" checked /> start pose <select id="start" aria-label="Start pose"></select></label>
           <label class="row"><input type="radio" name="place" value="distance" /> <input id="distance" type="number" value="40" min="5" max="120" step="1" aria-label="Distance (in)" /> in from the CELL opening</label>
@@ -45,12 +61,28 @@
         <div id="progress" class="progress" hidden><div></div><span></span></div>
         <p id="error" class="error" role="alert" hidden></p>
         <details id="design-details">
-          <summary>Parts, materials, wheels</summary>
+          <summary>Parts, materials, wheels, servos</summary>
           <div id="design-info"></div>
         </details>
       </form>
       <main class="dash-main lz-main">
         <p id="empty" class="hint">Run a sweep, or pick a saved one.</p>
+        <section id="angles" hidden>
+          <div class="section-head">
+            <h2>Best hit rate around the HIVE (bearing, deg)</h2>
+            <span id="angles-info" class="hint"></span>
+          </div>
+          <div class="legend" id="angles-legend"></div>
+          <div id="angles-rate" class="chart"></div>
+          <p id="angles-diff" class="best"></p>
+          <div class="section-head">
+            <h2>Spin at the CELL (rpm about its cross axis, + = backspin)</h2>
+            <span class="hint">at each one's best speed · heavy backspin rolls a ball back out of the CELL</span>
+          </div>
+          <div id="angles-spin" class="chart"></div>
+          <div class="section-head"><h2>Per bearing</h2></div>
+          <div class="table-wrap"><table id="angles-table"></table></div>
+        </section>
         <section id="result" hidden>
           <div class="section-head">
             <h2>Hit rate against flywheel speed (motor ticks/s)</h2>

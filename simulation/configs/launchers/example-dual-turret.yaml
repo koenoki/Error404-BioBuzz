@@ -1,0 +1,65 @@
+# EXAMPLE launcher design: a generated hooded shooter that fires both POLLEN and NECTAR, on a
+# turret. Not a real robot: it shows how to describe what the CAD leaves out (the servos).
+#
+# - The hood (with its lead-in) is the "back wall": a servo on a rack slides it away from the
+#   wheel for the bigger NECTAR (3.6 in) and back for POLLEN (2.8 in). The CAD is drawn at the
+#   POLLEN setting. The side plates are spaced for NECTAR.
+# - The whole launcher, feed included, sits on a turret turned by a geared servo.
+#
+#   bun sim launcher info example-dual-turret
+#   bun sim launcher sweep example-dual-turret --element nectar --from red-hive
+#   bun sim launcher angles example-dual-turret --distance 60 --bearings -60:60:30
+name: example-dual-turret
+description: generated hood for POLLEN and NECTAR (servo-set back wall) on a turret — example
+robot: our-bot
+elements: [pollen, nectar]
+
+cad:
+  generate:
+    type: hood
+    wheelDiaMm: 96
+    wheelWidthMm: 38
+    gapMm: 60                 # POLLEN setting: 71 mm ball, 11 mm squeeze
+    exitAngleDeg: 70
+    ball: pollen
+    laneBall: nectar          # side plates spaced for the bigger ball
+
+mount: { xIn: 4.0, yIn: 0, zIn: 9.0, yawDeg: 0 }
+
+parts:
+  - match: Flywheel
+    material: Compliant45A
+    massG: 120                  # (estimate) give the weighed wheel
+    wheel: main
+  - match: "*"
+    material: PETG
+    print: { infill: 0.25 }
+
+wheels:
+  main:
+    motor: goBILDA 5203 6000rpm
+    ratio: 1
+
+feed:
+  intervalS: 0.3
+  # POLLEN uses the generated feed; NECTAR sits on the moved lead-in, one (bigger) radius off it
+  byElement:
+    nectar: { atMm: [-37.4, 0, -88.4], velocityMs: [-1.574, 0, 1.233] }
+
+servos:
+  backwall:
+    servo: goBILDA 2000 Torque
+    parts: [Hood, Lead-in]
+    # slides away from the wheel, about radially where the ball is squeezed (launcher frame)
+    translate: { direction: [-1, 0, -0.15], mmPerServoDeg: 0.12 }
+    cadPosition: 0.3
+    positions: { pollen: 0.3, nectar: 0.77 }   # 0.47 x 300 deg x 0.12 mm = 16.9 mm wider for NECTAR
+
+turret:
+  servo: Axon MAX+
+  ratio: 0.5                  # 2:1 down: half the speed, twice the torque, finer aim
+  centerPosition: 0.5
+  limitsDeg: [-75, 75]
+  pivotMm: [-40, 0]           # vertical axis behind the wheel (launcher frame)
+  feedTurns: true             # the feed rides on the turret
+  backlashDeg: 0.5            # (estimate) gear lash + servo deadband, 1 sigma

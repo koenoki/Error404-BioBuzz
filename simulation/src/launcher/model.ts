@@ -13,7 +13,9 @@ import { material, printedDensity, type Material } from "../physics/materials.ts
 import { motorSpec, type MotorSpec } from "../physics/motor.ts";
 import { buildTriMesh, type TriMesh } from "../physics/trimesh.ts";
 import type { V3 } from "../field/geometry.ts";
-import { globMatch, loadDesign, type Axis, type LauncherDesign, type LoadedDesign, type PartRule } from "./design.ts";
+import { globMatch, loadDesign, turretLimits, type Axis, type LauncherDesign, type LoadedDesign, type PartRule } from "./design.ts";
+import { servoSpec, type ServoSpec } from "../physics/servo.ts";
+import type { BallKind } from "../physics/ball.ts";
 import { generate } from "./parametric.ts";
 
 const IN = 0.0254;
@@ -24,6 +26,10 @@ export interface ModelPart {
   /** Wheel group, or null for a static part. */
   wheel: string | null;
   contact: boolean;
+  /** Servo that moves it, or null. */
+  servo: string | null;
+  /** Turns with the turret (every part, without a turret). */
+  carried: boolean;
   /** Mass (kg) and where it came from. */
   mass: number;
   massFrom: "weighed" | "printed" | "solid" | "open mesh";
@@ -51,6 +57,32 @@ export interface ModelWheel {
   pidf?: { p: number; i: number; d: number; f: number };
 }
 
+/** A servo that moves parts (robot frame, turret at centre). */
+export interface ModelServo {
+  name: string;
+  spec: ServoSpec;
+  /** Its parts as the CAD drew them (contact parts only) and their materials. */
+  parts: { mesh: PartMesh; material: Material }[];
+  motion: { kind: "rotate"; axis: V3; pivot: V3; ratio: number } | { kind: "translate"; dir: V3; mPerServoDeg: number };
+  cadPosition: number;
+  positions: Partial<Record<BallKind, number>>;
+}
+
+/** The turret (robot frame, metres, radians). */
+export interface ModelTurret {
+  spec: ServoSpec;
+  ratio: number;
+  centerPosition: number;
+  /** Travel from centre (deg). */
+  limitsDeg: [number, number];
+  /** The vertical axis through (x, y). */
+  pivot: { x: number; y: number };
+  feedTurns: boolean;
+  backlashDeg: number;
+  /** Contact parts that stay with the robot (they are posed against the turret's angle). */
+  fixedParts: { mesh: PartMesh; material: Material }[];
+}
+
 export interface LauncherModel {
   loaded: LoadedDesign;
   design: LauncherDesign;
@@ -59,8 +91,11 @@ export interface LauncherModel {
   staticMesh: TriMesh;
   staticMaterials: Material[];
   wheels: ModelWheel[];
-  /** Ball feed (robot frame). */
+  /** Ball feed (robot frame): the first element's, and each element's. */
   feed: { pos: V3; vel: V3 };
+  feeds: Partial<Record<BallKind, { pos: V3; vel: V3 }>>;
+  servos: ModelServo[];
+  turret: ModelTurret | null;
   /** Launcher-frame -> robot-frame transform (column-major 4x4). */
   toRobot: Mat4;
   warnings: string[];
@@ -151,12 +186,21 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
     }
     if (rule.wheel && massFrom === "open mesh" && rule.massG === undefined) warnings.push(`${cp.name}: spins but its mesh is not closed, so its inertia is unknown: give massG (weigh it) or extraInertia`);
     if (rule.axis) axisHints.set(cp.name, [rotVec(rule.axis).x, rotVec(rule.axis).y, rotVec(rule.axis).z]);
-    parts.push({ name: cp.name, material: mat, wheel: rule.wheel ?? null, contact: rule.contact ?? true, mass, massFrom, volume: mp.volume, closed: mp.closed, mesh });
+    const servoName = Object.entries(d.servos ?? {}).find(([, sm]) => sm.parts.some((g) => globMatch(g, cp.name)))?.[0] ?? null;
+    const carried = !d.turret || (d.turret.carries ?? ["*"]).some((g) => globMatch(g, cp.name));
+    if (servoName && rule.wheel) warnings.push(`${cp.name}: spins with "${rule.wheel}" and is moved by servo "${servoName}": a moving wheel is not supported, the servo leaves it`);
+    parts.push({ name: cp.name, material: mat, wheel: rule.wheel ?? null, contact: rule.contact ?? true, servo: rule.wheel ? null : servoName, carried, mass, massFrom, volume: mp.volume, closed: mp.closed, mesh });
+  }
+  for (const [name, sm] of Object.entries(d.servos ?? {})) if (!parts.some((p) => p.servo === name)) warnings.push(`servo "${name}": no CAD part matches ${sm.parts.join(", ")}`);
+  for (const p of parts) {
+    if (p.wheel && !p.carried) warnings.push(`${p.name}: a wheel the turret does not carry: it is treated as turning with the turret`);
+    if (p.servo && !p.carried) warnings.push(`${p.name}: moved by servo "${p.servo}" but not carried by the turret: it is treated as turning with the turret`);
+    if (p.wheel || p.servo) p.carried = true;
   }
   if (unmatched.length) warnings.push(`no part rule matches ${unmatched.length} part(s), left out: ${unmatched.slice(0, 8).join(", ")}${unmatched.length > 8 ? ", ..." : ""} (add a rule, e.g. match: "*")`);
 
   // ---- static contact mesh
-  const staticParts = parts.filter((p) => !p.wheel && p.contact);
+  const staticParts = parts.filter((p) => !p.wheel && p.contact && !p.servo && p.carried);
   const staticMaterials: Material[] = [];
   const matIndex = (mm: Material) => {
     let i = staticMaterials.indexOf(mm);
@@ -165,14 +209,21 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
   };
   const staticMesh = buildTriMesh(staticParts.map((p) => ({ positions: p.mesh.positions, indices: p.mesh.indices, material: matIndex(p.material) })), 0.015);
 
-  // ---- feed (launcher frame mm -> robot)
+  // ---- feed (launcher frame mm -> robot), per element
   const feedSpec = { atMm: d.feed?.atMm ?? generatedFeed?.atMm, velocityMs: d.feed?.velocityMs ?? generatedFeed?.velocityMs };
   if (!feedSpec.atMm || !feedSpec.velocityMs) throw new Error(`${d.name}: feed.atMm and feed.velocityMs are required`);
-  const fa = feedSpec.atMm.map((v) => v / 1000);
-  const feedPos: V3 = { x: toRobot[0]! * fa[0]! + toRobot[4]! * fa[1]! + toRobot[12]!, y: toRobot[1]! * fa[0]! + toRobot[5]! * fa[1]! + toRobot[13]!, z: fa[2]! + toRobot[14]! };
-  const fv = feedSpec.velocityMs;
-  const faS = feedSpec.atMm;
-  const feedVel: V3 = { x: c * fv[0] - s * fv[1], y: s * fv[0] + c * fv[1], z: fv[2] };
+  const lpos = (mm: [number, number, number]): V3 => {
+    const a = mm.map((v) => v / 1000);
+    return { x: toRobot[0]! * a[0]! + toRobot[4]! * a[1]! + toRobot[12]!, y: toRobot[1]! * a[0]! + toRobot[5]! * a[1]! + toRobot[13]!, z: a[2]! + toRobot[14]! };
+  };
+  const lvec = (v: [number, number, number]): V3 => ({ x: c * v[0] - s * v[1], y: s * v[0] + c * v[1], z: v[2] });
+  const feeds: LauncherModel["feeds"] = {};
+  for (const e of d.elements) {
+    const by = d.feed?.byElement?.[e];
+    feeds[e] = { pos: lpos(by?.atMm ?? feedSpec.atMm), vel: lvec(by?.velocityMs ?? feedSpec.velocityMs) };
+  }
+  const feedPos = feeds[d.elements[0]!]!.pos;
+  const feedVel = feeds[d.elements[0]!]!.vel;
 
   // ---- wheels
   const wheels: ModelWheel[] = [];
@@ -215,12 +266,58 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
     wheels.push({ name, cylinders: fits, axis: { x: axis[0], y: axis[1], z: axis[2] }, center, inertia, motor, ratio: g.ratio ?? 1, sign, pidf: g.pidf });
   }
 
-  return { loaded, design: d, parts, staticMesh, staticMaterials, wheels, feed: { pos: feedPos, vel: feedVel }, toRobot, warnings, unmatched };
+  // ---- servos (launcher frame -> robot frame)
+  const servos: ModelServo[] = Object.entries(d.servos ?? {}).map(([name, sm]) => {
+    const unitV = (v: [number, number, number]) => {
+      const r = lvec(v);
+      const l = Math.hypot(r.x, r.y, r.z);
+      return { x: r.x / l, y: r.y / l, z: r.z / l };
+    };
+    const motion: ModelServo["motion"] = sm.rotate
+      ? { kind: "rotate", axis: unitV(sm.rotate.axis), pivot: lpos(sm.rotate.pivotMm), ratio: sm.ratio ?? 1 }
+      : { kind: "translate", dir: unitV(sm.translate!.direction), mPerServoDeg: sm.translate!.mmPerServoDeg / 1000 };
+    return {
+      name,
+      spec: servoSpec(sm.servo),
+      parts: parts.filter((p) => p.servo === name && p.contact).map((p) => ({ mesh: p.mesh, material: p.material })),
+      motion,
+      cadPosition: sm.cadPosition,
+      positions: sm.positions,
+    };
+  });
+  for (const sv of servos) for (const e of d.elements) if (sv.positions[e] === undefined) warnings.push(`servo "${sv.name}": no position for ${e}; it stays where the CAD drew it`);
+
+  // ---- turret
+  let turret: ModelTurret | null = null;
+  if (d.turret) {
+    const t = d.turret;
+    const pv = lpos([t.pivotMm[0], t.pivotMm[1], 0]);
+    turret = {
+      spec: servoSpec(t.servo),
+      ratio: t.ratio ?? 1,
+      centerPosition: t.centerPosition ?? 0.5,
+      limitsDeg: turretLimits(t),
+      pivot: { x: pv.x, y: pv.y },
+      feedTurns: t.feedTurns ?? true,
+      backlashDeg: t.backlashDeg ?? 0.3,
+      fixedParts: parts.filter((p) => !p.carried && p.contact).map((p) => ({ mesh: p.mesh, material: p.material })),
+    };
+  }
+
+  return { loaded, design: d, parts, staticMesh, staticMaterials, wheels, feed: { pos: feedPos, vel: feedVel }, feeds, servos, turret, toRobot, warnings, unmatched };
 }
 
 function norm(a: [number, number, number]): [number, number, number] {
   const l = Math.hypot(a[0], a[1], a[2]);
   return [a[0] / l, a[1] / l, a[2] / l];
+}
+
+function switchTimeText(mdl: LauncherModel, sv: ModelServo): string {
+  const es = mdl.design.elements;
+  if (es.length < 2) return "-";
+  const a = sv.positions[es[0]!] ?? sv.cadPosition;
+  const b = sv.positions[es[1]!] ?? sv.cadPosition;
+  return `${(((Math.abs(b - a) * sv.spec.rangeDeg) / 60) * sv.spec.secPer60).toFixed(2)} s between ${es[0]} and ${es[1]}`;
 }
 
 /** Wheel surface speed (m/s) of a group at a motor speed in ticks/s. */
@@ -244,7 +341,16 @@ export function describeModel(mdl: LauncherModel): string {
     for (const c of w.cylinders) L.push(`    ${w.name}/${c.part}: dia ${(c.radius * 2000).toFixed(1)} mm, width ${(c.width * 1000).toFixed(1)} mm, ${c.material.name}`);
     L.push(`    ${w.name}: inertia ${(w.inertia * 1e6).toFixed(0)} kg mm^2 at the wheel (+ motor rotor ${((w.motor.reflectedInertia / (w.ratio * w.ratio)) * 1e6).toFixed(0)}), ${w.motor.name}, ratio ${w.ratio}, axis (${[w.axis.x, w.axis.y, w.axis.z].map((v) => v.toFixed(2)).join(", ")}), direction ${w.sign > 0 ? "+" : "-"}`);
   }
-  L.push(`  feed: ball at (${[mdl.feed.pos.x, mdl.feed.pos.y, mdl.feed.pos.z].map((v) => (v / IN).toFixed(2)).join(", ")}) in (robot frame), ${Math.hypot(mdl.feed.vel.x, mdl.feed.vel.y, mdl.feed.vel.z).toFixed(2)} m/s`);
+  for (const [e, f] of Object.entries(mdl.feeds)) L.push(`  feed (${e}): ball at (${[f.pos.x, f.pos.y, f.pos.z].map((v) => (v / IN).toFixed(2)).join(", ")}) in (robot frame), ${Math.hypot(f.vel.x, f.vel.y, f.vel.z).toFixed(2)} m/s`);
+  for (const sv of mdl.servos) {
+    const pos = Object.entries(sv.positions).map(([e, v]) => `${e} ${v}`).join(", ");
+    const what = sv.motion.kind === "rotate" ? `turns ${sv.parts.length} part(s), ${sv.motion.ratio} deg per servo deg` : `slides ${sv.parts.length} part(s), ${(sv.motion.mPerServoDeg * 1000).toFixed(3)} mm per servo deg`;
+    L.push(`  servo ${sv.name}: ${sv.spec.name}, ${what}; positions ${pos} (CAD at ${sv.cadPosition}); switch ${switchTimeText(mdl, sv)}`);
+  }
+  if (mdl.turret) {
+    const t = mdl.turret;
+    L.push(`  turret: ${t.spec.name} x ${t.ratio}, ${t.limitsDeg[0].toFixed(0)} to ${t.limitsDeg[1].toFixed(0)} deg, axis at (${(t.pivot.x / IN).toFixed(2)}, ${(t.pivot.y / IN).toFixed(2)}) in, feed ${t.feedTurns ? "turns with it" : "fixed"}, backlash ${t.backlashDeg} deg; ${(((t.spec.secPer60 / 60) * 90) / t.ratio).toFixed(2)} s per 90 deg; ${t.fixedParts.length} part(s) stay with the robot`);
+  }
   L.push(`  static mesh: ${mdl.staticMesh.count} triangles`);
   for (const w of mdl.warnings) L.push(`  warning: ${w}`);
   return L.join("\n");
