@@ -2024,6 +2024,8 @@ export class UnitEmitter {
     if (s === "$arg0") return args[0]?.type ?? T.unknown;
     if (s === "$numeric01") return args.length >= 2 ? promote(args[0]!.type, args[1]!.type) : T.unknown;
     if (s === "$round0") return prim(args[0]?.type ?? T.unknown) === "float" ? T.int : T.long;
+    // toArray(T[] a) returns T[]; toArray() returns Object[]
+    if (s === "$toArray") return args[0]?.type ?? parseApiType("Object[]", recvArgs, n);
     if (s === "$listRemove") return args[0] && isIntegral(args[0].type) ? (recvArgs[0] ?? T.unknown) : T.boolean;
     return parseApiType(s, recvArgs, n);
   }

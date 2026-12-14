@@ -54,6 +54,12 @@ public class Library extends LinearOpMode {
         }
     }
 
+    static double sum(Double[] xs) {
+        double s = 0;
+        for (Double x : xs) s += x;
+        return s;
+    }
+
     static int count(Object... xs) {
         return xs.length;
     }
@@ -135,6 +141,10 @@ public class Library extends LinearOpMode {
         Function<String, Integer> len = String::length;
         for (String s : names) lens.add(len.apply(s));
         System.out.println(lens);
+        // toArray(T[]) has the array's type (Pedro's ForesightTuner passes it to linearFit(Double[], ...))
+        List<Double> ds = new ArrayList<>(Arrays.asList(1.5, 2.5));
+        Double[] arr = ds.toArray(new Double[0]);
+        System.out.println(sum(ds.toArray(new Double[0])) + " " + arr.length + " " + ds.toArray().length);
     }
 }
 
@@ -151,4 +161,5 @@ true false true
 false 1.5 2.0
 p3(3.0) 6.0 origin(0.0) 12.0 3.0
 [2, 1, 3]
+4.0 2 2
 */

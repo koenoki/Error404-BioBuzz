@@ -10,6 +10,7 @@
  *   bun sim sysid run|fit|overlay ...    system identification (doc/simulation/CALIBRATION.md)
  *   bun sim shots fit <shots.yaml>       launcher calibration from measured shots
  *   bun sim shots rate <OpMode> --rate R launcher calibration from a reported hit rate
+ *   bun sim pedro-tune [--robot R]       the team's Pedro ForesightTuner on a simulated robot
  *   bun sim robot-from-photos <spec.yaml> [--out dir]
  *                                        robot shape (collider, footprint, mesh) from photos + measurements
  *
@@ -245,6 +246,8 @@ async function main(): Promise<void> {
       return (await import("./cli/launcher.ts")).cmdLauncher(rest);
     case "hive-check":
       return (await import("./cli/hive-check.ts")).cmdHiveCheck(rest);
+    case "pedro-tune":
+      return (await import("./cli/pedro-tune.ts")).cmdPedroTune(rest);
     case "starts":
       for (const [k, v] of Object.entries(loadStarts())) console.log(`${k.padEnd(12)} ${v.description ?? ""}`);
       return;

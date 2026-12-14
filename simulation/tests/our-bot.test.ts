@@ -181,3 +181,28 @@ describe("BallCounter (TeamCode) in a match", () => {
     expect(r.result.foulPoints).toBe(FOULS.major);
   }, 60_000);
 });
+
+describe("Pedro Pathing on our-bot", () => {
+  test("SimHiveGardenOurBotPedroAuto tips, parks and leaves from red-hive", async () => {
+    const op = await compileOpMode("org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenOurBotPedroAuto");
+    const r = await runMatch(op, ourBot, defaultScenario(resolveStart("red-hive"), 1), { record: false });
+    expect(r.result.crashed).toBeNull();
+    expect(r.result.tips).toBeGreaterThan(0);
+    expect(r.result.park).toBe(true);
+    expect(r.result.leave).toBe(true);
+    // pedro/Constants.java: parks at (-60, 36) after resetting x on the alliance wall
+    expect(Math.abs(r.result.final.xIn + 60)).toBeLessThan(1.5);
+    expect(Math.abs(r.result.final.yIn - 36)).toBeLessThan(1.5);
+  }, 120_000);
+
+  test("bun sim pedro-tune runs the team's ForesightTuner and reproduces pedro/Constants.java", async () => {
+    const { runForesightTuner } = await import("../src/cli/pedro-tune.ts");
+    const { log, crashed } = await runForesightTuner(join(import.meta.dir, "../configs/robots/our-bot.yaml"));
+    expect(crashed).toBeNull();
+    const result = (name: string) => Number(log.find((l) => l.startsWith(`RESULT ${name} = `))!.split(" = ")[1]);
+    // the values Constants.java carries (rounded); a drivetrain model change shows up here
+    expect(result("maxAchievableForwardVelocity")).toBeCloseTo(66.0, 0);
+    expect(result("naturalForwardDeceleration")).toBeCloseTo(19.2, 0);
+    expect(result("heading kP")).toBeCloseTo(3.9, 0);
+  }, 300_000);
+});
