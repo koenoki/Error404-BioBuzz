@@ -23,7 +23,7 @@ import { anyTagInView, cameraPose, detectTags, type CameraNoise, type LineBlocke
 import { FaithfulCamera } from "../vision/faithful.ts";
 import { encodeGrayPng } from "../vision/png.ts";
 import { Rng } from "./rng.ts";
-import type { Scenario } from "./scenario.ts";
+import type { Scenario, StartPose } from "./scenario.ts";
 import type { Replay, ReplayEvent, SceneObject, ShotRecord, Track } from "../replay/format.ts";
 import { REPLAY_VERSION } from "../replay/format.ts";
 
@@ -131,6 +131,60 @@ export interface MatchResult {
 }
 
 const AUTO_S = ROBOT_RULES.autoSeconds;
+
+/**
+ * Start pose (m, rad) including placement error. `xIn: "wall"` places the robot flush against
+ * its alliance wall, `yIn: "wall"` against the end wall behind its own HIVE's raised cell, at its
+ * final heading (heading error included), as the drive team pushes it against the wall (G304.C):
+ * the part of the placement error normal to that wall does not apply. Shared with the launcher
+ * simulator, which places its robot the same way.
+ */
+export function placeStart(s: StartPose, e: { xIn: number; yIn: number; headingDeg: number }, r: RobotConfig, hiveUp: Record<Alliance, CellSide>, open = false): { x: number; y: number; h: number } {
+  if (open) {
+    // open floor: the given pose, or the origin facing +x
+    const h = typeof s.heading === "number" ? s.heading : 0;
+    const num = (v: number | "wall") => (v === "wall" ? 0 : v);
+    return { x: m(num(s.xIn) + e.xIn), y: m(num(s.yIn) + e.yIn), h: ((h + e.headingDeg) * Math.PI) / 180 };
+  }
+  if (s.xIn === "wall" && s.yIn === "wall") throw new Error("a start can be flush against one wall only: give a number for x or y");
+  // "wall" in y: the end wall behind our own HIVE's raised cell (audience end = -y)
+  const ySign = hiveUp[s.alliance] === "audience" ? -1 : 1;
+  const xSign = s.alliance === "red" ? -1 : 1;
+  // centre offset that puts the footprint flush against a wall, at heading h
+  const flush = (h: number, axis: "x" | "y", sign: number) => {
+    const fp = robotFootprint(r, 0, 0, h);
+    const v = fp.map((q) => q[axis]);
+    return sign < 0 ? -FIELD.halfIn - Math.min(...v) : FIELD.halfIn - Math.max(...v);
+  };
+  const headingAt = (x: number, y: number) => {
+    if (typeof s.heading === "number") return (s.heading * Math.PI) / 180;
+    const target = s.heading.startsWith("aim:") ? (s.heading.slice(4) as Alliance) : s.alliance;
+    const f = cellFrame(target, hiveUp[target], restTilt(hiveUp[target]));
+    return Math.atan2(f.openingCenter.y - m(y), f.openingCenter.x - m(x));
+  };
+  const wallAxis = s.xIn === "wall" ? "x" : s.yIn === "wall" ? "y" : null;
+  let x = s.xIn === "wall" ? xSign * (FIELD.halfIn - r.lengthIn / 2) : s.xIn + e.xIn;
+  let y = s.yIn === "wall" ? ySign * (FIELD.halfIn - r.lengthIn / 2) : s.yIn + e.yIn;
+  let h: number;
+  if (wallAxis) {
+    // heading and wall position depend on each other: iterate to a fixed point. The placement
+    // error along the wall normal does not apply: the drive team pushes the robot flush (G304.C).
+    const place = (hh: number) => {
+      if (wallAxis === "x") x = flush(hh, "x", xSign);
+      else y = flush(hh, "y", ySign);
+    };
+    h = headingAt(x, y);
+    for (let i = 0; i < 6; i++) {
+      place(h);
+      h = headingAt(x, y);
+    }
+    h += (e.headingDeg * Math.PI) / 180;
+    place(h);
+  } else {
+    h = headingAt(x, y) + (e.headingDeg * Math.PI) / 180;
+  }
+  return { x: m(x), y: m(y), h };
+}
 
 /** The robot's outline on the floor (inches) at (x, y) heading h: its shape's, or the box's. */
 export function robotFootprint(r: RobotConfig, x: number, y: number, h: number): { x: number; y: number }[] {
@@ -377,55 +431,7 @@ export class Simulation implements Host {
    */
   startPose(): { x: number; y: number; h: number } {
     if (this.startPoseCache) return this.startPoseCache;
-    const s = this.scenario.start;
-    const e = this.scenario.startError;
-    if (this.open) {
-      // open floor: the given pose, or the origin facing +x
-      const h = typeof s.heading === "number" ? s.heading : 0;
-      const num = (v: number | "wall") => (v === "wall" ? 0 : v);
-      this.startPoseCache = { x: m(num(s.xIn) + e.xIn), y: m(num(s.yIn) + e.yIn), h: ((h + e.headingDeg) * Math.PI) / 180 };
-      return this.startPoseCache;
-    }
-    if (s.xIn === "wall" && s.yIn === "wall") throw new Error("a start can be flush against one wall only: give a number for x or y");
-    const r = this.robot;
-    // "wall" in y: the end wall behind our own HIVE's raised cell (audience end = -y)
-    const ySign = this.hives[this.alliance].upCell === "audience" ? -1 : 1;
-    const xSign = this.alliance === "red" ? -1 : 1;
-    // centre offset that puts the footprint flush against a wall, at heading h
-    const flush = (h: number, axis: "x" | "y", sign: number) => {
-      const fp = robotFootprint(r, 0, 0, h);
-      const v = fp.map((q) => q[axis]);
-      return sign < 0 ? -FIELD.halfIn - Math.min(...v) : FIELD.halfIn - Math.max(...v);
-    };
-    const headingAt = (x: number, y: number) => {
-      if (typeof s.heading === "number") return (s.heading * Math.PI) / 180;
-      const target = s.heading.startsWith("aim:") ? (s.heading.slice(4) as Alliance) : this.alliance;
-      const up = this.hives[target];
-      const f = cellFrame(target, up.upCell, up.tilt);
-      return Math.atan2(f.openingCenter.y - m(y), f.openingCenter.x - m(x));
-    };
-    const wallAxis = s.xIn === "wall" ? "x" : s.yIn === "wall" ? "y" : null;
-    let x = s.xIn === "wall" ? xSign * (FIELD.halfIn - r.lengthIn / 2) : s.xIn + e.xIn;
-    let y = s.yIn === "wall" ? ySign * (FIELD.halfIn - r.lengthIn / 2) : s.yIn + e.yIn;
-    let h: number;
-    if (wallAxis) {
-      // heading and wall position depend on each other: iterate to a fixed point. The placement
-      // error along the wall normal does not apply: the drive team pushes the robot flush (G304.C).
-      const place = (hh: number) => {
-        if (wallAxis === "x") x = flush(hh, "x", xSign);
-        else y = flush(hh, "y", ySign);
-      };
-      h = headingAt(x, y);
-      for (let i = 0; i < 6; i++) {
-        place(h);
-        h = headingAt(x, y);
-      }
-      h += (e.headingDeg * Math.PI) / 180;
-      place(h);
-    } else {
-      h = headingAt(x, y) + (e.headingDeg * Math.PI) / 180;
-    }
-    this.startPoseCache = { x: m(x), y: m(y), h };
+    this.startPoseCache = placeStart(this.scenario.start, this.scenario.startError, this.robot, { red: this.hives.red.upCell, blue: this.hives.blue.upCell }, this.open);
     return this.startPoseCache;
   }
   private startPoseCache: { x: number; y: number; h: number } | null = null;

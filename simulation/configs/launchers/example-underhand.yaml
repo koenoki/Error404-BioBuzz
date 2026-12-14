@@ -1,0 +1,51 @@
+# EXAMPLE launcher design: a generated stand-in for ERROR404's underhand POLLEN shooter, until the
+# Onshape CAD arrives. Copy this file, point cad.file at the Onshape export (.glb), and write one
+# part rule per part (see doc/simulation/LAUNCHER-SIM.md).
+#
+# Every number marked (estimate) is a placeholder until measured.
+name: example-underhand
+description: generated underhand shooter (wheel above a curved ramp), sized for POLLEN — example, not the real robot
+robot: our-bot
+elements: [pollen]
+
+cad:
+  # Real CAD: file: pollen-shooter.glb   (Onshape > Export > GLTF, single file; metres)
+  #           forward: +x   up: +z       (which CAD axes are the robot's forward and up)
+  #           origin: [0, 0, 0]          (CAD point placed at `mount`, CAD units)
+  generate:
+    type: underhand
+    wheelDiaMm: 96            # goBILDA 96 mm wheel
+    wheelWidthMm: 38
+    gapMm: 60                 # (estimate) POLLEN is 71 mm: 11 mm squeeze
+    exitAngleDeg: 70          # (estimate) the ramp's end; balls leave at about 67 deg
+    ball: pollen
+
+# Launcher origin (the wheel centre for generated geometry) on the robot: inches from the centre
+# of the footprint on the floor (+x forward, +y left, +z up).
+mount: { xIn: 5.0, yIn: -7.0, zIn: 6.5, yawDeg: 0 }    # (estimate) balls leave at about 9.5 in
+
+parts:
+  - match: Flywheel
+    material: TPU95A
+    print: { infill: 0.4 }      # (estimate) a printed TPU wheel; better: massG (weigh it)
+    wheel: main
+  - match: "*"
+    material: PETG
+    print: { infill: 0.25 }
+
+wheels:
+  main:
+    motor: goBILDA 5203 6000rpm
+    ratio: 1
+    extraInertia: 0.0001        # (estimate) hub and shaft, not in the generated CAD
+
+feed:
+  intervalS: 0.28
+  # atMm / velocityMs: generated geometry suggests the feed (ball resting on the lead-in, rolling in)
+
+variation:
+  feedPositionMm: 1.5
+  squishPct: 10
+  frictionPct: 8
+  robotPositionIn: 0.5
+  robotHeadingDeg: 0.75

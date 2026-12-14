@@ -1,0 +1,34 @@
+# EXAMPLE launcher design: a generated classic hooded shooter (wheel below a curved hood) for
+# POLLEN, to compare against the underhand layout. Not a real robot. See example-underhand.yaml.
+name: example-hood
+description: generated hooded shooter (ball pushed up into the back of the wheel, out over it) — example
+robot: our-bot
+elements: [pollen]
+
+cad:
+  generate:
+    type: hood
+    wheelDiaMm: 96
+    wheelWidthMm: 38
+    gapMm: 60
+    exitAngleDeg: 70          # (estimate) steeper than a typical hood: from red-hive the ball must drop into the CELL
+    ball: pollen
+
+mount: { xIn: 4.0, yIn: 0, zIn: 9.0, yawDeg: 0 }
+
+parts:
+  - match: Flywheel
+    material: Compliant45A
+    massG: 120                  # (estimate) give the weighed wheel
+    wheel: main
+  - match: "*"
+    material: PETG
+    print: { infill: 0.25 }
+
+wheels:
+  main:
+    motor: goBILDA 5203 6000rpm
+    ratio: 1
+
+feed:
+  intervalS: 0.3

@@ -1,9 +1,12 @@
 /**
- * Local replay viewer server. Serves the viewer page (bundled by Bun from viewer/index.html) and
- * the replay files in runs/.
+ * Local viewer server: the home page listing the simulations (viewer/sims/registry.ts) and each
+ * simulation's pages and API. Pages are bundled by Bun from their .html files.
  *
- *   GET /                      viewer (?replay=<name> opens one)
+ *   GET /                      home: the simulations (?replay=<name> forwards to /match)
+ *   GET /api/sims              the simulation registry
+ *   GET /match                 FTC match replay viewer (?replay=<name> opens one)
  *   GET /dashboard             optimization dashboard
+ *   GET /launcher              launcher design simulator (API: viewer/sims/launcher-api.ts)
  *   GET /api/replays           [{ name, size, mtime, meta, result }] newest first
  *   GET /api/replays/:name     the replay JSON (gzip-encoded on the wire)
  *   GET /api/sets              scenario sets
@@ -14,8 +17,12 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import home from "./home.html";
 import index from "./index.html";
 import dashboard from "./dashboard.html";
+import launcher from "./launcher.html";
+import { SIMULATIONS } from "./sims/registry.ts";
+import { launcherRoutes } from "./sims/launcher-api.ts";
 import { ResultsDb } from "../src/batch/db.ts";
 import { loadScenarioSet } from "../src/batch/scenarios.ts";
 import { currentRobotKey, leaderboard } from "../src/cli/batch.ts";
@@ -107,8 +114,13 @@ export function startViewer(opts: ViewerOptions) {
     hostname: opts.hostname,
     development: false,
     routes: {
-      "/": index,
+      // old links (/?replay=...) are forwarded to /match by the home page
+      "/": home,
+      "/match": index,
       "/dashboard": dashboard,
+      "/launcher": launcher,
+      "/api/sims": () => Response.json(SIMULATIONS),
+      ...launcherRoutes(opts.runsDir),
       "/api/tags": () => Response.json(tagImagesJson()),
       "/api/sets": () =>
         Response.json(
