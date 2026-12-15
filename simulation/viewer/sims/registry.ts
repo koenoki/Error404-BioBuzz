@@ -23,9 +23,10 @@ export const SIMULATIONS: SimEntry[] = [
   {
     id: "match",
     title: "FTC match (autonomous)",
-    summary: "Runs the team's Java autonomous OpModes on the BIOBUZZ field: drivetrain, intake, launchers, camera, HIVE tips and scoring. Replays and the optimization dashboard.",
+    summary: "Runs the team's Java autonomous OpModes on the BIOBUZZ field: drivetrain, intake, launchers, camera, HIVE tips and scoring. Autos: each auto's code versions and how each scores; Match: watch one run.",
     pages: [
-      { label: "Replays", href: "/match" },
+      { label: "Autos", href: "/autos" },
+      { label: "Match", href: "/match" },
       { label: "Optimization", href: "/dashboard" },
     ],
     cli: "bun sim run <OpMode> · bun sim batch <variant>",

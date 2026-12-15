@@ -8,7 +8,7 @@ import { ResultsDb } from "./db.ts";
 import type { CompiledOpMode, MatchRun } from "../sim/run.ts";
 import type { RobotConfig } from "../robot/config.ts";
 import type { Scenario } from "../sim/scenario.ts";
-import { robotConfigHash, simVersion } from "../sim/version.ts";
+import { robotConfigHash, simVersion } from "../history/version.ts";
 
 export interface RecordedRun {
   op: CompiledOpMode;

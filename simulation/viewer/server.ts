@@ -4,6 +4,7 @@
  *
  *   GET /                      home: the simulations (?replay=<name> forwards to /match)
  *   GET /api/sims              the simulation registry
+ *   GET /autos                 FTC match: each auto's code versions and their scores (API: viewer/sims/autos-api.ts)
  *   GET /match                 FTC match replay viewer (?replay=<name> opens one)
  *   GET /dashboard             optimization dashboard
  *   GET /launcher              launcher design simulator (API: viewer/sims/launcher-api.ts)
@@ -21,11 +22,13 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import home from "./home.html";
 import index from "./index.html";
+import autos from "./autos.html";
 import dashboard from "./dashboard.html";
 import launcher from "./launcher.html";
 import { SIMULATIONS } from "./sims/registry.ts";
 import { launcherRoutes } from "./sims/launcher-api.ts";
 import { matchRoutes } from "./sims/match-api.ts";
+import { autosRoutes } from "./sims/autos-api.ts";
 import { ResultsDb } from "../src/batch/db.ts";
 import { loadScenarioSet } from "../src/batch/scenarios.ts";
 import { currentRobotKey, leaderboard } from "../src/cli/batch.ts";
@@ -120,11 +123,13 @@ export function startViewer(opts: ViewerOptions) {
       // old links (/?replay=...) are forwarded to /match by the home page
       "/": home,
       "/match": index,
+      "/autos": autos,
       "/dashboard": dashboard,
       "/launcher": launcher,
       "/api/sims": () => Response.json(SIMULATIONS),
       ...launcherRoutes(opts.runsDir),
       ...matchRoutes(opts.runsDir),
+      ...autosRoutes(opts.runsDir),
       "/api/tags": () => Response.json(tagImagesJson()),
       "/api/sets": () =>
         Response.json(

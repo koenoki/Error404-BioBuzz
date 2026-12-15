@@ -1,10 +1,10 @@
-/** Run versioning: code versions, stored sources, and the run history (src/sim/version.ts, src/batch/history.ts). */
+/** Run versioning: code versions, stored sources, and the run history (src/history/version.ts, src/batch/history.ts). */
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileOpMode, runMatch } from "../src/sim/run.ts";
-import { codeVersion, storedFiles, storedSource, storeSource } from "../src/sim/version.ts";
+import { codeVersion, storedFiles, storedSource, storeSource } from "../src/history/version.ts";
 import { recordRun } from "../src/batch/history.ts";
 import { ResultsDb } from "../src/batch/db.ts";
 import { loadRobotConfig } from "../src/robot/config.ts";

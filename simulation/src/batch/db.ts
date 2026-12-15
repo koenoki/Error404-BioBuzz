@@ -2,7 +2,7 @@
  * Results database (R-O4): variants (with their Java source and diff from the base), batches
  * (a variant on a scenario set), runs (per-scenario metrics and replay path), notes (what was
  * learned), and match_runs (single runs: `bun sim run` and the match viewer's Simulate). Batches
- * and match runs carry the code version they ran (src/sim/version.ts). SQLite in
+ * and match runs carry the code version they ran (src/history/version.ts). SQLite in
  * runs/results.sqlite.
  */
 import { Database } from "bun:sqlite";

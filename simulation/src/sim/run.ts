@@ -14,7 +14,7 @@ import type { Scenario } from "./scenario.ts";
 import type { Replay } from "../replay/format.ts";
 import { isSimSignal } from "../translator/runtime.ts";
 import { installPedro, pedroRoots } from "../libs/pedro.ts";
-import { codeVersion, robotConfigHash, simVersion, storeSource, type CodeVersion } from "./version.ts";
+import { codeVersion, robotConfigHash, simVersion, storeSource, type CodeVersion } from "../history/version.ts";
 
 export const SIM_ROOT = resolve(import.meta.dir, "../..");
 export const REPO_ROOT = resolve(SIM_ROOT, "..");
@@ -27,7 +27,7 @@ export interface CompiledOpMode {
   /** OpMode metadata from annotations. */
   meta: { kind: "autonomous" | "teleop" | "none"; name: string; group: string; disabled: boolean };
   ctor: new () => OpMode;
-  /** The Java it was translated from (src/sim/version.ts); a copy is kept in runs/sources/. */
+  /** The Java it was translated from (src/history/version.ts); a copy is kept in runs/sources/. */
   version: CodeVersion;
 }
 
