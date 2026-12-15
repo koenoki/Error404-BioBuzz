@@ -115,7 +115,7 @@ export interface TurretSpec {
 export interface LauncherDesign {
   name: string;
   description?: string;
-  /** Robot config (configs/robots) used to place the robot on the field. Default our-bot. */
+  /** Robot config (configs/robots) used to place the robot on the field. Default two-shooter-bot. */
   robot?: string;
   /** Elements this launcher fires. */
   elements: BallKind[];

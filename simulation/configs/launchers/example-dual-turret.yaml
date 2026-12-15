@@ -11,7 +11,7 @@
 #   bun sim launcher angles example-dual-turret --distance 60 --bearings -60:60:30
 name: example-dual-turret
 description: generated hood for POLLEN and NECTAR (servo-set back wall) on a turret — example
-robot: our-bot
+robot: two-shooter-bot
 elements: [pollen, nectar]
 
 cad:

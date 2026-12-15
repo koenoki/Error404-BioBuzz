@@ -107,9 +107,9 @@ Launchers carry `spin.backspinRatio` in the robot config; backspin also lifts th
 |---|---|
 | `starter-bot` | goBILDA's FTC StarterBot with Mecanum Wheels (BIOBUZZ), 17.8 x 17.8 x 12.2 in, with the team's hardware map: POLLEN and NECTAR launcher, dual intake, 4 elements |
 | `starter-bot-vision` | the starter bot plus a goBILDA Pinpoint, for the vision autonomous |
-| `our-bot` | ERROR404's robot (with a goBILDA Pinpoint for Pedro Pathing): an 18 in cube, intake at the back, two underhand shooters in the front corners (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, 4 each, 0.5 s from intake to slope) |
+| `two-shooter-bot` | ERROR404's robot (with a goBILDA Pinpoint for Pedro Pathing): an 18 in cube, intake at the back, two underhand shooters in the front corners (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, 4 each, 0.5 s from intake to slope) |
 
-`our-bot` can physically hold 8, so its code has to stop at 4. Each slope has a REV 2m Distance
+`two-shooter-bot` can physically hold 8, so its code has to stop at 4. Each slope has a REV 2m Distance
 Sensor looking down it (`queueSensors`: `pollen_count`, `nectar_count`); every ball waiting on a
 slope shortens the reading by one diameter. `TeamCode/.../mechanisms/BallCounter.java` turns the
 readings into counts; the intake runs only while `roomForMore()`. A ball on its way down the
@@ -125,13 +125,13 @@ pinned by SHA-256) into `libs/pedro/`, then translates them with the OpMode. A P
 the robot config (`tests/fixtures/robots/pinpoint-bot.yaml` shows one); `tests/java/pedro/PedroProbe.java`
 is a minimal example. Without network on the first run, OpModes that import Pedro do not translate.
 
-`our-bot` has a Pinpoint (`pinpoint`, control hub I2C 1; pod offsets are estimates), and
+`two-shooter-bot` has a Pinpoint (`pinpoint`, control hub I2C 1; pod offsets are estimates), and
 `TeamCode/.../pedro/Constants.java` builds its Follower (Pinpoint, mecanum, Foresight).
-`SimHiveGardenOurBotPedroAuto` is `SimHiveGardenOurBotAuto` on Pedro paths; it bumps the audience
+`SimHiveGardenTwoShooterBotPedroAuto` is `SimHiveGardenTwoShooterBotAuto` on Pedro paths; it bumps the audience
 wall before its second volley and the alliance wall before parking to reset y and x, since a start
 heading 3 deg off drifts 5 in sideways over 100 in.
 
-`bun sim pedro-tune [--robot our-bot]` runs the team's ForesightTuner
+`bun sim pedro-tune [--robot two-shooter-bot]` runs the team's ForesightTuner
 (`TeamCode/.../pedro/procedures/ForesightTuner.java`, every step back to back) on the simulated robot
 in an open field and prints the ForesightConfig to paste into `Constants.java`. The tuner needs
 Pedro's `tuning` library, which the simulator does not fetch; `src/libs/pedro-tuning/` stands in
@@ -228,8 +228,8 @@ bun sim sysid fit runs/sysid/<log>.csv --robot starter-bot     # fit the model t
 bun sim sysid overlay runs/sysid/<log>.csv --robot starter-bot.fitted   # sim vs real, test by test
 bun sim shots fit shots.yaml --robot starter-bot               # launcher efficiency and spread
 bun sim shots rate AutonomousUseThisCode --rate 0.7            # ... or from a reported hit rate
-bun sim shots rate AutonomousUseThisCode --robot our-bot --rate 0.7 --fit angle   # ... fitting the launch angle instead
-bun sim shots rate AutonomousUseThisCode --robot our-bot --rate 0.7 --fit angle --launcher nectar --like pollen --velocity-ratio 1250/1225
+bun sim shots rate AutonomousUseThisCode --robot two-shooter-bot --rate 0.7 --fit angle   # ... fitting the launch angle instead
+bun sim shots rate AutonomousUseThisCode --robot two-shooter-bot --rate 0.7 --fit angle --launcher nectar --like pollen --velocity-ratio 1250/1225
 bun sim sysid run                                               # the logger OpMode, in the simulator
 ```
 

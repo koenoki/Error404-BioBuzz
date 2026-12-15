@@ -36,9 +36,9 @@ import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.teamcode.mechanisms.BallCounter;
 
-@Autonomous(name = "Sim: Hive Garden (our-bot)", group = "ERROR404")
+@Autonomous(name = "Sim: Hive Garden (two-shooter-bot)", group = "ERROR404")
 //@Disabled
-public class SimHiveGardenOurBotAuto extends LinearOpMode {
+public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
 
     // Declare OpMode members.
     private DcMotor leftFrontDrive = null;
@@ -53,7 +53,7 @@ public class SimHiveGardenOurBotAuto extends LinearOpMode {
     private IMU imu = null;
     private DcMotor leftIntake = null;
     private DcMotor rightIntake = null;
-    // our-bot: counts the balls on the sorter's slopes, so the intake stops at 4 (G407)
+    // two-shooter-bot: counts the balls on the sorter's slopes, so the intake stops at 4 (G407)
     private final BallCounter balls = new BallCounter();
     private boolean intakeOn = false;
     // where the robot should be now (red field frame, inches), updated by each move
@@ -64,7 +64,7 @@ public class SimHiveGardenOurBotAuto extends LinearOpMode {
     // TUNING VARIABLES (Easily adjust times and speeds here)
     // ==========================================
     // Launcher Settings
-    public final int POLLEN_TARGET_VELOCITY = 1125;   // our-bot: steady-speed shots, best of 1100-1250 on train (1100-1150 score the same)
+    public final int POLLEN_TARGET_VELOCITY = 1125;   // two-shooter-bot: steady-speed shots, best of 1100-1250 on train (1100-1150 score the same)
     public final double VELOCITY_TOLERANCE = 0.05;   // fire within 5 % of the target (the PIDF settles a little off it)...
     public final double SETTLED_CHANGE = 0.005;      // ...once the speed changes less than 0.5 %...
     public final double RECOVER_SECONDS = 0.15;      // ...over this long
@@ -88,7 +88,7 @@ public class SimHiveGardenOurBotAuto extends LinearOpMode {
     // CELL; the blue start is the same route seen from the other side of the field. Our CELL's
     // opening faces the audience, so shots go in far more often from near the audience wall.
     // Start (team): behind our HIVE, flush against the audience wall, facing the raised CELL.
-    // our-bot is an 18 in cube: flush against the wall its centre is 9 in out. Its shooters face
+    // two-shooter-bot is an 18 in cube: flush against the wall its centre is 9 in out. Its shooters face
     // the HIVE and its intake the wall behind it, so it never turns: the GARDEN pass strafes along
     // the wall with the intake over the balls.
     public final double START_X = -12.75, START_Y = -63.0, START_HEADING_DEG = 90.0;

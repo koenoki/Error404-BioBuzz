@@ -117,7 +117,7 @@ const sdOf = (xs: number[]) => {
 };
 
 export function compare(mdl: LauncherModel, file: ObservationFile, n = 16, seed = 1): Comparison[] {
-  const robot = loadRobotConfig(join(import.meta.dir, "../../configs/robots", `${mdl.design.robot ?? "our-bot"}.yaml`));
+  const robot = loadRobotConfig(join(import.meta.dir, "../../configs/robots", `${mdl.design.robot ?? "two-shooter-bot"}.yaml`));
   return file.observations.map((o, i) => {
     const kind = kindOf(o);
     const shots = simulateFor(mdl, o, kind === "hit rate" || kind === "bounce-out" ? Math.max(n, 30) : n, seed * 1009 + i);

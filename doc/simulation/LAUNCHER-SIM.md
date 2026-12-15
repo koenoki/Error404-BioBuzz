@@ -106,7 +106,7 @@ simulator.
 ```yaml
 name: pollen-shooter
 description: ERROR404 POLLEN shooter, rev B
-robot: our-bot                  # for placing the robot on the field
+robot: two-shooter-bot                  # for placing the robot on the field
 elements: [pollen]
 cad:
   file: pollen-shooter.glb      # Onshape > Export > GLTF (single file). Metres, keeps part names.

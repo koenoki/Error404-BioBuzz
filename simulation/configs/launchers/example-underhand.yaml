@@ -5,7 +5,7 @@
 # Every number marked (estimate) is a placeholder until measured.
 name: example-underhand
 description: generated underhand shooter (wheel above a curved ramp), sized for POLLEN — example, not the real robot
-robot: our-bot
+robot: two-shooter-bot
 elements: [pollen]
 
 cad:

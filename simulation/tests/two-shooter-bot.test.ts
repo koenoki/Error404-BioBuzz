@@ -1,5 +1,5 @@
 /**
- * our-bot (configs/robots/our-bot.yaml): the sorter (0.5 s to a slope, 4 per slope), the slope
+ * two-shooter-bot (configs/robots/two-shooter-bot.yaml): the sorter (0.5 s to a slope, 4 per slope), the slope
  * distance sensors the code counts with, and G407's penalty (Competition Manual TU13: VERBAL
  * WARNING; MAJOR FOUL + YELLOW CARD per MATCH if STRATEGIC).
  */
@@ -14,7 +14,7 @@ import { setHost } from "../src/sdk/host.ts";
 import type { DistancePort, MotorPort } from "../src/sdk/ports.ts";
 import { FOULS } from "../src/field/spec.ts";
 
-const ourBot = loadRobotConfig(join(import.meta.dir, "../configs/robots/our-bot.yaml"));
+const twoShooterBot = loadRobotConfig(join(import.meta.dir, "../configs/robots/two-shooter-bot.yaml"));
 const starter = loadRobotConfig(join(import.meta.dir, "../configs/robots/starter-bot.yaml"));
 let sim: Simulation | null = null;
 afterEach(() => {
@@ -26,7 +26,7 @@ afterEach(() => {
 /** Open floor on our side, facing +X: the intake (at the back) faces -X. */
 const OPEN: StartPose = { alliance: "red", xIn: -40, yIn: -30, heading: 0 };
 
-async function make(robot = ourBot, start: StartPose = OPEN) {
+async function make(robot = twoShooterBot, start: StartPose = OPEN) {
   sim = await Simulation.create(robot, defaultScenario(start, 1), { record: false });
   setHost(sim);
   return sim;
@@ -40,19 +40,19 @@ function intake(s: Simulation, power: number) {
 
 /** Balls the code would count on a slope from its sensor, as BallCounter does. */
 function counted(s: Simulation, sensor: "pollen_count" | "nectar_count"): number {
-  const q = ourBot.queueSensors!.find((x) => x.name === sensor)!;
+  const q = twoShooterBot.queueSensors!.find((x) => x.name === sensor)!;
   const inches = (s.device(sensor) as DistancePort).distanceMm / 25.4;
   return Math.max(0, Math.min(4, Math.round((q.emptyIn - inches) / q.pitchIn)));
 }
 
-describe("our-bot", () => {
+describe("two-shooter-bot", () => {
   test("is an 18 in cube that starts legally at red-hive with its shooters facing the HIVE", async () => {
-    expect([ourBot.lengthIn, ourBot.widthIn, ourBot.heightIn]).toEqual([18, 18, 18]);
-    const s = await make(ourBot, resolveStart("red-hive"));
+    expect([twoShooterBot.lengthIn, twoShooterBot.widthIn, twoShooterBot.heightIn]).toEqual([18, 18, 18]);
+    const s = await make(twoShooterBot, resolveStart("red-hive"));
     s.waitForStart();
     expect(s.result().startViolations).toEqual([]);
-    expect(ourBot.launchers!.every((l) => l.exit.xIn > 0 && l.exit.zIn >= 9 && l.exit.zIn <= 10)).toBe(true);
-    expect(ourBot.intake!.zone.xMaxIn).toBeLessThan(0);
+    expect(twoShooterBot.launchers!.every((l) => l.exit.xIn > 0 && l.exit.zIn >= 9 && l.exit.zIn <= 10)).toBe(true);
+    expect(twoShooterBot.intake!.zone.xMaxIn).toBeLessThan(0);
   });
 
   test("the slope sensors count the 4 preloaded POLLEN and an empty NECTAR slope", async () => {
@@ -163,7 +163,7 @@ describe("BallCounter (TeamCode) in a match", () => {
 
   test("with the guard it stops at 4; a 5th already in the sorter is dropped at once: a warning, no foul", async () => {
     const op = await compileOpMode("sorter.IntakeDrill", [join(import.meta.dir, "java"), TEAMCODE_ROOT]);
-    const r = await runMatch(op, ourBot, drill(), { record: true });
+    const r = await runMatch(op, twoShooterBot, drill(), { record: true });
     expect(r.result.crashed).toBeNull();
     const final = r.replay!.telemetry.flatMap((f) => f.lines).filter((l) => l.startsWith("final")).pop();
     expect(final).toBe("final : 1 POLLEN 3 NECTAR");
@@ -174,7 +174,7 @@ describe("BallCounter (TeamCode) in a match", () => {
 
   test("without it the robot takes 6: G407 STRATEGIC, a MAJOR FOUL", async () => {
     const op = await compileOpMode("sorter.IntakeDrillNoGuard", [join(import.meta.dir, "java"), TEAMCODE_ROOT]);
-    const r = await runMatch(op, ourBot, drill(), { record: false });
+    const r = await runMatch(op, twoShooterBot, drill(), { record: false });
     expect(r.result.crashed).toBeNull();
     expect(r.result.maxHeld).toBe(6);
     expect(r.result.g407.strategic).toBe(true);
@@ -182,10 +182,10 @@ describe("BallCounter (TeamCode) in a match", () => {
   }, 60_000);
 });
 
-describe("Pedro Pathing on our-bot", () => {
-  test("SimHiveGardenOurBotPedroAuto tips, parks and leaves from red-hive", async () => {
-    const op = await compileOpMode("org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenOurBotPedroAuto");
-    const r = await runMatch(op, ourBot, defaultScenario(resolveStart("red-hive"), 1), { record: false });
+describe("Pedro Pathing on two-shooter-bot", () => {
+  test("SimHiveGardenTwoShooterBotPedroAuto tips, parks and leaves from red-hive", async () => {
+    const op = await compileOpMode("org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenTwoShooterBotPedroAuto");
+    const r = await runMatch(op, twoShooterBot, defaultScenario(resolveStart("red-hive"), 1), { record: false });
     expect(r.result.crashed).toBeNull();
     expect(r.result.tips).toBeGreaterThan(0);
     expect(r.result.park).toBe(true);
@@ -197,7 +197,7 @@ describe("Pedro Pathing on our-bot", () => {
 
   test("bun sim pedro-tune runs the team's ForesightTuner and reproduces pedro/Constants.java", async () => {
     const { runForesightTuner } = await import("../src/cli/pedro-tune.ts");
-    const { log, crashed } = await runForesightTuner(join(import.meta.dir, "../configs/robots/our-bot.yaml"));
+    const { log, crashed } = await runForesightTuner(join(import.meta.dir, "../configs/robots/two-shooter-bot.yaml"));
     expect(crashed).toBeNull();
     const result = (name: string) => Number(log.find((l) => l.startsWith(`RESULT ${name} = `))!.split(" = ")[1]);
     // the values Constants.java carries (rounded); a drivetrain model change shows up here
