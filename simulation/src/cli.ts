@@ -47,7 +47,8 @@
  *
  * --tip / --kick (sim run) set the HIVE: the load it holds set in gently, and what a landing adds.
  * --partner adds alliance-partner POLLEN into our HIVE: COUNT@SECONDS volleys, e.g. 4@3,2@15.
- * --robot takes a config path or a name under configs/robots (starter-bot, starter-bot.fitted).
+ * --robot takes a config path or a name under configs/robots (starter-bot, two-shooter-bot); sim run
+ * defaults to the OpMode's own bot (configs/opmode-robots.yaml), else starter-bot.
  * <OpMode> is a class name (AutonomousUseThisCode), a fully qualified name, or a path to a .java file.
  */
 import { parseArgs } from "node:util";
@@ -57,7 +58,7 @@ import { compileOpMode, runMatch, SIM_ROOT, TEAMCODE_ROOT, TranslationFailed } f
 import { translate } from "./translator/translate.ts";
 import { loadRobotConfig } from "./robot/config.ts";
 import { defaultScenario, parsePartner, parseTipThreshold } from "./sim/scenario.ts";
-import { defaultStartFor, loadStarts, resolveStart } from "./sim/starts.ts";
+import { defaultStartFor, loadStarts, resolveStart, robotsFor } from "./sim/starts.ts";
 import { slug, writeReplay } from "./replay/io.ts";
 import { robotPath } from "./cli/sysid.ts";
 import { listOpModes, resolveOpModeSpec } from "./sim/opmodes.ts";
@@ -126,7 +127,7 @@ async function cmdRun(args: string[]): Promise<void> {
   const hiveContact = values["hive-contact"];
   if (hiveContact !== "physics" && hiveContact !== "opening") die("--hive-contact is physics (balls meet the CELL, can bounce out) or opening (crossing the opening is in)");
   const { fqn, roots } = resolveOpMode(positionals[0]);
-  const robot = loadRobotConfig(robotPath(values.robot));
+  const robot = loadRobotConfig(robotPath(values.robot ?? robotsFor(fqn)[0]));
   const startName = values.start ?? defaultStartFor(fqn) ?? "red-pos1";
   const start = resolveStart(startName);
   const seed = Number(values.seed);

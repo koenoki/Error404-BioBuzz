@@ -1,4 +1,7 @@
-/** Named start poses (configs/starts.yaml) and the per-OpMode defaults (configs/opmodes.yaml). */
+/**
+ * Named start poses (configs/starts.yaml), the per-OpMode default starts (configs/opmodes.yaml) and
+ * the robots each OpMode is written for (configs/opmode-robots.yaml).
+ */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StartPose } from "./scenario.ts";
@@ -17,6 +20,14 @@ export function defaultStartFor(opmodeFqn: string, path = join(CONFIGS, "opmodes
   if (!existsSync(path)) return null;
   const m = Bun.YAML.parse(readFileSync(path, "utf8")) as Record<string, string> | null;
   return m?.[opmodeFqn] ?? null;
+}
+
+/** The robots (configs/robots names) an OpMode is written for, its default first; [] if not listed. */
+export function robotsFor(opmodeFqn: string, path = join(CONFIGS, "opmode-robots.yaml")): string[] {
+  if (!existsSync(path)) return [];
+  const m = Bun.YAML.parse(readFileSync(path, "utf8")) as Record<string, string[] | string> | null;
+  const v = m?.[opmodeFqn];
+  return v == null ? [] : Array.isArray(v) ? v : [v];
 }
 
 /**
