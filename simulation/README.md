@@ -36,7 +36,8 @@ confirmed start for AutonomousUseThisCode; the `pos1` / `pos2` poses are still g
 
 The viewer shows the field from above (audience at the bottom), the robot and its trail, the
 robot's own odometry estimate (dashed), elements, shot paths (green = into a CELL), the HIVE
-(the raised CELL of each alliance is drawn darker), telemetry, events (click to jump), and
+(translucent, so the POLLEN and NECTAR in each CELL show; the raised CELL is drawn darker; dashed
+squares are the AprilTags under each CELL, with their IDs; the grey bar is the pivot), telemetry, events (click to jump), and
 flywheel/battery charts. Keys: space = play/pause, arrows = step (shift = 1 s). A replay file
 can also be dropped onto the page.
 
