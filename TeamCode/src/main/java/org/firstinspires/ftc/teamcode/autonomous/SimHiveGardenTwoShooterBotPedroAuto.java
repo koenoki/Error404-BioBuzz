@@ -44,7 +44,7 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /**
  * SimHiveGardenTwoShooterBotAuto with Pedro Pathing: the same plan (preload volley from the start, the
- * GARDEN along the audience wall, a second volley from the start, park in the LOADING ZONE), but
+ * GARDEN along the audience wall, a second volley from the start, park in the audience half of the LOADING ZONE), but
  * every move is a Pedro path on the Pinpoint instead of encoder dead-reckoning and wall bumps.
  * Constants (pedro/Constants.java) are tuned in the simulator, not yet on the robot.
  */
@@ -87,12 +87,18 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     public final double GARDEN_SPEED = 0.3;           // fraction of top speed along the balls
     public final double LANE_X = -52.0;               // clear of the red-wall FLOWER
     public final double WALL_X = -63.0;               // robot centre flush against our alliance wall (18 in robot)
-    public final double PARK_X = -60.0, PARK_Y = 36.0; // partly in the LOADING ZONE, 3 in off the wall
+    // The LOADING ZONE runs y 25-48 along our alliance wall: park in its audience half (robot y 17-35)
+    // so our alliance partner can park in the far half (y 36.5-48) too.
+    // Odometry drifts up to ~5 in over the 85 in from the audience wall, so the robot first touches the
+    // far wall (resets y) and parks from there: 37 in back, within ~1.5 in.
+    public final double PARK_X = -60.0, PARK_Y = 25.5; // partly in the LOADING ZONE, 3 in off the wall
+    public final double FAR_APPROACH_Y = 56.0;        // drive here, then creep into the far wall
+    public final double FAR_WALL_Y = 63.0;            // robot centre flush against the far wall (18 in robot)
     public final double PATH_TIMEOUT_S = 4.0;
     // Parking is worth 5 (PARK) + 3 (LEAVE): the second volley stops firing at this match time so the
-    // park leg (about 7 s in the simulator, from the start spot to the LOADING ZONE) always finishes
-    // before AUTO ends at 30 s. A normal run fires its last shot near 16 s, well before it.
-    public final double PARK_LEG_S = 8.5;
+    // park leg (in the simulator at most 10.4 s from the last shot, via the far wall, to the LOADING
+    // ZONE) always finishes before AUTO ends at 30 s. A normal run fires its last shot by about 17 s.
+    public final double PARK_LEG_S = 11.0;
     public final double LAST_SHOT_BY_S = 30.0 - PARK_LEG_S - 0.5;
     // ==========================================
 
@@ -169,9 +175,11 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         pollenLauncher.setVelocity(0);
         pollenGate.setPosition(POLLEN_GATE_CLOSED);
 
-        // 4. park partly in the LOADING ZONE, off the wall (always: PARK 5 + LEAVE 3)
+        // 4. park in the audience half of the LOADING ZONE, off the wall (always: PARK 5 + LEAVE 3)
         go(START_X, GARDEN_Y);
         go(LANE_X, GARDEN_Y);
+        go(LANE_X, FAR_APPROACH_Y);
+        forwardToWall();
         go(LANE_X, PARK_Y);
         strafeToWall();
         go(PARK_X, PARK_Y);
@@ -208,6 +216,13 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         bumpWall(-0.3, 0);
         Pose p = follower.pose();
         follower.setPose(new Pose(p.x(), START_Y, p.heading()));
+    }
+
+    /** Drives forward into the far wall and resets y there (see bumpWall). */
+    private void forwardToWall() {
+        bumpWall(0.35, 0);
+        Pose p = follower.pose();
+        follower.setPose(new Pose(p.x(), FAR_WALL_Y, p.heading()));
     }
 
     /** Strafes left into our alliance wall and resets x there (see bumpWall). */

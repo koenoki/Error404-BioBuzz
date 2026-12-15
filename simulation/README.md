@@ -31,11 +31,11 @@ bun sim view                                  # viewer at http://127.0.0.1:5173/
 optimization dashboard at `/dashboard`) and the **launcher design** simulator (`/launcher`).
 
 **Running an auto from the viewer.** The match page (`make view`, choice 1) has a **Run** bar
-under its header: pick **1. Bot** (a config in `configs/robots`), then **2. Auto** (the autonomous
-OpModes in TeamCode, the ones written for that bot first), optionally a start, and **Simulate**.
-It runs the match (as `bun sim run <Auto> --robot <Bot>`, about a second), saves the replay to
-`runs/` and plays it. Which bots an auto is written for is in `configs/opmode-robots.yaml` (the
-first is also `bun sim run`'s default `--robot` for it). From the terminal:
+under its header: pick **1. Bot** (a config in `configs/robots`), then **2. Auto** (only the
+autonomous OpModes written for that bot), optionally a start, and **Simulate**. It runs the match
+(as `bun sim run <Auto> --robot <Bot>`, about a second), saves the replay to `runs/` and plays it.
+The replay list in the header shows only the chosen bot's runs. Which bots an auto is written for
+is in `configs/opmode-robots.yaml` (the first is also `bun sim run`'s default `--robot` for it). From the terminal:
 `make view BOT=two-shooter-bot AUTO=SimHiveGardenTwoShooterBotAuto` opens the page and runs it.
 
 Start poses are in `configs/starts.yaml`; each OpMode's default is in `configs/opmodes.yaml`.

@@ -35,13 +35,17 @@ async function refreshList(select?: string): Promise<void> {
   } catch {
     /* opened without the server */
   }
+  // only the runs of the bot chosen in the Run bar; a replay asked for by name switches to its bot
+  const asked = select ?? new URLSearchParams(location.search).get("replay");
+  const bot = chooseBot(asked ? list.find((r) => r.name === asked)?.meta.robot : undefined);
+  const shown = bot ? list.filter((r) => r.meta.robot === bot) : list;
   sel.innerHTML = "";
-  if (!list.length) sel.append(new Option("(no replays in runs/: run `bun sim run <OpMode>`)", ""));
-  for (const r of list) {
+  if (!shown.length) sel.append(new Option(bot ? `(no runs of ${bot} yet: pick an auto below and Simulate)` : "(no replays in runs/: run `bun sim run <OpMode>`)", ""));
+  for (const r of shown) {
     const pts = r.result?.autoPoints ?? "?";
     sel.append(new Option(`${r.meta.opmode} · ${r.meta.robot ?? "?"} · ${String(r.meta.scenario && (r.meta.scenario as any).id)} · ${pts} pts · ${new Date(r.meta.createdAt).toLocaleString()}`, r.name));
   }
-  const want = select ?? new URLSearchParams(location.search).get("replay") ?? list[0]?.name;
+  const want = asked && shown.some((r) => r.name === asked) ? asked : shown[0]?.name;
   if (want) {
     sel.value = want;
     await loadByName(want);
@@ -1148,29 +1152,35 @@ const opLabel = (o: RunOptions["opmodes"][number]) => {
   return o.name && o.name !== cls.split(".").pop() ? `${cls}  "${o.name}"` : cls;
 };
 
-/** Lists the autos for the chosen bot first, then the ones written for other bots. */
+/** Lists the autos written for the chosen bot (configs/opmode-robots.yaml), and only those. */
 function fillRunOpModes(want?: string | null): void {
   if (!runOpts) return;
   const robot = runRobot().value;
   const sel = runOpMode();
   const prev = want ?? localStorage.getItem(`sim.opmode.${robot}`) ?? sel.value;
   sel.innerHTML = "";
-  const mine = runOpts.opmodes.filter((o) => o.robots.includes(robot));
-  const others = runOpts.opmodes.filter((o) => !o.robots.includes(robot));
-  // its default bot first: autos made for this bot before ones it can also run
-  mine.sort((a, b) => Number(a.robots[0] !== robot) - Number(b.robots[0] !== robot));
-  const group = (label: string, list: RunOptions["opmodes"], note: (o: RunOptions["opmodes"][number]) => string) => {
-    if (!list.length) return;
-    const g = document.createElement("optgroup");
-    g.label = label;
-    for (const o of list) g.append(new Option(opLabel(o) + note(o) + (o.disabled ? " (disabled)" : ""), o.fqn));
-    sel.append(g);
-  };
-  group(`Autos for ${robot}`, mine, () => "");
-  group("Other autos (written for another bot: may not run on this one)", others, (o) => (o.robots.length ? `  [for ${o.robots.join(", ")}]` : ""));
-  const match = prev && runOpts.opmodes.find((o) => o.fqn === prev || o.short === prev || o.fqn.endsWith("." + prev));
-  sel.value = match ? match.fqn : (mine[0] ?? others[0])?.fqn ?? "";
+  // autos made for this bot (it is their default) before ones it can also run
+  const mine = runOpts.opmodes
+    .filter((o) => o.robots.includes(robot))
+    .sort((a, b) => Number(a.robots[0] !== robot) - Number(b.robots[0] !== robot));
+  for (const o of mine) sel.append(new Option(opLabel(o) + (o.disabled ? " (disabled)" : ""), o.fqn));
+  if (!mine.length) sel.append(new Option(`(no autos for ${robot}: add them in configs/opmode-robots.yaml)`, ""));
+  sel.disabled = !mine.length;
+  $<HTMLButtonElement>("run-go").disabled = !mine.length;
+  const match = prev && mine.find((o) => o.fqn === prev || o.short === prev || o.fqn.endsWith("." + prev));
+  sel.value = match ? match.fqn : mine[0]?.fqn ?? "";
   fillRunStarts();
+}
+
+/** The bot chosen in the Run bar, switched to `prefer` first when that is a known bot. */
+function chooseBot(prefer?: string): string | undefined {
+  if (!runOpts) return undefined;
+  const rsel = runRobot();
+  if (prefer && prefer !== rsel.value && runOpts.robots.some((r) => r.name === prefer)) {
+    rsel.value = prefer;
+    fillRunOpModes();
+  }
+  return rsel.value || undefined;
 }
 
 function fillRunStarts(): void {
@@ -1229,6 +1239,7 @@ async function setupRunBar(): Promise<void> {
     runOpts = (await res.json()) as RunOptions;
   } catch {
     $("run-bar").hidden = true; // opened without the server
+    await refreshList();
     return;
   }
   const q = new URLSearchParams(location.search);
@@ -1245,6 +1256,7 @@ async function setupRunBar(): Promise<void> {
   rsel.onchange = () => {
     localStorage.setItem("sim.robot", rsel.value);
     fillRunOpModes();
+    refreshList(); // that bot's runs
   };
   runOpMode().onchange = () => {
     localStorage.setItem(`sim.opmode.${rsel.value}`, runOpMode().value);
@@ -1254,6 +1266,7 @@ async function setupRunBar(): Promise<void> {
     e.preventDefault();
     runSimulation();
   };
+  await refreshList();
   // ?robot=two-shooter-bot&opmode=SimHiveGardenTwoShooterBotAuto&run=1 (make view BOT=... AUTO=...)
   if (q.get("run") === "1") {
     q.delete("run");
@@ -1263,4 +1276,4 @@ async function setupRunBar(): Promise<void> {
 }
 
 requestAnimationFrame(tick);
-refreshList().then(setupRunBar);
+setupRunBar();
