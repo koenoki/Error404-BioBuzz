@@ -17,6 +17,7 @@ import { defaultStartFor, loadStarts, resolveStart, robotsFor } from "../../src/
 import { defaultScenario } from "../../src/sim/scenario.ts";
 import { loadRobotConfig } from "../../src/robot/config.ts";
 import { slug, writeReplay } from "../../src/replay/io.ts";
+import { recordRun } from "../../src/batch/history.ts";
 
 const ROBOTS_DIR = join(SIM_ROOT, "configs/robots");
 const TEAMCODE_PREFIX = "org.firstinspires.ftc.teamcode.";
@@ -69,7 +70,8 @@ async function run(runsDir: string, body: { robot?: string; opmode?: string; sta
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const name = `${stamp}_${slug(basename(fqn.replace(/\./g, "/")))}_${slug(body.robot)}_${slug(scenario.id)}.replay.json.gz`;
   writeReplay(join(runsDir, name), r.replay!);
-  return { replay: name, result: r.result, wallS: r.wallS };
+  recordRun(runsDir, { op, robot: robot, robotName: body.robot, scenario, startName, run: r, replay: name });
+  return { replay: name, result: r.result, wallS: r.wallS, code: { version: op.version.id, commit: op.version.commit, dirty: op.version.dirty } };
 }
 
 export function matchRoutes(runsDir: string) {

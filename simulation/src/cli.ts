@@ -136,7 +136,10 @@ async function cmdRun(args: string[]): Promise<void> {
   const hiveContact = values["hive-contact"];
   if (hiveContact !== "physics" && hiveContact !== "opening") die("--hive-contact is physics (balls meet the CELL, can bounce out) or opening (crossing the opening is in)");
   const { fqn, roots } = resolveOpMode(positionals[0]);
-  const robot = loadRobotConfig(robotPath(values.robot ?? robotsFor(fqn)[0]));
+  const robotFile = resolve(robotPath(values.robot ?? robotsFor(fqn)[0]));
+  const robot = loadRobotConfig(robotFile);
+  const robotsDir = join(SIM_ROOT, "configs/robots");
+  const robotName = robotFile.startsWith(robotsDir + "/") ? relative(robotsDir, robotFile).replace(/\.yaml$/, "") : robotFile;
   const startName = values.start ?? defaultStartFor(fqn) ?? "red-pos1";
   const start = resolveStart(startName);
   const seed = Number(values.seed);
@@ -182,11 +185,15 @@ async function cmdRun(args: string[]): Promise<void> {
     replayPath = values.out ?? join(RUNS_DIR, `${stamp}_${slug(basename(fqn.replace(/\./g, "/")))}_${slug(scenario.id)}.replay.json.gz`);
     writeReplay(replayPath, r.replay);
   }
+  const { recordRun } = await import("./batch/history.ts");
+  recordRun(RUNS_DIR, { op, robotName, robot, scenario, startName, run: r, replay: replayPath });
   if (values.json) {
-    console.log(JSON.stringify({ opmode: fqn, scenario: scenario.id, replay: replayPath, wallS: r.wallS, result: r.result }, null, 2));
+    console.log(JSON.stringify({ opmode: fqn, scenario: scenario.id, code: op.version, replay: replayPath, wallS: r.wallS, result: r.result }, null, 2));
     return;
   }
   printResult(fqn, scenario.id, r.result, r.wallS, replayPath);
+  const v = op.version;
+  console.log(`  code version ${v.id} (${v.files.length} Java file(s)${v.commit ? `, commit ${v.commit.slice(0, 7)}` : ""}${v.dirty ? ", with uncommitted changes" : ""}); source kept in runs/sources/${v.id}/`);
 }
 
 function printResult(fqn: string, scenarioId: string, res: import("./sim/simulation.ts").MatchResult, wallS: number, replay: string | null): void {
