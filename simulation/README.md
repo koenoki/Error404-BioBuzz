@@ -30,11 +30,13 @@ bun sim view                                  # viewer at http://127.0.0.1:5173/
 `bun sim view` opens a home page listing the simulations: the **FTC match** (replays at `/match`,
 optimization dashboard at `/dashboard`) and the **launcher design** simulator (`/launcher`).
 
-**Running an auto from the viewer.** The match page (`make view`, choice 1) has a **Run** bar
-under its header: pick **1. Bot** (a config in `configs/robots`), then **2. Auto** (only the
-autonomous OpModes written for that bot), optionally a start, and **Simulate**. It runs the match
-(as `bun sim run <Auto> --robot <Bot>`, about a second), saves the replay to `runs/` and plays it.
-The replay list in the header shows only the chosen bot's runs. Which bots an auto is written for
+**Running an auto from the viewer.** The match page (`make view`, choice 1) has one bar: pick
+**1. Bot** (a config in `configs/robots`), then **2. Auto** (only the autonomous OpModes written
+for that bot), then **3.** either a **Past run** of that bot and auto (newest first, shown by
+start, AUTO points and time) or a **Start** and **Simulate**. Simulate runs the match (as
+`bun sim run <Auto> --robot <Bot>`, about a second), saves the replay to `runs/` and plays it.
+Batch runs are on the Optimization page, not in Past run. To open a replay file from elsewhere,
+drop it on the page. Which bots an auto is written for
 is in `configs/opmode-robots.yaml` (the first is also `bun sim run`'s default `--robot` for it). From the terminal:
 `make view BOT=two-shooter-bot AUTO=SimHiveGardenTwoShooterBotAuto` opens the page and runs it.
 

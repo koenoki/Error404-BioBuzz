@@ -35,22 +35,59 @@ async function refreshList(select?: string): Promise<void> {
   } catch {
     /* opened without the server */
   }
-  // only the runs of the bot chosen in the Run bar; a replay asked for by name switches to its bot
+  // A replay asked for by name (a link, or the run just made) switches the bar to its bot and auto.
   const asked = select ?? new URLSearchParams(location.search).get("replay");
-  const bot = chooseBot(asked ? list.find((r) => r.name === asked)?.meta.robot : undefined);
-  const shown = bot ? list.filter((r) => r.meta.robot === bot) : list;
+  const askedRec = asked ? list.find((r) => r.name === asked) : undefined;
+  if (askedRec) chooseBotAndAuto(askedRec.meta.robot, askedRec.meta.javaClass);
+  // Past runs: the single runs (not the batches, which the Optimization page shows) of the chosen
+  // bot and auto, newest first. A replay linked from elsewhere (a batch, a variant) is listed too.
+  const bot = runOpts ? runRobot().value : undefined;
+  const fqn = runOpts ? runOpMode().value : undefined;
+  const mine = (r: Listing) => r.meta.robot === bot && r.meta.javaClass === fqn;
+  let shown = runOpts ? list.filter((r) => !r.name.includes("/") && mine(r)) : list;
+  if (askedRec && !shown.includes(askedRec)) shown = [askedRec, ...shown];
   sel.innerHTML = "";
-  if (!shown.length) sel.append(new Option(bot ? `(no runs of ${bot} yet: pick an auto below and Simulate)` : "(no replays in runs/: run `bun sim run <OpMode>`)", ""));
+  if (!shown.length) sel.append(new Option(runOpts ? "(no runs yet: pick a Start and Simulate)" : "(no replays in runs/: run `bun sim run <OpMode>`, or drop a replay file here)", ""));
   for (const r of shown) {
     const pts = r.result?.autoPoints ?? "?";
-    sel.append(new Option(`${r.meta.opmode} · ${r.meta.robot ?? "?"} · ${String(r.meta.scenario && (r.meta.scenario as any).id)} · ${pts} pts · ${new Date(r.meta.createdAt).toLocaleString()}`, r.name));
+    const start = String((r.meta.scenario as any)?.id ?? "?");
+    const when = new Date(r.meta.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const other = runOpts && !mine(r) ? `${r.meta.opmode} · ${r.meta.robot ?? "?"} · ` : "";
+    const crashed = r.result?.crashed ? " · CRASHED" : "";
+    sel.append(new Option(`${other}${start} · ${pts} pts${crashed} · ${when}`, r.name));
   }
-  const want = asked && shown.some((r) => r.name === asked) ? asked : shown[0]?.name;
+  sel.disabled = !shown.length;
+  const want = askedRec ? askedRec.name : shown[0]?.name;
   if (want) {
     sel.value = want;
-    await loadByName(want);
-  }
+    if (want !== loadedName) await loadByName(want);
+  } else clearReplay();
 }
+
+/** Empties the field and the side panel: the chosen auto has no runs to show. */
+function clearReplay(): void {
+  replay = null;
+  loadedName = "";
+  setPlaying(false);
+  now = 0;
+  for (const id of ["result", "events", "markers", "fly-legend", "batt-legend"]) $(id).innerHTML = "";
+  for (const id of ["telemetry", "phase", "time-label"]) $(id).textContent = "";
+  $("clock").textContent = "–";
+  $("score-red").textContent = $("score-blue").textContent = "0";
+  $("camera-panel").hidden = true;
+  charts.length = 0;
+  for (const id of ["chart-fly", "chart-batt"]) {
+    const cv = $<HTMLCanvasElement>(id);
+    cv.getContext("2d")!.clearRect(0, 0, cv.width, cv.height);
+  }
+  const q = new URLSearchParams(location.search);
+  q.delete("replay");
+  history.replaceState(null, "", q.size ? `?${q}` : location.pathname);
+  draw();
+}
+
+/** The saved replay on screen ("" for none, or one opened from a dropped file). */
+let loadedName = "";
 
 async function loadByName(name: string): Promise<void> {
   if (!name) return;
@@ -59,6 +96,7 @@ async function loadByName(name: string): Promise<void> {
   q.set("replay", name);
   history.replaceState(null, "", `?${q}`);
   setReplay(r);
+  loadedName = name;
 }
 
 async function loadFile(f: File): Promise<void> {
@@ -68,6 +106,11 @@ async function loadFile(f: File): Promise<void> {
     text = await new Response(ds).text();
   } else text = await f.text();
   setReplay(JSON.parse(text));
+  loadedName = "";
+  const sel = $<HTMLSelectElement>("replay-select");
+  sel.prepend(new Option(`${f.name} (dropped file)`, ""));
+  sel.value = "";
+  sel.disabled = false;
 }
 
 function setReplay(r: Replay): void {
@@ -75,8 +118,6 @@ function setReplay(r: Replay): void {
   tMin = Math.min(-0.5, ...r.tracks.robot!.t.slice(0, 1));
   tMax = r.meta.durationS;
   now = 0;
-  const sc = r.meta.scenario as any;
-  $("meta").textContent = `${r.meta.javaClass} · robot ${r.meta.robot} · start ${sc?.start?.alliance ?? ""} ${sc?.id ?? ""} · seed ${r.meta.seed}`;
   const slider = $<HTMLInputElement>("slider");
   slider.min = String(tMin);
   slider.max = String(tMax);
@@ -819,6 +860,7 @@ setupCameraPanel();
 
 function renderResult(): void {
   const r = replay!.result as any;
+  const meta = replay!.meta;
   const dl = $("result");
   dl.innerHTML = "";
   const row = (k: string, v: string, bad = false) => {
@@ -826,9 +868,15 @@ function renderResult(): void {
     dt.textContent = k;
     const dd = document.createElement("dd");
     dd.textContent = v;
+    dd.title = v;
     if (bad) dd.className = "bad";
     dl.append(dt, dd);
+    return dd;
   };
+  // which run this is (the bar shows only the start, points and time)
+  row("auto", meta.javaClass.split(".").pop() ?? meta.javaClass).classList.add("clip");
+  row("bot", meta.robot ?? "?");
+  row("start / seed", `${String((meta.scenario as any)?.id ?? "?")} / ${meta.seed}`);
   if (isOpen()) {
     row("environment", "open floor (no field, no match timer)");
     const s = r.sysid;
@@ -964,6 +1012,7 @@ function setupCharts(): void {
 }
 
 $<HTMLSelectElement>("fly-pick").onchange = (e) => {
+  if (!replay) return;
   flyLauncher = (e.target as HTMLSelectElement).value;
   setupCharts();
   drawCharts();
@@ -1114,10 +1163,6 @@ $("play").onclick = () => setPlaying(!playing);
 $<HTMLSelectElement>("speed").onchange = (e) => (speed = Number((e.target as HTMLSelectElement).value));
 $<HTMLInputElement>("slider").oninput = (e) => seek(Number((e.target as HTMLInputElement).value));
 $<HTMLSelectElement>("replay-select").onchange = (e) => loadByName((e.target as HTMLSelectElement).value);
-$<HTMLInputElement>("file-input").onchange = (e) => {
-  const f = (e.target as HTMLInputElement).files?.[0];
-  if (f) loadFile(f);
-};
 for (const id of ["opt-paths", "opt-trail", "opt-ghost", "opt-camera", "opt-overlay"]) $(id).onchange = draw;
 window.addEventListener("resize", draw);
 window.addEventListener("keydown", (e) => {
@@ -1172,15 +1217,19 @@ function fillRunOpModes(want?: string | null): void {
   fillRunStarts();
 }
 
-/** The bot chosen in the Run bar, switched to `prefer` first when that is a known bot. */
-function chooseBot(prefer?: string): string | undefined {
-  if (!runOpts) return undefined;
+/** Switches the bar to this bot and auto, when they are known and the bot can run the auto. */
+function chooseBotAndAuto(robot?: string, fqn?: string): void {
+  if (!runOpts || !robot || !runOpts.robots.some((r) => r.name === robot)) return;
   const rsel = runRobot();
-  if (prefer && prefer !== rsel.value && runOpts.robots.some((r) => r.name === prefer)) {
-    rsel.value = prefer;
+  if (robot !== rsel.value) {
+    rsel.value = robot;
     fillRunOpModes();
   }
-  return rsel.value || undefined;
+  const osel = runOpMode();
+  if (fqn && fqn !== osel.value && [...osel.options].some((o) => o.value === fqn)) {
+    osel.value = fqn;
+    fillRunStarts();
+  }
 }
 
 function fillRunStarts(): void {
@@ -1238,7 +1287,7 @@ async function setupRunBar(): Promise<void> {
     if (!res.ok) throw new Error(res.statusText);
     runOpts = (await res.json()) as RunOptions;
   } catch {
-    $("run-bar").hidden = true; // opened without the server
+    $("run-bar").classList.add("no-server"); // opened without the server: only replays to watch
     await refreshList();
     return;
   }
@@ -1256,11 +1305,12 @@ async function setupRunBar(): Promise<void> {
   rsel.onchange = () => {
     localStorage.setItem("sim.robot", rsel.value);
     fillRunOpModes();
-    refreshList(); // that bot's runs
+    refreshList(); // that bot's (first) auto's runs
   };
   runOpMode().onchange = () => {
     localStorage.setItem(`sim.opmode.${rsel.value}`, runOpMode().value);
     fillRunStarts();
+    refreshList(); // that auto's runs
   };
   $<HTMLFormElement>("run-bar").onsubmit = (e) => {
     e.preventDefault();
