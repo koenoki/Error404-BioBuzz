@@ -89,16 +89,16 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     public final double WALL_X = -63.0;               // robot centre flush against our alliance wall (18 in robot)
     // The LOADING ZONE runs y 25-48 along our alliance wall: park in its audience half (robot y 17-35)
     // so our alliance partner can park in the far half (y 36.5-48) too.
-    // Odometry drifts up to ~5 in over the 85 in from the audience wall, so the robot first touches the
-    // far wall (resets y) and parks from there: 37 in back, within ~1.5 in.
-    public final double PARK_X = -60.0, PARK_Y = 25.5; // partly in the LOADING ZONE, 3 in off the wall
-    public final double FAR_APPROACH_Y = 56.0;        // drive here, then creep into the far wall
-    public final double FAR_WALL_Y = 63.0;            // robot centre flush against the far wall (18 in robot)
+    // The robot drives straight up the lane from the audience wall to the park spot: no trip to the
+    // far wall first, which our partner may be blocking. Odometry drifts up to ~5 in over the 85 in
+    // from the audience wall, so PARK_Y aims at the middle of the window (robot y 16-27.5).
+    public final double PARK_X = -60.0, PARK_Y = 20.5; // 3 in off the wall; lands y 20.5-24 in the simulator
     public final double PATH_TIMEOUT_S = 4.0;
     // Parking is worth 5 (PARK) + 3 (LEAVE): the second volley stops firing at this match time so the
-    // park leg (in the simulator at most 10.4 s from the last shot, via the far wall, to the LOADING
-    // ZONE) always finishes before AUTO ends at 30 s. A normal run fires its last shot by about 17 s.
-    public final double PARK_LEG_S = 11.0;
+    // park leg (in the simulator at most 4.6 s from the last shot, straight up the lane to the LOADING
+    // ZONE; 7 s leaves margin on the robot) always finishes before AUTO ends at 30 s. A normal run
+    // fires its last shot by about 17 s.
+    public final double PARK_LEG_S = 7.0;
     public final double LAST_SHOT_BY_S = 30.0 - PARK_LEG_S - 0.5;
     // ==========================================
 
@@ -178,8 +178,6 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         // 4. park in the audience half of the LOADING ZONE, off the wall (always: PARK 5 + LEAVE 3)
         go(START_X, GARDEN_Y);
         go(LANE_X, GARDEN_Y);
-        go(LANE_X, FAR_APPROACH_Y);
-        forwardToWall();
         go(LANE_X, PARK_Y);
         strafeToWall();
         go(PARK_X, PARK_Y);
@@ -216,13 +214,6 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         bumpWall(-0.3, 0);
         Pose p = follower.pose();
         follower.setPose(new Pose(p.x(), START_Y, p.heading()));
-    }
-
-    /** Drives forward into the far wall and resets y there (see bumpWall). */
-    private void forwardToWall() {
-        bumpWall(0.35, 0);
-        Pose p = follower.pose();
-        follower.setPose(new Pose(p.x(), FAR_WALL_Y, p.heading()));
     }
 
     /** Strafes left into our alliance wall and resets x there (see bumpWall). */

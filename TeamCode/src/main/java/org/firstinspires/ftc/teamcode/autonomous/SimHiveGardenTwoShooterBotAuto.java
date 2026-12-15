@@ -104,20 +104,20 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
     public final double LANE_X = -52.0;               // clear of the red-wall FLOWER
     // The LOADING ZONE runs y 25-48 along our alliance wall: park in its audience half (robot y 17-35)
     // so our alliance partner can park in the far half (y 36.5-48) too.
-    // Dead reckoning drifts several inches over the 85 in from the audience wall, so the robot first
-    // drives into the far wall (resets y) and parks from there, 37 in back.
-    public final double PARK_Y = 26.5;                // partly in the LOADING ZONE, not touching the wall (lands ~1.5 in short)
-    public final double FAR_APPROACH_Y = 56.0;        // drive here, then creep into the far wall
-    public final double PARK_POWER = 0.8;             // the park legs are long
-    public final double FAR_WALL_Y = 63.0;            // robot centre flush against the far wall (18 in robot)
+    // The robot drives straight up the lane from the audience wall to the park spot: no trip to the
+    // far wall first, which our partner may be blocking. Dead reckoning from the audience wall drifts a
+    // few inches over the 85 in, so PARK_Y aims at the middle of the window (robot y 16-27.5).
+    public final double PARK_Y = 19.0;                // lands y 21-25 in the simulator (it overshoots 2-6 in)
+    public final double PARK_POWER = 0.8;             // the park leg is long
     public final double STALL_TPS = 250;              // wheel ticks/s under which a wall bump has stopped (~30 % of free speed)
     public final double WALL_GAP_IN = 3.0;            // how far to back off the wall after finding it
     public final double ROUTE_POWER = 0.7;
     public final double TICKS_PER_INCH = 537.7 / (2 * Math.PI * 2.047);   // goBILDA 312 rpm, 104 mm wheels
     // Parking is worth 5 (PARK) + 3 (LEAVE): the second volley stops firing at this match time so the
-    // park leg (in the simulator at most 11.5 s from the last shot, via the far wall, to the LOADING
-    // ZONE) always finishes before AUTO ends at 30 s. A normal run fires its last shot by about 17 s.
-    public final double PARK_LEG_S = 11.5;
+    // park leg (in the simulator at most 4.9 s from the last shot, straight up the lane to the LOADING
+    // ZONE; 7 s leaves margin on the robot) always finishes before AUTO ends at 30 s. A normal run
+    // fires its last shot by about 17 s.
+    public final double PARK_LEG_S = 7.0;
     public final double LAST_SHOT_BY_S = 30.0 - PARK_LEG_S - 0.5;
     // ==========================================
 
@@ -234,9 +234,6 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
             ROUTE_POWER_NOW = PARK_POWER;
             driveTo(RETURN_X, GARDEN_Y, 90);
             driveTo(LANE_X, GARDEN_Y, 90);
-            driveTo(LANE_X, FAR_APPROACH_Y, 90);
-            wallBump(0.3);
-            estY = FAR_WALL_Y;
             driveTo(LANE_X, PARK_Y, 90);
             strafeToWall();
             driveInches(0, -WALL_GAP_IN, 90);

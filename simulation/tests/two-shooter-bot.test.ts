@@ -190,10 +190,12 @@ describe("Pedro Pathing on two-shooter-bot", () => {
     expect(r.result.tips).toBeGreaterThan(0);
     expect(r.result.park).toBe(true);
     expect(r.result.leave).toBe(true);
-    // parks at (-60, 25.5) after resetting y on the far wall and x on the alliance wall: the audience
-    // half of the LOADING ZONE (y 25-48), so the 18 in robot leaves the far half (y > 36.5) to the partner
+    // parks at about (-60, 20.5), straight up the lane from the audience wall (no trip to the far wall,
+    // which the partner may block), x reset on the alliance wall: partly in the LOADING ZONE (y 25-48),
+    // and the 18 in robot leaves its far half (y > 36.5) to the partner
     expect(Math.abs(r.result.final.xIn + 60)).toBeLessThan(1.5);
-    expect(Math.abs(r.result.final.yIn - 25.5)).toBeLessThan(1.5);
+    expect(r.result.final.yIn).toBeGreaterThan(20);
+    expect(r.result.final.yIn - 9).toBeLessThan(ZONES.loading.red.yMin);
     expect(r.result.final.yIn + 9).toBeLessThan((ZONES.loading.red.yMin + ZONES.loading.red.yMax) / 2);
   }, 120_000);
 
