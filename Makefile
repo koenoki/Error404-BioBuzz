@@ -8,9 +8,17 @@ SIM_DIR := simulation
 PORT    ?= 5173
 HOST    ?= 127.0.0.1
 SIM     ?=
+# Replay made on the first `make view SIM=match` when runs/ (gitignored) has none.
+DEFAULT_OPMODE ?= AutonomousUseThisCode
 # bun is often only on the interactive PATH (~/.bun/bin), not Make's /bin/sh.
 BUN     ?= $(shell command -v bun 2>/dev/null || echo $(HOME)/.bun/bin/bun)
 export PATH := $(dir $(BUN)):$(PATH)
+
+# First run on a machine without bun: install it (official installer, into ~/.bun).
+$(BUN):
+	@echo ">>> bun not found: installing it (https://bun.sh/install)"
+	curl -fsSL https://bun.sh/install | bash
+	@test -x $(BUN) || { echo "!!! bun install failed: install it by hand (https://bun.sh) and rerun" >&2; exit 1; }
 
 # Both agents: YOLO mode, Remote Control on, and on a Mac sleep is turned off while
 # they run and back on when they exit (tools/shell/run-awake.sh).
@@ -30,7 +38,7 @@ codex-yolo: codex ## same as make codex
 git-terminal: ## show current branch in the zsh prompt, add git completion, aliases and git defaults
 	./tools/shell/install-git-terminal.sh
 
-view: ## view a simulation in the browser: SIM=match|launcher, asks when unset (PORT, HOST)
+view: $(BUN) ## view a simulation in the browser: SIM=match|launcher, asks when unset (PORT, HOST)
 	@sim="$(SIM)"; \
 	if [ -z "$$sim" ] && [ -t 0 ]; then \
 		echo "Which simulation?"; \
@@ -45,7 +53,11 @@ view: ## view a simulation in the browser: SIM=match|launcher, asks when unset (
 		"")       path=/;; \
 		*) echo "unknown SIM='$$sim' (use match or launcher)"; exit 2;; \
 	esac; \
-	[ -d $(SIM_DIR)/node_modules ] || (cd $(SIM_DIR) && $(BUN) install --frozen-lockfile); \
+	[ -d $(SIM_DIR)/node_modules ] || (cd $(SIM_DIR) && $(BUN) install --frozen-lockfile) || exit 1; \
+	if [ "$$sim" = match ] && ! ls $(SIM_DIR)/runs/*.replay.json.gz >/dev/null 2>&1; then \
+		echo ">>> no replays yet: running the starter bot's autonomous ($(DEFAULT_OPMODE)) once"; \
+		(cd $(SIM_DIR) && $(BUN) sim run $(DEFAULT_OPMODE)) || echo "!!! sim run failed: the viewer opens with an empty field" >&2; \
+	fi; \
 	url="http://$(HOST):$(PORT)$$path"; \
 	opener=""; \
 	if [ -n "$$BROWSER" ]; then opener="$$BROWSER"; \
