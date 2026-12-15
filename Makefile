@@ -1,4 +1,4 @@
-.PHONY: list claude codex git-terminal view view-match view-launcher
+.PHONY: list claude codex codex-yolo git-terminal view view-match view-launcher
 
 list: ## list all available make commands
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -12,11 +12,20 @@ SIM     ?=
 BUN     ?= $(shell command -v bun 2>/dev/null || echo $(HOME)/.bun/bin/bun)
 export PATH := $(dir $(BUN)):$(PATH)
 
-claude: ## launch Claude Code
-	claude --dangerously-skip-permissions --model opus
+# Both agents: YOLO mode, Remote Control on, and on a Mac sleep is turned off while
+# they run and back on when they exit (tools/shell/run-awake.sh).
+AWAKE := ./tools/shell/run-awake.sh
 
-codex: ## launch Codex
-	codex --dangerously-bypass-approvals-and-sandbox
+claude: ## launch Claude Code (YOLO, Remote Control, Mac kept awake)
+	$(AWAKE) claude --dangerously-skip-permissions --model opus --remote-control
+
+codex: ## launch Codex in YOLO mode (Remote Control, Mac kept awake)
+	$(AWAKE) sh -c ' \
+		if codex remote-control start; then trap "codex remote-control stop" EXIT; trap "exit 130" INT TERM HUP; \
+		else echo "!!! codex remote-control start failed: running without Remote Control" >&2; fi; \
+		codex --dangerously-bypass-approvals-and-sandbox'
+
+codex-yolo: codex ## same as make codex
 
 git-terminal: ## show current branch in the zsh prompt, add git completion, aliases and git defaults
 	./tools/shell/install-git-terminal.sh
