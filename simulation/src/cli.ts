@@ -4,6 +4,7 @@
  *
  *   bun sim list                         OpModes in TeamCode
  *   bun sim translate <OpMode>           translate only; report errors
+ *   bun sim check                        every autonomous: does it translate, which bots run it (make view runs it)
  *   bun sim run <OpMode> [options]       run one match, write a replay, print the result
  *   bun sim view [--port 5173]           viewer in the browser: every simulation (match replays, launcher design)
  *   bun sim starts                       named start poses
@@ -54,7 +55,7 @@
 import { parseArgs } from "node:util";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
-import { compileOpMode, runMatch, SIM_ROOT, TEAMCODE_ROOT, TranslationFailed } from "./sim/run.ts";
+import { compileOpMode, libraryRoots, runMatch, SIM_ROOT, TranslationFailed } from "./sim/run.ts";
 import { translate } from "./translator/translate.ts";
 import { loadRobotConfig } from "./robot/config.ts";
 import { defaultScenario, parsePartner, parseTipThreshold } from "./sim/scenario.ts";
@@ -93,13 +94,21 @@ async function cmdTranslate(args: string[]): Promise<void> {
   if (!positionals[0]) die("usage: bun sim translate <OpMode> [--out dir]");
   const { fqn, roots } = resolveOpMode(positionals[0]);
   const outDir = values.out ?? join(SIM_ROOT, "generated", "manual");
-  const r = await translate({ roots, entry: fqn, outDir });
+  const r = await translate({ roots: [...roots, ...(await libraryRoots())], entry: fqn, outDir });
   if (!r.ok) {
     for (const e of r.errors) console.error(e.format());
     die(`\n${r.errors.length} error(s): ${fqn} does not translate`);
   }
   console.log(`ok: ${r.units.length} file(s) -> ${relative(process.cwd(), outDir) || "."}`);
   for (const u of r.units) console.log(`  ${relative(process.cwd(), u.outPath)}`);
+}
+
+async function cmdCheck(): Promise<void> {
+  const { checkAutos, formatCheck } = await import("./sim/check.ts");
+  const checks = await checkAutos();
+  const bad = checks.filter((c) => !c.ok).length;
+  console.log(`Autonomous OpModes in TeamCode (${checks.length}${bad ? `, ${bad} do not translate` : ""}):`);
+  console.log(formatCheck(checks));
 }
 
 async function cmdRun(args: string[]): Promise<void> {
@@ -217,6 +226,8 @@ async function main(): Promise<void> {
       return cmdList();
     case "translate":
       return cmdTranslate(rest);
+    case "check":
+      return cmdCheck();
     case "run":
       return cmdRun(rest);
     case "view":

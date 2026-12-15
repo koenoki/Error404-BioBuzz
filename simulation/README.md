@@ -19,6 +19,7 @@ bun test
 ```sh
 bun sim list                                  # OpModes in TeamCode
 bun sim translate AutonomousUseThisCode       # translate only, show errors
+bun sim check                                 # every autonomous: does it translate, which bots run it
 bun sim run AutonomousUseThisCode             # one match -> runs/*.replay.json.gz + result
 bun sim run AutonomousUseThisCode --start blue-pos1 --seed 4
 bun sim run MyAuto --partner 3@2,4@15                 # our alliance partner scores POLLEN into our HIVE
@@ -27,10 +28,16 @@ bun sim starts                                # named start poses (configs/start
 bun sim view                                  # viewer at http://127.0.0.1:5173/: pick a simulation
 ```
 
+`make view` (from the repository root) checks every autonomous in TeamCode (`bun sim check`: which
+ones do not translate, which are not assigned to a bot yet; TeamCode is only read) and opens the
+home page, where you pick a simulation. `make view SIM=match` or `SIM=launcher` goes straight to one.
+New and changed autos need no import step: every run translates the Java as it is on disk (cached
+in `generated/`), and the match page lists TeamCode's autos each time it loads.
+
 `bun sim view` opens a home page listing the simulations: the **FTC match** (replays at `/match`,
 optimization dashboard at `/dashboard`) and the **launcher design** simulator (`/launcher`).
 
-**Running an auto from the viewer.** The match page (`make view`, choice 1) has one bar: pick
+**Running an auto from the viewer.** The match page (`make view`, then FTC match) has one bar: pick
 **1. Bot** (a config in `configs/robots`), then **2. Auto** (only the autonomous OpModes written
 for that bot), then **3.** either a **Past run** of that bot and auto (newest first, shown by
 start, AUTO points and time) or a **Start** and **Simulate**. Simulate runs the match (as
