@@ -148,7 +148,7 @@ export function sampleShotVariation(mdl: LauncherModel, rng: Rng, element?: Ball
 
 /** The robot config a design names (for placement and drawing). */
 export function robotFor(mdl: LauncherModel): RobotConfig {
-  const name = mdl.design.robot ?? "our-bot";
+  const name = mdl.design.robot ?? "two-shooter-bot";
   const p = existsSync(name) ? name : join(import.meta.dir, "../../configs/robots", name.endsWith(".yaml") ? name : `${name}.yaml`);
   return loadRobotConfig(p);
 }

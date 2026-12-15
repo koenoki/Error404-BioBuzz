@@ -43,20 +43,20 @@ import org.firstinspires.ftc.teamcode.mechanisms.BallCounter;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /**
- * SimHiveGardenOurBotAuto with Pedro Pathing: the same plan (preload volley from the start, the
+ * SimHiveGardenTwoShooterBotAuto with Pedro Pathing: the same plan (preload volley from the start, the
  * GARDEN along the audience wall, a second volley from the start, park in the LOADING ZONE), but
  * every move is a Pedro path on the Pinpoint instead of encoder dead-reckoning and wall bumps.
  * Constants (pedro/Constants.java) are tuned in the simulator, not yet on the robot.
  */
-@Autonomous(name = "Sim: Hive Garden (our-bot, Pedro)", group = "ERROR404")
-public class SimHiveGardenOurBotPedroAuto extends LinearOpMode {
+@Autonomous(name = "Sim: Hive Garden (two-shooter-bot, Pedro)", group = "ERROR404")
+public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
 
     private DcMotorEx pollenLauncher = null;
     private Servo nectarGate = null;
     private Servo pollenGate = null;
     private DcMotor leftIntake = null;
     private DcMotor rightIntake = null;
-    // our-bot: counts the balls on the sorter's slopes, so the intake stops at 4 (G407)
+    // two-shooter-bot: counts the balls on the sorter's slopes, so the intake stops at 4 (G407)
     private final BallCounter balls = new BallCounter();
     private boolean intakeOn = false;
 
@@ -66,7 +66,7 @@ public class SimHiveGardenOurBotPedroAuto extends LinearOpMode {
     // ==========================================
     // TUNING VARIABLES
     // ==========================================
-    // Launcher Settings (as SimHiveGardenOurBotAuto)
+    // Launcher Settings (as SimHiveGardenTwoShooterBotAuto)
     public final int POLLEN_TARGET_VELOCITY = 1125;
     public final double VELOCITY_TOLERANCE = 0.05;
     public final double SETTLED_CHANGE = 0.005;
@@ -76,7 +76,7 @@ public class SimHiveGardenOurBotPedroAuto extends LinearOpMode {
     // Route (inches, degrees) in red's field frame (+x toward the blue wall, +y away from the
     // audience); the blue start is the same route seen from the other side of the field.
     // Start: behind our HIVE, flush against the audience wall, shooters facing the raised CELL.
-    // our-bot never turns: the GARDEN pass strafes along the wall with the back intake over the balls.
+    // two-shooter-bot never turns: the GARDEN pass strafes along the wall with the back intake over the balls.
     public final double START_X = -12.75, START_Y = -63.0, START_HEADING_DEG = 90.0;
     public final double GARDEN_Y = -59.5;             // robot centre: the back intake reaches the balls against the wall
     public final double GARDEN_DWELL_S = 1.0;         // intake on at the GARDEN end, for the last ball
@@ -114,7 +114,7 @@ public class SimHiveGardenOurBotPedroAuto extends LinearOpMode {
         nectarGate.setPosition(NECTAR_GATE_CLOSED);
         pollenGate.setPosition(POLLEN_GATE_CLOSED);
 
-        // Pedro: the drivetrain, Pinpoint and Foresight constants of our-bot; this OpMode keeps
+        // Pedro: the drivetrain, Pinpoint and Foresight constants of two-shooter-bot; this OpMode keeps
         // the Foresight config so it can slow down the GARDEN pass.
         foresight = Constants.followerConfig();
         follower = new Follower(

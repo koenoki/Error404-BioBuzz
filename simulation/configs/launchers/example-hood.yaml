@@ -2,7 +2,7 @@
 # POLLEN, to compare against the underhand layout. Not a real robot. See example-underhand.yaml.
 name: example-hood
 description: generated hooded shooter (ball pushed up into the back of the wheel, out over it) — example
-robot: our-bot
+robot: two-shooter-bot
 elements: [pollen]
 
 cad:

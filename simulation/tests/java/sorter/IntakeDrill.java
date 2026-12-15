@@ -9,7 +9,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.mechanisms.BallCounter;
 
 /**
- * our-bot drill: fire POLLEN until 2 are left (counted by the slope sensor), then back slowly over
+ * two-shooter-bot drill: fire POLLEN until 2 are left (counted by the slope sensor), then back slowly over
  * a row of NECTAR with the intake on. With the guard, the intake stops once 4 are counted, and a
  * 5th that was already on its way down the sorter is dropped out of the idle POLLEN shooter.
  */

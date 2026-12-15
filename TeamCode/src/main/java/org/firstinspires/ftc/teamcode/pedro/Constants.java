@@ -15,16 +15,16 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 /**
- * Pedro Pathing 3 constants for our-bot (ERROR404's 18 in robot): a goBILDA Pinpoint, the starter
+ * Pedro Pathing 3 constants for two-shooter-bot (ERROR404's 18 in robot): a goBILDA Pinpoint, the starter
  * bot's mecanum drivetrain and hardware map, and the Foresight follower.
  *
  * NOT TUNED ON THE ROBOT. Pod offsets are estimates; the Foresight values are the team's
- * ForesightTuner run on the simulated our-bot (simulation/README.md, "Pedro Pathing"), so they are
+ * ForesightTuner run on the simulated two-shooter-bot (simulation/README.md, "Pedro Pathing"), so they are
  * as good as the simulator's drivetrain model. On the real robot run, in this order, and paste
  * each result over the values below:
  *   1. Pinpoint tuner   -> localizer (pod type, directions, offsets)
  *   2. Foresight tuner  -> maxAchievable*Velocity, natural*Deceleration, then the PIDs
- * Keep the Pinpoint offsets in simulation/configs/robots/our-bot.yaml in step with these.
+ * Keep the Pinpoint offsets in simulation/configs/robots/two-shooter-bot.yaml in step with these.
  *
  * Frame: +x is the SHOOTER side (positive drive power), +y left, heading CCW, inches.
  */
@@ -47,7 +47,7 @@ public class Constants {
             c.backLeftName.set("left_back_drive");
             c.frontRightName.set("right_front_drive");
             c.backRightName.set("right_back_drive");
-            // as every team OpMode sets them (MecanumDrive, SimHiveGardenOurBotAuto)
+            // as every team OpMode sets them (MecanumDrive, SimHiveGardenTwoShooterBotAuto)
             c.frontLeftDirection.set(DcMotorSimple.Direction.REVERSE);
             c.backLeftDirection.set(DcMotorSimple.Direction.REVERSE);
             c.frontRightDirection.set(DcMotorSimple.Direction.FORWARD);
@@ -57,8 +57,8 @@ public class Constants {
 
     public static ForesightConfig followerConfig() {
         return new ForesightConfig(c -> {
-            // Output of `bun sim pedro-tune --robot our-bot`: the team's ForesightTuner, every step, on
-            // the simulated our-bot (12 kg estimate, 312 rpm, 104 mm wheels), 2026-12-14. NOT the real
+            // Output of `bun sim pedro-tune --robot two-shooter-bot`: the team's ForesightTuner, every step, on
+            // the simulated two-shooter-bot (12 kg estimate, 312 rpm, 104 mm wheels), 2026-12-14. NOT the real
             // robot: rerun the tuner on it. The simulator's mecanum strafes nearly as fast as it
             // drives; a real one is usually 10-20 % slower sideways.
             Controller primaryTranslationalForward = Controller.proportional(0.229);

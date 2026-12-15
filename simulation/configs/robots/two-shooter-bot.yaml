@@ -15,7 +15,7 @@
 #
 # Every number marked (estimate) is a placeholder until measured. Units: inches, degrees, seconds, kg.
 extends: starter-bot.yaml
-name: our-bot
+name: two-shooter-bot
 description: ERROR404 robot, 18 in cube, two underhand corner shooters, intake at the back, POLLEN/NECTAR sorter (estimates)
 
 lengthIn: 18.0

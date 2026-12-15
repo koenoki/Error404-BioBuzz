@@ -165,7 +165,7 @@ fitted efficiency or angle changes with it.
 The current `starter-bot.yaml` POLLEN launcher comes from this (team: 60-80% at 1225 ticks/s from
 `red-hive`), with backspin ratio 0.8: efficiency 0.539, spread 1.92% speed and 0.92 deg, 86 % of
 crossings stay in. The NECTAR launcher has no data yet and was scaled by the same factors.
-`our-bot.yaml` (underhand, topspin ratio -0.8, `--fit angle`): POLLEN hood angle 66.2 deg, 92 % stay
+`two-shooter-bot.yaml` (underhand, topspin ratio -0.8, `--fit angle`): POLLEN hood angle 66.2 deg, 92 % stay
 in; NECTAR (`--like pollen`) 65.3 deg, but only 72 % stay in, so 70 % needs 97 % of crossings.
 
 ## Trying it without the robot

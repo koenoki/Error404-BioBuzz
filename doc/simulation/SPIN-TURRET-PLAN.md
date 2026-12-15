@@ -113,7 +113,7 @@ All with the existing soft-contact engine (`BallWorld`) and the CELL as thin pla
 
 ## Order of work
 
-1. PRs for the finished branches: V2 plan, our-bot, launcher simulator.
+1. PRs for the finished branches: V2 plan, two-shooter-bot, launcher simulator.
 2. `feature/hive-cell-physics`: A and B, tests, re-fitted robot configs, docs.
 3. `feature/launcher-actuators`: C and D, an example dual-element turret design, the viewer, tests,
    docs.
