@@ -57,8 +57,12 @@ not mix in. `?robot=<bot>&open=<Auto>|<version>` links to one version.
 for that bot), then **3.** either a **Past run** of that bot and auto (newest first, shown by
 start, AUTO points and time) or a **Start** and **Simulate**. Simulate runs the match (as
 `bun sim run <Auto> --robot <Bot>`, about a second), saves the replay to `runs/` and plays it.
-Batch runs are on the Optimization page, not in Past run. To open a replay file from elsewhere,
-drop it on the page. Which bots an auto is written for
+Batch runs are on the Autos and Optimization pages, not in Past run. Each past run shows its code
+version: **current** (the auto's code as it is now) or **older**, or "version unknown" for replays
+from before versions were recorded; the Result panel shows it too. The Auto list also has the autos
+with no bot set (marked so: they may not run on this bot), and **↻** reloads it from TeamCode after
+adding or changing an auto, without reloading the page. **Autos →** opens the Autos page at this
+bot and auto. To open a replay file from elsewhere, drop it on the page. Which bots an auto is written for
 is in `configs/opmode-robots.yaml` (the first is also `bun sim run`'s default `--robot` for it). From the terminal:
 `make view BOT=two-shooter-bot AUTO=SimHiveGardenTwoShooterBotAuto` opens the page and runs it.
 
