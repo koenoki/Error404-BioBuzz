@@ -17,7 +17,7 @@ import { createVariant, listVariants, resolveVariant, variantDiff, writeToTeamCo
 import { diffSize } from "../batch/diff.ts";
 import { slug } from "../replay/io.ts";
 import { robotPath } from "./sysid.ts";
-import { simVersion } from "../sim/version.ts";
+import { simVersion } from "../history/version.ts";
 
 export const RUNS_DIR = join(SIM_ROOT, "runs");
 export const DB_PATH = join(RUNS_DIR, "results.sqlite");
@@ -68,21 +68,28 @@ export interface RunOpts {
   replays: boolean;
   force: boolean;
   quiet: boolean;
+  /** Where the batch's replays go (default runs/); replay paths are stored relative to it. */
+  runsDir?: string;
+  /** Called after each finished scenario. */
+  progress?: (done: number, total: number) => void;
+  /** Translates the variant (default: print the errors and exit, as the CLI does). */
+  compile?: (v: Variant) => Promise<CompiledOpMode>;
 }
 
 /** Runs (or reuses) a batch of a variant on a set; returns the finished batch. */
-async function batchOf(db: ResultsDb, v: Variant, o: RunOpts): Promise<{ batch: BatchRow; cached: boolean }> {
+export async function batchOf(db: ResultsDb, v: Variant, o: RunOpts): Promise<{ batch: BatchRow; cached: boolean }> {
   const rk = robotKey(o.robot);
   const scenarios = sampleScenarios(o.set, v.defaultStart, motorNames(o.robot)).slice(0, o.n ?? o.set.spec.count);
   const row = db.upsertVariant({ name: v.name, fqn: v.fqn, base: v.base, sourcePath: v.sourcePath, source: v.source, sourceSha: v.sourceSha, diff: variantDiff(v) });
   // compiled first: the code version covers every Java file it uses, not just the OpMode's own
-  const op = await compile(v);
+  const op = await (o.compile ?? compile)(v);
   if (!o.force) {
     const prev = db.latestBatch(v.name, o.set.spec.name, { setSha: o.set.sha, sourceSha: v.sourceSha, robotSha: rk, codeVersion: op.version.id });
     if (prev && prev.n === scenarios.length) return { batch: prev, cached: true };
   }
   const batchId = db.startBatch({ variantId: row.id, setName: o.set.spec.name, setSha: o.set.sha, robot: o.robotName, robotSha: rk, sourceSha: v.sourceSha, source: v.source, n: scenarios.length, codeVersion: op.version.id });
-  const dir = join(RUNS_DIR, `batch-${String(batchId).padStart(4, "0")}-${slug(v.name)}`);
+  const runsDir = o.runsDir ?? RUNS_DIR;
+  const dir = join(runsDir, `batch-${String(batchId).padStart(4, "0")}-${slug(v.name)}`);
   if (o.replays) mkdirSync(dir, { recursive: true });
   const t0 = performance.now();
   const workers = o.workers ?? defaultWorkers();
@@ -92,7 +99,8 @@ async function batchOf(db: ResultsDb, v: Variant, o: RunOpts): Promise<{ batch: 
     workers,
     replayPath: o.replays ? (s) => join(dir, `${slug(s.id)}.replay.json.gz`) : undefined,
     onResult: (item, done, total) => {
-      db.addRun(batchId, item.scenario, item.result, item.wallS, item.replayPath ? relative(RUNS_DIR, item.replayPath) : null);
+      db.addRun(batchId, item.scenario, item.result, item.wallS, item.replayPath ? relative(runsDir, item.replayPath) : null);
+      o.progress?.(done, total);
       const now = performance.now();
       if (!o.quiet && (now - lastPrint > 2000 || done === total)) {
         lastPrint = now;

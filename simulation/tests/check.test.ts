@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkAutos, formatCheck } from "../src/sim/check.ts";
+import { checkAutos, formatCheck } from "../src/history/check.ts";
 import { SIM_ROOT } from "../src/sim/run.ts";
 
 function javaRoot(files: Record<string, string>): string {

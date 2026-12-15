@@ -4,8 +4,8 @@
  * - the code version: a hash of the Java files the OpMode actually uses (the OpMode and every
  *   TeamCode or variant class it reaches; library sources such as Pedro are pinned by their own
  *   version and left out), plus the git commit and whether those files had uncommitted changes;
- * - the simulator version: a hash of the simulator's own code (src/, outside the CLI and batch
- *   tooling), since the same code can score differently on a changed simulator;
+ * - the simulator version: a hash of the simulator's own code (src/, outside the CLI, batch and
+ *   history tooling), since the same code can score differently on a changed simulator;
  * - the bot config's hash.
  *
  * A copy of each code version's Java is kept once in runs/sources/<id>/ (gitignored), so the code
@@ -117,7 +117,8 @@ export function simVersion(): string {
     for (const f of readdirSync(d).sort()) {
       const p = join(d, f);
       if (statSync(p).isDirectory()) {
-        if (f !== "batch" && f !== "cli") walk(p);
+        // tooling, not the simulation: editing it does not change how a match plays
+        if (f !== "batch" && f !== "cli" && f !== "history") walk(p);
       } else if (f.endsWith(".ts")) h.update(readFileSync(p));
     }
   };

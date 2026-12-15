@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BIOBUZZ sim autos</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./dashboard.css" />
+    <link rel="stylesheet" href="./autos.css" />
+  </head>
+  <body class="dash">
+    <header>
+      <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
+      <span class="crumb">FTC match · Autos</span>
+      <label>Bot <select id="robot" aria-label="Bot"></select></label>
+      <span id="set-info" class="hint"></span>
+      <span class="nav-group">
+        <a class="nav" id="to-match" href="/match">Match →</a>
+        <a class="nav" href="/dashboard">Optimization →</a>
+      </span>
+    </header>
+    <main class="dash-main">
+      <p class="hint intro">
+        Each auto's code versions on this bot. A version is a hash of the Java files the auto uses (the auto and the TeamCode classes it reaches).
+        Its <strong>score</strong> is the mean over the same scenario set for every version, so versions compare fairly; single runs are listed but not averaged in.
+        Open a version for its runs (click one to watch it), its changes against another version, and its source.
+      </p>
+      <p id="status" class="hint" role="status"></p>
+      <div id="autos"></div>
+    </main>
+    <script type="module" src="./autos.ts"></script>
+  </body>
+</html>

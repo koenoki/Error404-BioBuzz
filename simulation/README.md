@@ -34,8 +34,23 @@ home page, where you pick a simulation. `make view SIM=match` or `SIM=launcher` 
 New and changed autos need no import step: every run translates the Java as it is on disk (cached
 in `generated/`), and the match page lists TeamCode's autos each time it loads.
 
-`bun sim view` opens a home page listing the simulations: the **FTC match** (replays at `/match`,
-optimization dashboard at `/dashboard`) and the **launcher design** simulator (`/launcher`).
+`bun sim view` opens a home page listing the simulations: the **FTC match** (autos at `/autos`,
+replays at `/match`, optimization dashboard at `/dashboard`) and the **launcher design** simulator
+(`/launcher`).
+
+**Which version of an auto is best: the Autos page** (`/autos`, the FTC match card's first link).
+Pick a bot; each auto written for it (and each with no bot set) lists its code versions, current
+first: commit, last run, and its **score** on the 48 `train` scenarios (mean ± standard error,
+worst 10 %, TIP, PARK, foul and crash rates), the paired difference against the auto's best version
+over the same scenarios, and its single runs. **Score** runs the scenarios on that version (about a
+second per match, on all cores; one batch at a time; reused while the code, scenarios, bot config
+and simulator are unchanged). A score marked `*` is out of date (the simulator, the bot config or
+the scenarios changed since): score it again. Only scores, never single runs, are averaged: a single
+run is one start and one seed. **Details** shows a version's scored runs, worst first, and its
+single runs (click one to watch it in the match viewer), its changes against any other version, its
+source, and **Run this version once** (from its stored copy, so older versions run as they were).
+Versions are run from their copy in `runs/sources/`, so an edit made while one is being scored does
+not mix in. `?robot=<bot>&open=<Auto>|<version>` links to one version.
 
 **Running an auto from the viewer.** The match page (`make view`, then FTC match) has one bar: pick
 **1. Bot** (a config in `configs/robots`), then **2. Auto** (only the autonomous OpModes written
@@ -270,7 +285,9 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
   shared by both simulations: motors, materials, ball contact and flight)
 - `src/launcher/`, `src/cad/`, `configs/launchers/`: the launcher design simulator and CAD loaders
 - `src/sim/`: simulator, scenarios, match runner
-- `src/batch/`: scenario sets, parallel runner, results DB, metrics, variants (`src/cli/batch.ts` has the commands)
+- `src/batch/`: scenario sets, parallel runner, results DB, metrics, variants (`src/cli/batch.ts` has the commands); `autos.ts`: the Autos page's data
+- `src/history/`: code versions and stored sources (`version.ts`), `bun sim check` (`check.ts`); not
+  part of the simulator version, so editing them does not put scores out of date
 - `configs/scenarios/`: training and held-out scenario sets
 - `variants/`: sim variants of autonomous OpModes (not in git)
 - `src/calib/`: system identification: log reader, playback, fitter, sim-vs-real overlay, shots
@@ -280,7 +297,7 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
 - `native/`: C libraries compiled to WebAssembly, with their build scripts and licences: AprilTag 3
   (`apriltag/`) and stb_image (`stb_image/`, photo decoding). The `.wasm` files are committed, so
   only changing them needs zig
-- `viewer/`: browser viewer (served by `bun sim view`): home page, match replays, dashboard,
+- `viewer/`: browser viewer (served by `bun sim view`): home page, autos, match replays, dashboard,
   launcher design; `viewer/sims/registry.ts` lists the simulations
 - `src/libs/`: third-party Java libraries the simulator fetches and translates (Pedro Pathing)
 - `tests/`: tests (`bun test`); `tests/java/equiv/` holds the Java equivalence cases, `tests/java/pedro/`

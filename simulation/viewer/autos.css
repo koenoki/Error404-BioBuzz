@@ -1,0 +1,27 @@
+/* Autos page: builds on dashboard.css (same tokens as the replay viewer, style.css). */
+.nav-group { margin-left: auto; display: flex; gap: 8px; }
+.nav-group a.nav { margin-left: 0; }
+.intro { max-width: 980px; margin: 0 0 14px; line-height: 1.45; }
+.auto { margin-bottom: 26px; }
+.auto h2 { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.auto h2 .disp { color: var(--text-secondary); font-weight: 400; }
+.badge { display: inline-block; font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--border); color: var(--text-secondary); margin-left: 4px; vertical-align: 1px; }
+.badge.current { border-color: var(--series-1); color: var(--series-1); }
+.badge.best { border-color: var(--good); color: var(--good); }
+.badge.warn { border-color: var(--critical); color: var(--critical); }
+.versions td.ver { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.versions tr.stale td.sc, .versions tr.stale td.m { color: var(--text-secondary); }
+.versions tr.open { background: var(--surface-1); }
+.versions td.actions { text-align: right; }
+.versions td.actions button { margin-left: 6px; }
+.versions .pos { color: var(--good); }
+.versions .neg { color: var(--critical); }
+.errors { color: var(--critical); white-space: pre-wrap; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0; }
+.detail > td { padding: 10px 12px 16px; text-align: left; white-space: normal; background: var(--surface-1); }
+.detail .runs { max-height: 340px; overflow: auto; }
+.detail h3 { font-size: 13px; margin: 12px 0 6px; font-weight: 600; }
+.detail .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; color: var(--text-secondary); }
+.detail table { width: auto; min-width: 640px; }
+.detail tbody tr.click { cursor: pointer; }
+.detail .code { max-height: 480px; }
+progress { width: 90px; vertical-align: middle; }

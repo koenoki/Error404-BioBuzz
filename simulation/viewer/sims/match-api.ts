@@ -3,8 +3,9 @@
  *
  *   GET  /api/match/options   { robots: [{ name, description }], opmodes: [{ fqn, short, name, robots, defaultStart }],
  *                               starts: [{ name, description, alliance }] }
- *   POST /api/match/run       { robot, opmode, start?, seed? } -> { replay, result } (replay is the file
- *                             name under runs/), or { error } with status 400
+ *   POST /api/match/run       { robot, opmode, start?, seed?, version? } -> { replay, result, code } (replay
+ *                             is the file name under runs/), or { error } with status 400. With version,
+ *                             that stored code version runs (runs/sources/<version>/), not TeamCode.
  *
  * A run is the same as `bun sim run <opmode> --robot <robot> [--start] [--seed]`, in this process;
  * runs are done one at a time (the simulator host is global).
@@ -18,6 +19,7 @@ import { defaultScenario } from "../../src/sim/scenario.ts";
 import { loadRobotConfig } from "../../src/robot/config.ts";
 import { slug, writeReplay } from "../../src/replay/io.ts";
 import { recordRun } from "../../src/batch/history.ts";
+import { storedSource } from "../../src/history/version.ts";
 
 const ROBOTS_DIR = join(SIM_ROOT, "configs/robots");
 const TEAMCODE_PREFIX = "org.firstinspires.ftc.teamcode.";
@@ -51,10 +53,15 @@ function serialized<T>(fn: () => Promise<T>): Promise<T> {
   return p;
 }
 
-async function run(runsDir: string, body: { robot?: string; opmode?: string; start?: string; seed?: number }) {
+async function run(runsDir: string, body: { robot?: string; opmode?: string; start?: string; seed?: number; version?: string }) {
   if (!body.opmode) throw new Error("no OpMode chosen");
   if (!body.robot || !robotNames().includes(body.robot)) throw new Error(`no robot config ${body.robot ?? ""} in configs/robots`);
-  const { fqn, roots } = resolveOpModeSpec(body.opmode);
+  let { fqn, roots } = resolveOpModeSpec(body.opmode);
+  if (body.version) {
+    const s = storedSource(body.version);
+    if (!s) throw new Error(`code version ${body.version} is not stored in runs/sources`);
+    roots = [s.root];
+  }
   const robot = loadRobotConfig(join(ROBOTS_DIR, `${body.robot}.yaml`));
   const startName = body.start || defaultStartFor(fqn) || "red-pos1";
   const seed = Number.isFinite(Number(body.seed)) && body.seed ? Number(body.seed) : 1;
@@ -62,6 +69,7 @@ async function run(runsDir: string, body: { robot?: string; opmode?: string; sta
   let op;
   try {
     op = await compileOpMode(fqn, roots);
+    if (body.version && op.version.id !== body.version) throw new Error(`the stored copy of ${body.version} ran as version ${op.version.id}`);
   } catch (e) {
     if (e instanceof TranslationFailed) throw new Error(`${fqn} does not translate:\n${e.result.errors.map((x) => x.format()).join("\n")}`);
     throw e;

@@ -5,10 +5,11 @@
  */
 import { translate } from "../translator/translate.ts";
 import type { TranslationError } from "../translator/model.ts";
-import { libraryRoots, SIM_ROOT, TEAMCODE_ROOT } from "./run.ts";
-import { listOpModes } from "./opmodes.ts";
-import { robotsFor } from "./starts.ts";
+import { libraryRoots, SIM_ROOT, TEAMCODE_ROOT } from "../sim/run.ts";
+import { listOpModes } from "../sim/opmodes.ts";
+import { robotsFor } from "../sim/starts.ts";
 import { join } from "node:path";
+import { codeVersion, storeSource, type CodeVersion } from "./version.ts";
 
 export interface AutoCheck {
   fqn: string;
@@ -18,17 +19,34 @@ export interface AutoCheck {
   errors: TranslationError[];
   /** Bots from configs/opmode-robots.yaml; [] when the auto is not assigned to one. */
   robots: string[];
+  /** Display name from @Autonomous. */
+  name: string;
+  disabled: boolean;
+  /** Its code version as it is on disk now (with { version: true }, when it translates). */
+  version?: CodeVersion;
 }
 
 const TEAMCODE_PREFIX = "org.firstinspires.ftc.teamcode.";
 
-export async function checkAutos(roots = [TEAMCODE_ROOT]): Promise<AutoCheck[]> {
+/**
+ * With { version: true }, also the current code version of each auto that translates, its Java
+ * kept in runs/sources/ like a run's (the simulator's own folder; TeamCode is only read).
+ */
+export async function checkAutos(roots = [TEAMCODE_ROOT], opts: { version?: boolean } = {}): Promise<AutoCheck[]> {
   const libs = await libraryRoots();
   const out: AutoCheck[] = [];
   for (const o of listOpModes(roots).filter((o) => o.kind === "autonomous")) {
     // write: false, so nothing is written; outDir only names where the files would go
     const r = await translate({ roots: [...roots, ...libs], entry: o.fqn, outDir: join(SIM_ROOT, "generated", "check"), write: false });
-    out.push({ fqn: o.fqn, short: o.fqn.replace(TEAMCODE_PREFIX, ""), ok: r.ok, errors: r.errors, robots: robotsFor(o.fqn) });
+    const c: AutoCheck = { fqn: o.fqn, short: o.fqn.replace(TEAMCODE_PREFIX, ""), ok: r.ok, errors: r.errors, robots: robotsFor(o.fqn), name: o.name, disabled: o.disabled };
+    if (opts.version && r.ok) {
+      c.version = codeVersion(
+        r.units.map((u) => u.javaPath),
+        roots,
+      );
+      storeSource(c.version);
+    }
+    out.push(c);
   }
   return out;
 }

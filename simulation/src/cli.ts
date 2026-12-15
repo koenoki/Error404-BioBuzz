@@ -104,7 +104,7 @@ async function cmdTranslate(args: string[]): Promise<void> {
 }
 
 async function cmdCheck(): Promise<void> {
-  const { checkAutos, formatCheck } = await import("./sim/check.ts");
+  const { checkAutos, formatCheck } = await import("./history/check.ts");
   const checks = await checkAutos();
   const bad = checks.filter((c) => !c.ok).length;
   console.log(`Autonomous OpModes in TeamCode (${checks.length}${bad ? `, ${bad} do not translate` : ""}):`);
