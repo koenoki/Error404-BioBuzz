@@ -37,6 +37,10 @@ export class PhysicsWorld {
   readonly hiveLegHandles = new Set<number>();
   readonly flowerHandles = new Set<number>();
   readonly wallHandles = new Set<number>();
+  /** Ball bodies on the field and their radii. */
+  private readonly balls = new Map<RAPIER.RigidBody, number>();
+  private readonly hasField: boolean;
+  private readonly robots: RAPIER.RigidBody[] = [];
 
   /** `field: false` builds only a large empty floor (shop-floor tests such as system identification). */
   constructor(
@@ -45,6 +49,11 @@ export class PhysicsWorld {
   ) {
     this.world = new RAPIER.World({ x: 0, y: 0, z: -9.81 });
     this.world.timestep = dt;
+    // POLLEN and NECTAR are hard plastic: they must not squish. Rapier's default contact stiffness
+    // (30 Hz) let a 10 kg robot press a 25 g ball 30-45 mm into another ball or into the robot
+    // (a POLLEN is 71 mm across); at 120 Hz it is under 5 mm. Much stiffer (1000 Hz) is unstable.
+    this.world.integrationParameters.contact_natural_frequency = 120;
+    this.hasField = field;
     if (field) this.buildField();
     else this.fixed(RAPIER.ColliderDesc.cuboid(50, 50, 0.05).setTranslation(0, 0, -0.05).setFriction(0.9).setRestitution(0.3));
   }
@@ -148,6 +157,7 @@ export class PhysicsWorld {
         .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
       this.world.createCollider(desc, body);
     });
+    this.robots.push(body);
     return body;
   }
 
@@ -170,15 +180,102 @@ export class PhysicsWorld {
         .setCollisionGroups(grp(GROUPS.ball, GROUPS.field | GROUPS.robot | GROUPS.ball)),
       body,
     );
+    this.balls.set(body, radius);
     return { id, kind, body, radius };
   }
 
   removeBody(b: RAPIER.RigidBody): void {
+    this.balls.delete(b);
     this.world.removeRigidBody(b);
   }
 
   step(): void {
     this.world.step();
+    if (this.hasField) this.keepBallsInField();
+  }
+
+  /**
+   * A ball the robot pins against a perimeter wall is pressed into it (up to 20 mm) by the solver,
+   * as the ball is so much lighter than the robot, and the balls behind it into each other. The
+   * balls are hard plastic and the walls don't move: put such a ball back against the wall's face
+   * (no speed into the wall) and push apart the balls overlapping near it, a few rounds, so the
+   * pile is as hard as the real one; the robot then meets the balls there.
+   */
+  private keepBallsInField(): void {
+    const half = m(FIELD.halfIn);
+    const wallTop = m(FIELD.wallHeightIn);
+    const clamp = (b: RAPIER.RigidBody, r: number, p: { x: number; y: number; z: number }): boolean => {
+      const lim = half - r;
+      if (Math.abs(p.x) <= lim && Math.abs(p.y) <= lim) return false;
+      const v = b.linvel();
+      b.setLinvel({ x: Math.abs(p.x) > lim && v.x * p.x > 0 ? 0 : v.x, y: Math.abs(p.y) > lim && v.y * p.y > 0 ? 0 : v.y, z: v.z }, true);
+      p.x = Math.max(-lim, Math.min(lim, p.x));
+      p.y = Math.max(-lim, Math.min(lim, p.y));
+      return true;
+    };
+    const low: { b: RAPIER.RigidBody; r: number; p: { x: number; y: number; z: number }; moved: boolean }[] = [];
+    let any = false;
+    for (const [b, r] of this.balls) {
+      const t = b.translation();
+      if (t.z > wallTop + r) continue;
+      const e = { b, r, p: { x: t.x, y: t.y, z: t.z }, moved: false };
+      if (clamp(b, r, e.p)) e.moved = any = true;
+      low.push(e);
+    }
+    if (!any) return;
+    for (let round = 0; round < 4; round++) {
+      let changed = false;
+      for (let i = 0; i < low.length; i++)
+        for (let j = i + 1; j < low.length; j++) {
+          const a = low[i]!;
+          const c = low[j]!;
+          const dx = c.p.x - a.p.x;
+          const dy = c.p.y - a.p.y;
+          const dz = c.p.z - a.p.z;
+          const d = Math.hypot(dx, dy, dz);
+          const pen = a.r + c.r - d;
+          if (pen < 0.002 || d < 1e-9) continue;
+          const k = pen / 2 / d;
+          a.p.x -= dx * k; a.p.y -= dy * k; a.p.z -= dz * k;
+          c.p.x += dx * k; c.p.y += dy * k; c.p.z += dz * k;
+          a.p.z = Math.max(a.p.z, a.r);
+          c.p.z = Math.max(c.p.z, c.r);
+          clamp(a.b, a.r, a.p);
+          clamp(c.b, c.r, c.p);
+          a.moved = c.moved = changed = true;
+        }
+      if (!changed) break;
+    }
+    for (const e of low) if (e.moved) e.b.setTranslation(e.p, true);
+    // the pile doesn't give: a robot pressing into a ball of it stops there
+    for (const robot of this.robots) {
+      for (let k = 0; k < robot.numColliders(); k++) {
+        const col = robot.collider(k);
+        for (const e of low) {
+          if (!e.moved) continue;
+          const shape = this.ballShape(e.r);
+          const c = shape.contactShape(e.p, { w: 1, x: 0, y: 0, z: 0 }, col.shape, col.translation(), col.rotation(), 0);
+          if (!c || c.distance > -0.002) continue;
+          const n = c.normal1; // out of the ball, toward the robot
+          const nl = Math.hypot(n.x, n.y) || 1;
+          const nx = n.x / nl;
+          const ny = n.y / nl;
+          const pen = -c.distance;
+          const rp = robot.translation();
+          robot.setTranslation({ x: rp.x + nx * pen, y: rp.y + ny * pen, z: rp.z }, true);
+          const v = robot.linvel();
+          const into = v.x * nx + v.y * ny;
+          if (into < 0) robot.setLinvel({ x: v.x - into * nx, y: v.y - into * ny, z: v.z }, true);
+        }
+      }
+    }
+  }
+
+  private readonly ballShapes = new Map<number, RAPIER.Ball>();
+  private ballShape(r: number): RAPIER.Ball {
+    let s = this.ballShapes.get(r);
+    if (!s) this.ballShapes.set(r, (s = new RAPIER.Ball(r)));
+    return s;
   }
 
   /** Is any collider of `body` touching a collider in `set`? */

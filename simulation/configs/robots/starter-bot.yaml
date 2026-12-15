@@ -90,7 +90,7 @@ launchers:
       servo: { name: pollen_gate, hub: expansion, port: 0 }
       fullTravelS: 0.45
       openRange: [0.2, 1.0]     # code: closed 0.0, open 0.3
-    feedIntervalS: 0.28
+    feedIntervalS: 0.4             # team (2026-12-15): the real starter bot fires about 0.4 s apart
     spread: { speedPct: 1.92, angleDeg: 0.92 }   # fitted to 70% from red-hive (bun sim shots rate; 86 % of crossings stay in)
     # (estimate) the ball rides over the wheel under a fixed hood: backspin with surface speed =
     # exit speed (+1), less some slip. Backspin lifts it in flight and can bring it back out of the CELL.

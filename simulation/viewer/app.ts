@@ -4,7 +4,7 @@
  * src/replay/format.ts (a 3D viewer can render the same files).
  */
 import type { Replay, Track } from "../src/replay/format.ts";
-import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, flowerAxis, m, type Alliance, type CellSide } from "../src/field/spec.ts";
+import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, flowerAxis, m, type Alliance, type CellSide } from "../src/field/spec.ts";
 import { cellBox, cellFrame, hivePivot } from "../src/field/hive.ts";
 import type { CameraMount } from "../src/replay/format.ts";
 import { buildCameraFrame, decodable, paintCameraFrame, type Ball, type CameraFrame, type TagImages } from "./camera-view.ts";
@@ -320,8 +320,8 @@ function drawStaticField(): void {
   ctx.fillText("AUDIENCE", X(0), Y(-half) + 16 * (window.devicePixelRatio || 1));
 }
 
+/** Draws the HIVE; with no replay loaded it stands at rest (no tilt). */
 function drawHive(t: number): void {
-  if (!replay) return;
   // frame legs (top view)
   const hx = m(HIVE.frameWidthIn / 2);
   const hy = m(HIVE.frameDepthIn / 2);
@@ -329,7 +329,7 @@ function drawHive(t: number): void {
   ctx.lineWidth = 2;
   ctx.strokeRect(X(-hx), Y(hy), 2 * hx * ppm, 2 * hy * ppm);
   for (const a of ["red", "blue"] as Alliance[]) {
-    const tilt = seriesAt(replay.hiveTilt[a].t, replay.hiveTilt[a].v, t) ?? replay.hiveTilt[a].v[0] ?? 0;
+    const tilt = replay ? seriesAt(replay.hiveTilt[a].t, replay.hiveTilt[a].v, t) ?? replay.hiveTilt[a].v[0] ?? 0 : 0;
     const color = css(a === "red" ? "--red" : "--blue");
     for (const side of ["audience", "far"] as CellSide[]) {
       const f = cellFrame(a, side, tilt);
@@ -347,7 +347,8 @@ function drawHive(t: number): void {
       }
       const hull = convexHull(pts);
       const up = f.openingCenter.z > hivePivot(a).z;
-      ctx.globalAlpha = up ? 0.55 : 0.2;
+      // translucent, so the POLLEN and NECTAR inside (drawn later) show through
+      ctx.globalAlpha = up ? 0.22 : 0.1;
       ctx.fillStyle = color;
       poly(hull);
       ctx.fill();
@@ -367,13 +368,36 @@ function drawHive(t: number): void {
         ctx.lineTo(X(base[base.length - 1]!.x), Y(base[base.length - 1]!.y));
         ctx.stroke();
       }
-      // AprilTags
-      ctx.fillStyle = "#e8e8e8";
+      // AprilTags: on the CELL's underside, so dashed outlines at their true size (3.25 in) with IDs
+      const dpr = window.devicePixelRatio || 1;
+      ctx.strokeStyle = "rgba(232,232,232,0.7)";
+      ctx.fillStyle = "rgba(232,232,232,0.85)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 2]);
+      ctx.font = `${Math.round(9 * dpr)}px system-ui`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
       for (const tag of f.tags) {
-        const s = m(APRILTAG.sizeIn) * ppm * 0.5;
-        ctx.fillRect(X(tag.center.x) - s / 2, Y(tag.center.y) - s / 2, s, s);
+        const h = m(APRILTAG.sizeIn) / 2;
+        const c = tag.center;
+        // corners along the tag's own axes, projected to the floor
+        const corner = (sr: number, su: number) => ({ x: c.x + tag.right.x * h * sr + tag.up.x * h * su, y: c.y + tag.right.y * h * sr + tag.up.y * h * su });
+        poly([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]);
+        ctx.stroke();
+        if (m(APRILTAG.sizeIn) * ppm > 14 * dpr) ctx.fillText(String(tag.id), X(c.x), Y(c.y));
       }
+      ctx.setLineDash([]);
+      ctx.textBaseline = "alphabetic";
     }
+    // pivot axle: the HIVE turns about it, at the field's centre line
+    const pv = hivePivot(a);
+    const armHalf = m(HIVE.openingWidthIn / 2);
+    ctx.strokeStyle = "#b9bdc4";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(X(pv.x - armHalf), Y(pv.y));
+    ctx.lineTo(X(pv.x + armHalf), Y(pv.y));
+    ctx.stroke();
   }
 }
 
@@ -442,9 +466,9 @@ function draw(): void {
   ctx.clearRect(0, 0, fieldCanvas.width, fieldCanvas.height);
   if (isOpen()) drawOpenFloor();
   else drawStaticField();
+  if (!isOpen()) drawHive(now);
   if (!replay) return;
   const t = now;
-  if (!isOpen()) drawHive(t);
   const robotObj = replay.scene.objects.find((o) => o.type === "robot")!;
   const allianceColor = css(robotObj.alliance === "blue" ? "--blue" : "--red");
   // trail
@@ -515,8 +539,9 @@ function draw(): void {
       const pz = s.path[(k - 1) * 3 + 2]! / 1000;
       ctx.fillStyle = s.element === "pollen" ? "#f2c200" : s.element === "nectarBlue" ? "#2a5bd4" : "#d42a2a";
       ctx.beginPath();
-      // drawn larger when higher (a cue for height in the top view)
-      ctx.arc(X(px), Y(py), 3 + pz * 3, 0, Math.PI * 2);
+      // true size (as the balls on the field), drawn a little larger when higher (a cue for height)
+      const r = m((s.element === "pollen" ? ELEMENT.pollen : ELEMENT.nectarRed).diaIn) / 2;
+      ctx.arc(X(px), Y(py), Math.max(3, r * ppm * (1 + 0.3 * Math.max(0, pz))), 0, Math.PI * 2);
       ctx.fill();
     }
   }

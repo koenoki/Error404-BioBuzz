@@ -1354,13 +1354,29 @@ export class Simulation implements Host {
     }
   }
 
+  /**
+   * A tipping cell throws its contents out. The cell swings down fast (its opening moves at about
+   * 1 m/s at mid-swing) and the balls leave it rolling, so on the real field they bounce and roll
+   * over a wide area, not into a pile under the opening (team, 2026-12-15). Each ball leaves from
+   * across the opening's width, flung outward 1-2.2 m/s and sideways up to +-0.9 m/s.
+   */
   private spillCell(a: Alliance, side: CellSide, tilt: number): void {
     const f = cellFrame(a, side, tilt);
+    const halfW = m(HIVE.openingWidthIn) / 2;
     for (const e of this.elements.values()) {
       if (e.state !== "cell" || e.cell?.alliance !== a || e.cell.side !== side) continue;
-      const jitter = () => (this.rngField.next() - 0.5) * 0.15;
+      const r = () => this.rngField.next();
+      const across = (r() - 0.5) * 2 * halfW * 0.8;
       const p = f.floorCenterAtOpening;
-      this.releaseToField(e, p.x + jitter(), p.y + jitter(), p.z - 0.05, f.along.x * 0.5 + jitter(), f.along.y * 0.5 + jitter(), -0.5);
+      const x = p.x + f.right.x * across;
+      const y = p.y + f.right.y * across;
+      // horizontal outward direction of the cell
+      const hl = Math.hypot(f.along.x, f.along.y) || 1;
+      const ox = f.along.x / hl;
+      const oy = f.along.y / hl;
+      const out = 1.0 + r() * 1.2;
+      const side_ = (r() - 0.5) * 1.8 + (across / halfW) * 0.4;
+      this.releaseToField(e, x, y, p.z - 0.05, ox * out + f.right.x * side_, oy * out + f.right.y * side_, -0.3 - r() * 0.6);
     }
   }
 
@@ -1473,6 +1489,21 @@ export class Simulation implements Host {
       if (el.lastRec && Math.abs(rec[0]! - el.lastRec[0]!) + Math.abs(rec[1]! - el.lastRec[1]!) + Math.abs(rec[2]! - el.lastRec[2]!) < 3) continue;
       el.lastRec = rec;
       pushPose(el.track, mt, bp, el.body.rotation(), rec);
+    }
+    // balls resting in a CELL have no body: record where they sit (packed, at the HIVE's tilt) so
+    // the viewer shows them inside the CELL, from the match start (the 3 NECTAR) or when they land
+    if ([...this.elements.values()].some((e) => e.state === "cell" && !e.body)) {
+      const { balls, ids } = this.restingBalls();
+      ids.forEach((id, i) => {
+        const el = this.elements.get(id);
+        if (!el || el.body) return;
+        if (el.hiddenSince !== null) this.unhide(el, t);
+        const bp = balls[i]!.pos;
+        const rec = [Math.round(bp.x * 1000), Math.round(bp.y * 1000), Math.round(bp.z * 1000)];
+        if (el.lastRec && Math.abs(rec[0]! - el.lastRec[0]!) + Math.abs(rec[1]! - el.lastRec[1]!) + Math.abs(rec[2]! - el.lastRec[2]!) < 3) return;
+        el.lastRec = rec;
+        pushPose(el.track, mt, bp, { w: 1, x: 0, y: 0, z: 0 }, rec);
+      });
     }
     for (const a of ["red", "blue"] as Alliance[]) {
       const ht = this.hiveTilt[a];
