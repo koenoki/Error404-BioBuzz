@@ -1,7 +1,8 @@
 # The robots each autonomous OpMode is written for (configs/robots), the first being its default:
-# `bun sim run` uses it when --robot is not given, and the match viewer's "Run" bar lists an OpMode
-# under these bots first (any OpMode can still be run on any bot: one written for another bot may
-# crash on a hardware name the bot does not have).
+# `bun sim run` uses it when --robot is not given, and the match viewer's "Run" bar offers an OpMode
+# only for these bots (one written for another bot may crash on a hardware name the bot does not
+# have; `bun sim run <OpMode> --robot <bot>` still runs any pair). An OpMode not listed here is not
+# offered in the viewer.
 org.firstinspires.ftc.teamcode.autonomous.AutonomousUseThisCode: [starter-bot, two-shooter-bot]
 org.firstinspires.ftc.teamcode.autonomous.AutonmousBioBuzzPosition2: [starter-bot]
 org.firstinspires.ftc.teamcode.autonomous.SimGardenVolleyAuto: [starter-bot]

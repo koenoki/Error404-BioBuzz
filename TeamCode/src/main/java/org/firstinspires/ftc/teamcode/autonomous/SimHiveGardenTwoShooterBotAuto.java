@@ -102,14 +102,22 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
     public final double RETURN_X = -18.0;             // second volley: odometry drifts after the GARDEN, keep clear of the centre line
     public final double TURN_X = -22.0;               // turn here: at the start x the corners would cross the centre line
     public final double LANE_X = -52.0;               // clear of the red-wall FLOWER
-    public final double PARK_Y = 36.0;                // partly in the LOADING ZONE, not touching the wall
+    // The LOADING ZONE runs y 25-48 along our alliance wall: park in its audience half (robot y 17-35)
+    // so our alliance partner can park in the far half (y 36.5-48) too.
+    // Dead reckoning drifts several inches over the 85 in from the audience wall, so the robot first
+    // drives into the far wall (resets y) and parks from there, 37 in back.
+    public final double PARK_Y = 26.5;                // partly in the LOADING ZONE, not touching the wall (lands ~1.5 in short)
+    public final double FAR_APPROACH_Y = 56.0;        // drive here, then creep into the far wall
+    public final double PARK_POWER = 0.8;             // the park legs are long
+    public final double FAR_WALL_Y = 63.0;            // robot centre flush against the far wall (18 in robot)
+    public final double STALL_TPS = 250;              // wheel ticks/s under which a wall bump has stopped (~30 % of free speed)
     public final double WALL_GAP_IN = 3.0;            // how far to back off the wall after finding it
     public final double ROUTE_POWER = 0.7;
     public final double TICKS_PER_INCH = 537.7 / (2 * Math.PI * 2.047);   // goBILDA 312 rpm, 104 mm wheels
     // Parking is worth 5 (PARK) + 3 (LEAVE): the second volley stops firing at this match time so the
-    // park leg (about 9.5 s in the simulator, from the start spot to the LOADING ZONE) always finishes
-    // before AUTO ends at 30 s. A normal run fires its last shot near 16 s, well before it.
-    public final double PARK_LEG_S = 10.5;
+    // park leg (in the simulator at most 11.5 s from the last shot, via the far wall, to the LOADING
+    // ZONE) always finishes before AUTO ends at 30 s. A normal run fires its last shot by about 17 s.
+    public final double PARK_LEG_S = 11.5;
     public final double LAST_SHOT_BY_S = 30.0 - PARK_LEG_S - 0.5;
     // ==========================================
 
@@ -222,9 +230,13 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
             pollenLauncher.setVelocity(0);
             pollenGate.setPosition(POLLEN_GATE_CLOSED);
 
-            // 4. park partly in the LOADING ZONE, off the wall (always: PARK 5 + LEAVE 3)
+            // 4. park in the audience half of the LOADING ZONE, off the wall (always: PARK 5 + LEAVE 3)
+            ROUTE_POWER_NOW = PARK_POWER;
             driveTo(RETURN_X, GARDEN_Y, 90);
             driveTo(LANE_X, GARDEN_Y, 90);
+            driveTo(LANE_X, FAR_APPROACH_Y, 90);
+            wallBump(0.3);
+            estY = FAR_WALL_Y;
             driveTo(LANE_X, PARK_Y, 90);
             strafeToWall();
             driveInches(0, -WALL_GAP_IN, 90);
@@ -327,13 +339,16 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
     private void strafeToWall() {
         ElapsedTime t = new ElapsedTime();
         ElapsedTime still = new ElapsedTime();
+        ElapsedTime sample = new ElapsedTime();
         int last = rightFrontDrive.getCurrentPosition();
         while (opModeIsActive() && t.seconds() < 3) {
             double turn = Math.max(-0.3, Math.min(0.3, wrap(90 - fieldHeading()) * 0.03));
             double l = 0.35;
             setDrivePower(-l - turn, l + turn, l - turn, -l + turn);
             int now = rightFrontDrive.getCurrentPosition();
-            if (Math.abs(now - last) > 2) still.reset();
+            // against a wall the wheels still slip a little: stopped is under STALL_TPS, not zero
+            if (Math.abs(now - last) / Math.max(sample.seconds(), 1e-3) > STALL_TPS) still.reset();
+            sample.reset();
             last = now;
             if (t.seconds() > 0.4 && still.seconds() > 0.25) break;
             sleep(20);
@@ -344,15 +359,22 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
 
     /** Backs up (holding the start heading) until the robot stops against the wall. */
     private void backToWall() {
+        wallBump(-0.3);
+    }
+
+    /** Drives straight (power f: + forward, - back) holding the start heading until the robot stops against a wall. */
+    private void wallBump(double f) {
         ElapsedTime t = new ElapsedTime();
         ElapsedTime still = new ElapsedTime();
+        ElapsedTime sample = new ElapsedTime();
         int last = rightFrontDrive.getCurrentPosition();
         while (opModeIsActive() && t.seconds() < 2.5) {
             double turn = Math.max(-0.3, Math.min(0.3, wrap(START_HEADING_DEG - fieldHeading()) * 0.03));
-            double f = -0.3;
             setDrivePower(f - turn, f + turn, f - turn, f + turn);
             int now = rightFrontDrive.getCurrentPosition();
-            if (Math.abs(now - last) > 2) still.reset();
+            // against a wall the wheels still slip a little: stopped is under STALL_TPS, not zero
+            if (Math.abs(now - last) / Math.max(sample.seconds(), 1e-3) > STALL_TPS) still.reset();
+            sample.reset();
             last = now;
             if (t.seconds() > 0.4 && still.seconds() > 0.25) break;
             sleep(20);
