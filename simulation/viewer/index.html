@@ -7,20 +7,21 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body class="match">
-    <header>
+    <!-- Pick a bot and an auto, then watch one of its past runs or simulate a new one from a start
+         pose. A replay file dropped on the page opens too. -->
+    <form id="run-bar" class="run-bar">
       <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
-      <select id="replay-select" aria-label="Replay"></select>
-      <label class="file">Open file… <input id="file-input" type="file" accept=".gz,.json" /></label>
-      <span id="meta"></span>
-      <a class="nav" href="/dashboard">Optimization →</a>
-    </header>
-    <form id="run-bar" class="run-bar" title="Run an autonomous in the simulator and show it">
-      <span class="run-title">Run</span>
-      <label>1. Bot <select id="run-robot" aria-label="Bot"></select></label>
-      <label>2. Auto <select id="run-opmode" aria-label="Autonomous OpMode"></select></label>
-      <label>Start <select id="run-start" aria-label="Start pose"></select></label>
-      <button id="run-go" type="submit">▶ Simulate</button>
+      <label class="needs-server">1. Bot <select id="run-robot" aria-label="Bot"></select></label>
+      <label class="needs-server">2. Auto <select id="run-opmode" aria-label="Autonomous OpMode"></select></label>
+      <span class="step">
+        <span class="needs-server">3.</span>
+        <label title="Saved runs of this bot and auto, newest first">Past run <select id="replay-select" aria-label="Past run"></select></label>
+        <span class="or needs-server">or</span>
+        <label class="needs-server" title="Where the robot starts in a new run">Start <select id="run-start" aria-label="Start pose"></select></label>
+        <button id="run-go" class="needs-server" type="submit">▶ Simulate</button>
+      </span>
       <span id="run-status" role="status"></span>
+      <a class="nav" href="/dashboard" title="Compare versions of an auto over many simulated matches">Optimization →</a>
     </form>
     <main>
       <section class="field-wrap">
