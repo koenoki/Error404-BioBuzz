@@ -14,6 +14,7 @@ import type { Scenario } from "./scenario.ts";
 import type { Replay } from "../replay/format.ts";
 import { isSimSignal } from "../translator/runtime.ts";
 import { installPedro, pedroRoots } from "../libs/pedro.ts";
+import { codeVersion, robotConfigHash, simVersion, storeSource, type CodeVersion } from "./version.ts";
 
 export const SIM_ROOT = resolve(import.meta.dir, "../..");
 export const REPO_ROOT = resolve(SIM_ROOT, "..");
@@ -26,6 +27,8 @@ export interface CompiledOpMode {
   /** OpMode metadata from annotations. */
   meta: { kind: "autonomous" | "teleop" | "none"; name: string; group: string; disabled: boolean };
   ctor: new () => OpMode;
+  /** The Java it was translated from (src/sim/version.ts); a copy is kept in runs/sources/. */
+  version: CodeVersion;
 }
 
 /** Hash of every .java file under the roots (translation cache key). */
@@ -89,12 +92,18 @@ export async function compileOpMode(entry: string, codeRoots: string[] = [TEAMCO
   const ctor = mod[res.entryExport];
   if (typeof ctor !== "function") throw new Error(`generated module ${res.entryModule} has no export ${res.entryExport}`);
   const m = ctor.__opmode ?? {};
+  const version = codeVersion(
+    res.units.map((u) => u.javaPath),
+    codeRoots,
+  );
+  storeSource(version);
   return {
     entry,
     module: res.entryModule,
     exportName: res.entryExport,
     meta: { kind: m.kind ?? "none", name: m.name ?? res.entryExport, group: m.group ?? "", disabled: !!m.disabled },
     ctor,
+    version,
   };
 }
 
@@ -130,6 +139,12 @@ export async function runMatch(op: CompiledOpMode, robot: RobotConfig, scenario:
   setHost(null);
   const result = sim.result();
   const replay = opts.record === false ? null : sim.replay({ opmode: op.meta.name, javaClass: op.entry });
+  if (replay && op.version) {
+    const { id, commit, dirty } = op.version;
+    replay.meta.code = { version: id, commit, dirty };
+    replay.meta.simSha = simVersion();
+    replay.meta.robotSha = robotConfigHash(robot);
+  }
   const wallS = (performance.now() - t0) / 1000;
   if (!opts.keepSim) sim.free();
   return { result, replay, wallS, sim };

@@ -1,7 +1,9 @@
 /**
  * Results database (R-O4): variants (with their Java source and diff from the base), batches
- * (a variant on a scenario set), runs (per-scenario metrics and replay path), and notes (what was
- * learned). SQLite in runs/results.sqlite.
+ * (a variant on a scenario set), runs (per-scenario metrics and replay path), notes (what was
+ * learned), and match_runs (single runs: `bun sim run` and the match viewer's Simulate). Batches
+ * and match runs carry the code version they ran (src/sim/version.ts). SQLite in
+ * runs/results.sqlite.
  */
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
@@ -36,6 +38,30 @@ export interface BatchRow {
   finished: string | null;
   wallS: number;
   summary: Summary | null;
+  /** Code version of every Java file the OpMode used (null in batches from before it was recorded). */
+  codeVersion: string | null;
+}
+
+/** One single run (not part of a batch). */
+export interface MatchRunRow {
+  id: number;
+  created: string;
+  fqn: string;
+  robot: string;
+  robotSha: string;
+  codeVersion: string;
+  commit: string | null;
+  dirty: boolean;
+  simSha: string;
+  scenarioId: string;
+  startName: string;
+  seed: number;
+  autoPoints: number;
+  score: number;
+  crashed: string | null;
+  wallS: number;
+  replay: string | null;
+  result: MatchResult;
 }
 
 export interface RunRow {
@@ -113,6 +139,27 @@ CREATE TABLE IF NOT EXISTS runs (
   result TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS runs_batch ON runs(batch_id);
+CREATE TABLE IF NOT EXISTS match_runs (
+  id INTEGER PRIMARY KEY,
+  created TEXT NOT NULL,
+  fqn TEXT NOT NULL,
+  robot TEXT NOT NULL,
+  robot_sha TEXT NOT NULL,
+  code_version TEXT NOT NULL,
+  git_commit TEXT,
+  dirty INTEGER NOT NULL,
+  sim_sha TEXT NOT NULL,
+  scenario_id TEXT NOT NULL,
+  start_name TEXT NOT NULL,
+  seed INTEGER NOT NULL,
+  auto_points INTEGER NOT NULL,
+  score INTEGER NOT NULL,
+  crashed TEXT,
+  wall_s REAL NOT NULL,
+  replay TEXT,
+  result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS match_runs_fqn ON match_runs(fqn, code_version);
 CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY,
   variant_id INTEGER REFERENCES variants(id),
@@ -130,7 +177,17 @@ export class ResultsDb {
     if (!readonly_) {
       this.db.exec("PRAGMA journal_mode = WAL;");
       this.db.exec(SCHEMA);
+      if (!this.columns("batches").includes("code_version")) this.db.exec("ALTER TABLE batches ADD COLUMN code_version TEXT");
     }
+  }
+
+  private columns(table: string): string[] {
+    return (this.db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  }
+
+  /** False on a read-only database written before the table existed. */
+  private hasTable(table: string): boolean {
+    return !!this.db.query(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table);
   }
 
   close(): void {
@@ -158,11 +215,51 @@ export class ResultsDb {
     return (this.db.query(`SELECT * FROM variants ORDER BY id`).all() as any[]).map(toVariant);
   }
 
-  startBatch(b: { variantId: number; setName: string; setSha: string; robot: string; robotSha: string; sourceSha: string; source: string; n: number }): number {
+  startBatch(b: { variantId: number; setName: string; setSha: string; robot: string; robotSha: string; sourceSha: string; source: string; n: number; codeVersion?: string | null }): number {
     const r = this.db
-      .query(`INSERT INTO batches (variant_id, set_name, set_sha, robot, robot_sha, source_sha, source, n, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-      .get(b.variantId, b.setName, b.setSha, b.robot, b.robotSha, b.sourceSha, b.source, b.n, new Date().toISOString()) as { id: number };
+      .query(`INSERT INTO batches (variant_id, set_name, set_sha, robot, robot_sha, source_sha, source, n, started, code_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+      .get(b.variantId, b.setName, b.setSha, b.robot, b.robotSha, b.sourceSha, b.source, b.n, new Date().toISOString(), b.codeVersion ?? null) as { id: number };
     return r.id;
+  }
+
+  addMatchRun(r: Omit<MatchRunRow, "id" | "created" | "autoPoints" | "score" | "crashed">): number {
+    const row = this.db
+      .query(
+        `INSERT INTO match_runs (created, fqn, robot, robot_sha, code_version, git_commit, dirty, sim_sha, scenario_id, start_name, seed, auto_points, score, crashed, wall_s, replay, result)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      )
+      .get(
+        new Date().toISOString(),
+        r.fqn,
+        r.robot,
+        r.robotSha,
+        r.codeVersion,
+        r.commit,
+        r.dirty ? 1 : 0,
+        r.simSha,
+        r.scenarioId,
+        r.startName,
+        r.seed,
+        r.result.autoPoints,
+        r.result.score ?? r.result.autoPoints,
+        r.result.crashed,
+        r.wallS,
+        r.replay,
+        JSON.stringify(r.result),
+      ) as { id: number };
+    return row.id;
+  }
+
+  /** Single runs, newest first (optionally of one OpMode / bot / code version). */
+  matchRuns(filter: { fqn?: string; robot?: string; codeVersion?: string } = {}): MatchRunRow[] {
+    if (!this.hasTable("match_runs")) return [];
+    return (
+      this.db
+        .query(
+          `SELECT * FROM match_runs WHERE ($fqn IS NULL OR fqn = $fqn) AND ($robot IS NULL OR robot = $robot) AND ($cv IS NULL OR code_version = $cv) ORDER BY id DESC`,
+        )
+        .all({ $fqn: filter.fqn ?? null, $robot: filter.robot ?? null, $cv: filter.codeVersion ?? null }) as any[]
+    ).map(toMatchRun);
   }
 
   addRun(batchId: number, scenario: Scenario & { startName?: string }, result: MatchResult, wallS: number, replay: string | null): void {
@@ -218,9 +315,13 @@ export class ResultsDb {
   }
 
   /** The latest finished batch of a variant on a set version with the same source and robot, if any. */
-  latestBatch(variant: string, setName: string, opts: { setSha?: string; sourceSha?: string; robotSha?: string } = {}): BatchRow | null {
+  latestBatch(variant: string, setName: string, opts: { setSha?: string; sourceSha?: string; robotSha?: string; codeVersion?: string } = {}): BatchRow | null {
     const all = this.batches({ setName, variant }).filter(
-      (b) => (!opts.setSha || b.setSha === opts.setSha) && (!opts.sourceSha || b.sourceSha === opts.sourceSha) && (!opts.robotSha || b.robotSha === opts.robotSha),
+      (b) =>
+        (!opts.setSha || b.setSha === opts.setSha) &&
+        (!opts.sourceSha || b.sourceSha === opts.sourceSha) &&
+        (!opts.robotSha || b.robotSha === opts.robotSha) &&
+        (!opts.codeVersion || b.codeVersion === opts.codeVersion),
     );
     return all[all.length - 1] ?? null;
   }
@@ -263,6 +364,30 @@ function toBatch(r: any): BatchRow {
     finished: r.finished,
     wallS: r.wall_s,
     summary: r.summary ? JSON.parse(r.summary) : null,
+    codeVersion: r.code_version ?? null,
+  };
+}
+
+function toMatchRun(r: any): MatchRunRow {
+  return {
+    id: r.id,
+    created: r.created,
+    fqn: r.fqn,
+    robot: r.robot,
+    robotSha: r.robot_sha,
+    codeVersion: r.code_version,
+    commit: r.git_commit,
+    dirty: !!r.dirty,
+    simSha: r.sim_sha,
+    scenarioId: r.scenario_id,
+    startName: r.start_name,
+    seed: r.seed,
+    autoPoints: r.auto_points,
+    score: r.score,
+    crashed: r.crashed,
+    wallS: r.wall_s,
+    replay: r.replay,
+    result: JSON.parse(r.result),
   };
 }
 

@@ -17,6 +17,7 @@ import { createVariant, listVariants, resolveVariant, variantDiff, writeToTeamCo
 import { diffSize } from "../batch/diff.ts";
 import { slug } from "../replay/io.ts";
 import { robotPath } from "./sysid.ts";
+import { simVersion } from "../sim/version.ts";
 
 export const RUNS_DIR = join(SIM_ROOT, "runs");
 export const DB_PATH = join(RUNS_DIR, "results.sqlite");
@@ -32,23 +33,7 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 const f1 = (x: number) => (Number.isFinite(x) ? x.toFixed(1) : "-");
 
 /** Hash of the simulator's own code: results are comparable only under the same engine. */
-const engineHash = (() => {
-  let memo: string | null = null;
-  return () => {
-    if (memo) return memo;
-    const h = createHash("sha256");
-    const walk = (d: string) => {
-      for (const f of readdirSync(d).sort()) {
-        const p = join(d, f);
-        if (statSync(p).isDirectory()) {
-          if (f !== "batch" && f !== "cli") walk(p);
-        } else if (f.endsWith(".ts")) h.update(readFileSync(p));
-      }
-    };
-    walk(join(SIM_ROOT, "src"));
-    return (memo = h.digest("hex").slice(0, 12));
-  };
-})();
+const engineHash = simVersion;
 
 const robotKey = (robot: RobotConfig) => createHash("sha256").update(JSON.stringify(robot)).update(engineHash()).digest("hex").slice(0, 12);
 
@@ -90,12 +75,13 @@ async function batchOf(db: ResultsDb, v: Variant, o: RunOpts): Promise<{ batch: 
   const rk = robotKey(o.robot);
   const scenarios = sampleScenarios(o.set, v.defaultStart, motorNames(o.robot)).slice(0, o.n ?? o.set.spec.count);
   const row = db.upsertVariant({ name: v.name, fqn: v.fqn, base: v.base, sourcePath: v.sourcePath, source: v.source, sourceSha: v.sourceSha, diff: variantDiff(v) });
+  // compiled first: the code version covers every Java file it uses, not just the OpMode's own
+  const op = await compile(v);
   if (!o.force) {
-    const prev = db.latestBatch(v.name, o.set.spec.name, { setSha: o.set.sha, sourceSha: v.sourceSha, robotSha: rk });
+    const prev = db.latestBatch(v.name, o.set.spec.name, { setSha: o.set.sha, sourceSha: v.sourceSha, robotSha: rk, codeVersion: op.version.id });
     if (prev && prev.n === scenarios.length) return { batch: prev, cached: true };
   }
-  const op = await compile(v);
-  const batchId = db.startBatch({ variantId: row.id, setName: o.set.spec.name, setSha: o.set.sha, robot: o.robotName, robotSha: rk, sourceSha: v.sourceSha, source: v.source, n: scenarios.length });
+  const batchId = db.startBatch({ variantId: row.id, setName: o.set.spec.name, setSha: o.set.sha, robot: o.robotName, robotSha: rk, sourceSha: v.sourceSha, source: v.source, n: scenarios.length, codeVersion: op.version.id });
   const dir = join(RUNS_DIR, `batch-${String(batchId).padStart(4, "0")}-${slug(v.name)}`);
   if (o.replays) mkdirSync(dir, { recursive: true });
   const t0 = performance.now();

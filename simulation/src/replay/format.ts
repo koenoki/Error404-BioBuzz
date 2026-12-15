@@ -99,6 +99,12 @@ export interface Replay {
     environment?: "match" | "open";
     /** The robot's cameras: mount (robot frame, in/deg) and intrinsics at the configured resolution. */
     cameras?: CameraMount[];
+    /** The code that ran (src/sim/version.ts): its source is kept in runs/sources/<version>/. Absent in older replays. */
+    code?: { version: string; commit: string | null; dirty: boolean };
+    /** Simulator code version (src/sim/version.ts simVersion). */
+    simSha?: string;
+    /** Bot config hash. */
+    robotSha?: string;
   };
   scene: { field: string; objects: SceneObject[] };
   tracks: Record<string, Track>;

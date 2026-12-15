@@ -47,6 +47,15 @@ drop it on the page. Which bots an auto is written for
 is in `configs/opmode-robots.yaml` (the first is also `bun sim run`'s default `--robot` for it). From the terminal:
 `make view BOT=two-shooter-bot AUTO=SimHiveGardenTwoShooterBotAuto` opens the page and runs it.
 
+**Run history and code versions.** Every run records which code ran: its **code version** is a
+hash of the Java files the auto actually uses (the auto and the TeamCode classes it reaches, such
+as `BallCounter` or Pedro `Constants`), with the git commit and whether those files had uncommitted
+changes. A copy of that Java is kept once per version in `runs/sources/<version>/`, so the code
+behind any run can be read and run again after TeamCode has moved on. Single runs (`bun sim run`,
+Simulate) are recorded in `runs/results.sqlite` (`match_runs`), batches with their code version;
+replays carry it in `meta.code`, with the simulator's and bot config's versions (`simSha`,
+`robotSha`). A batch is reused only when the code version, too, is unchanged.
+
 Start poses are in `configs/starts.yaml`; each OpMode's default is in `configs/opmodes.yaml`.
 `red-hive` / `blue-hive` (against the wall behind our HIVE, facing its raised CELL) is the team's
 confirmed start for AutonomousUseThisCode; the `pos1` / `pos2` poses are still guesses.
