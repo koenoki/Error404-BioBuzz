@@ -1,7 +1,58 @@
-.PHONY: claude codex
+.PHONY: help claude codex view view-match view-launcher
+
+.DEFAULT_GOAL := help
+
+# Simulator viewer: one server, one page per simulation (simulation/viewer/sims/registry.ts).
+SIM_DIR := simulation
+PORT    ?= 5173
+HOST    ?= 127.0.0.1
+SIM     ?=
+# bun is often only on the interactive PATH (~/.bun/bin), not Make's /bin/sh.
+BUN     ?= $(shell command -v bun 2>/dev/null || echo $(HOME)/.bun/bin/bun)
+export PATH := $(dir $(BUN)):$(PATH)
+
+help: ## list the targets
+	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
 
 claude: ## launch Claude Code
 	claude --dangerously-skip-permissions --model opus
 
 codex: ## launch Codex
 	codex --dangerously-bypass-approvals-and-sandbox
+
+view: ## view a simulation in the browser: SIM=match|launcher, asks when unset (PORT, HOST)
+	@sim="$(SIM)"; \
+	if [ -z "$$sim" ] && [ -t 0 ]; then \
+		echo "Which simulation?"; \
+		echo "  1) FTC match (autonomous replays, optimization dashboard)"; \
+		echo "  2) Launcher design"; \
+		printf "Choose [1/2]: "; read choice; \
+		case "$$choice" in 1|match) sim=match;; 2|launcher) sim=launcher;; *) echo "no choice: opening the home page";; esac; \
+	fi; \
+	case "$$sim" in \
+		match)    path=/match;; \
+		launcher) path=/launcher;; \
+		"")       path=/;; \
+		*) echo "unknown SIM='$$sim' (use match or launcher)"; exit 2;; \
+	esac; \
+	[ -d $(SIM_DIR)/node_modules ] || (cd $(SIM_DIR) && $(BUN) install --frozen-lockfile); \
+	url="http://$(HOST):$(PORT)$$path"; \
+	opener=""; \
+	if [ -n "$$BROWSER" ]; then opener="$$BROWSER"; \
+	elif [ "$$(uname)" = Darwin ]; then opener=open; \
+	elif [ -n "$$DISPLAY$$WAYLAND_DISPLAY" ] && command -v xdg-open >/dev/null; then opener=xdg-open; fi; \
+	if [ -n "$$opener" ]; then \
+		echo ">>> opening $$url"; \
+		( sleep 1; $$opener "$$url" >/dev/null 2>&1 ) & \
+	else \
+		echo ">>> no browser on this machine. On your computer run:"; \
+		echo "      ssh -N -L $(PORT):127.0.0.1:$(PORT) $$(whoami)@<this-server>"; \
+		echo "    then open $$url   (Ctrl-C here stops the viewer)"; \
+	fi; \
+	cd $(SIM_DIR) && exec $(BUN) sim view --port $(PORT) --host $(HOST)
+
+view-match: ## view the FTC match replays in the browser
+	@$(MAKE) --no-print-directory view SIM=match
+
+view-launcher: ## view the launcher design simulation in the browser
+	@$(MAKE) --no-print-directory view SIM=launcher
