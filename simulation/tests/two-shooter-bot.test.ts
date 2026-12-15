@@ -12,7 +12,7 @@ import { compileOpMode, runMatch, TEAMCODE_ROOT } from "../src/sim/run.ts";
 import { resolveStart } from "../src/sim/starts.ts";
 import { setHost } from "../src/sdk/host.ts";
 import type { DistancePort, MotorPort } from "../src/sdk/ports.ts";
-import { FOULS } from "../src/field/spec.ts";
+import { FOULS, ZONES } from "../src/field/spec.ts";
 
 const twoShooterBot = loadRobotConfig(join(import.meta.dir, "../configs/robots/two-shooter-bot.yaml"));
 const starter = loadRobotConfig(join(import.meta.dir, "../configs/robots/starter-bot.yaml"));
@@ -190,9 +190,11 @@ describe("Pedro Pathing on two-shooter-bot", () => {
     expect(r.result.tips).toBeGreaterThan(0);
     expect(r.result.park).toBe(true);
     expect(r.result.leave).toBe(true);
-    // pedro/Constants.java: parks at (-60, 36) after resetting x on the alliance wall
+    // parks at (-60, 25.5) after resetting y on the far wall and x on the alliance wall: the audience
+    // half of the LOADING ZONE (y 25-48), so the 18 in robot leaves the far half (y > 36.5) to the partner
     expect(Math.abs(r.result.final.xIn + 60)).toBeLessThan(1.5);
-    expect(Math.abs(r.result.final.yIn - 36)).toBeLessThan(1.5);
+    expect(Math.abs(r.result.final.yIn - 25.5)).toBeLessThan(1.5);
+    expect(r.result.final.yIn + 9).toBeLessThan((ZONES.loading.red.yMin + ZONES.loading.red.yMax) / 2);
   }, 120_000);
 
   test("bun sim pedro-tune runs the team's ForesightTuner and reproduces pedro/Constants.java", async () => {
