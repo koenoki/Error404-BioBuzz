@@ -45,7 +45,13 @@ header a.nav { margin-left: auto; color: var(--text-primary); text-decoration: n
 #run-status.good { color: var(--good); }
 main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 0; }
 .field-wrap { position: relative; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: 8px; }
-#field { flex: 1; width: 100%; min-height: 0; }
+#field { flex: 1; width: 100%; min-height: 0; cursor: grab; touch-action: none; }
+#field.dragging { cursor: grabbing; }
+.view-pick { display: inline-flex; gap: 0; align-items: center; }
+.view-pick button { padding: 0 8px; font-size: 12px; border-radius: 0; }
+.view-pick button:first-of-type { margin-left: 6px; border-radius: 4px 0 0 4px; }
+.view-pick button:last-of-type { border-radius: 0 4px 4px 0; border-left: none; }
+.view-pick button[aria-pressed="true"] { background: var(--series-1); border-color: var(--series-1); }
 .toggles { display: flex; gap: 14px; color: var(--text-secondary); padding-top: 4px; }
 aside { border-left: 1px solid var(--border); padding: 8px 12px; overflow: auto; }
 aside h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); margin: 14px 0 4px; }

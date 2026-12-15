@@ -86,6 +86,14 @@ squares are the AprilTags under each CELL, with their IDs; the grey bar is the p
 flywheel/battery charts. Keys: space = play/pause, arrows = step (shift = 1 s). A replay file
 can also be dropped onto the page.
 
+**3D view.** *View: top | 3D* under the field tilts it (3D, seen from the audience side); drag the
+field to tilt and turn it (sideways turns, up and down tilts), double-click it for the top view
+again. It works while the replay plays, and the page remembers the angle. Tilted, the walls,
+FLOWERs, HIVE (frame, arms, CELLs with their openings and tags), the robot (a block its height),
+balls at their height (with a shadow under those in the air) and the shot arcs stand up; the
+trail, ghost, real-robot overlay and camera wedge lie on the floor. It is a simple orthographic
+view drawn with the same 2D canvas calls as the top view (no WebGL), so it costs no more to play.
+
 The **camera panel** shows what the robot's camera sees at every moment of the replay, in fast and
 faithful mode alike: the field, HIVE (at its tilt), CELLs, POLLEN and NECTAR, and the CELL
 AprilTags with their real tag36h11 patterns, projected through the camera's mount and intrinsics.

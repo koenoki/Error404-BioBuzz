@@ -27,13 +27,16 @@
     </form>
     <main>
       <section class="field-wrap">
-        <canvas id="field" aria-label="Field, top view"></canvas>
+        <canvas id="field" aria-label="Field, from above or tilted"></canvas>
         <div class="toggles">
           <label id="toggle-paths"><input type="checkbox" id="opt-paths" checked /> shot paths <span class="shot-key"><i class="swatch shot-in"></i>in <i class="swatch shot-out"></i>came out <i class="swatch shot-miss"></i>missed</span></label>
           <label><input type="checkbox" id="opt-trail" checked /> robot trail</label>
           <label><input type="checkbox" id="opt-ghost" checked /> <i class="swatch dash ghost"></i><span id="ghost-label">odometry ghost</span></label>
           <label id="overlay-toggle" hidden><input type="checkbox" id="opt-overlay" checked /> <i class="swatch real"></i><span id="overlay-label">real robot</span></label>
           <label id="toggle-camera"><input type="checkbox" id="opt-camera" checked /> camera view</label>
+          <span class="view-pick" title="Drag the field to tilt and turn it; double-click it for the top view">
+            View <button type="button" id="view-top" aria-pressed="true">top</button><button type="button" id="view-3d" aria-pressed="false">3D</button>
+          </span>
         </div>
       </section>
       <section id="camera-dock" hidden></section>

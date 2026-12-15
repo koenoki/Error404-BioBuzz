@@ -1,7 +1,7 @@
 /**
- * 2D replay viewer: top-down field, robot, elements, shots, HIVE state, telemetry, events,
- * and channel charts, all driven by one match-time cursor. Renders the replay format in
- * src/replay/format.ts (a 3D viewer can render the same files).
+ * Replay viewer: the field from above (or tilted and turned for a simple 3D look), robot,
+ * elements, shots, HIVE state, telemetry, events, and channel charts, all driven by one match-time
+ * cursor. Renders the replay format in src/replay/format.ts.
  */
 import type { Replay, Track } from "../src/replay/format.ts";
 import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, flowerAxis, m, type Alliance, type CellSide } from "../src/field/spec.ts";
@@ -10,7 +10,20 @@ import type { CameraMount } from "../src/replay/format.ts";
 import { buildCameraFrame, decodable, paintCameraFrame, type Ball, type CameraFrame, type TagImages } from "./camera-view.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+/** A theme colour; read once (getComputedStyle on every draw costs real time at 60 frames a second). */
+const cssCache = new Map<string, string>();
+const css = (v: string) => {
+  let c = cssCache.get(v);
+  if (c === undefined) cssCache.set(v, (c = getComputedStyle(document.documentElement).getPropertyValue(v).trim()));
+  return c;
+};
+/** The times of a list of timed records, made once per list rather than on every frame. */
+const timesCache = new WeakMap<object, number[]>();
+const times = (a: { t: number }[]) => {
+  let ts = timesCache.get(a);
+  if (!ts) timesCache.set(a, (ts = a.map((x) => x.t)));
+  return ts;
+};
 
 let replay: Replay | null = null;
 let now = 0;
@@ -246,15 +259,69 @@ function computeView(r: Replay): void {
   view = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(2.5, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad) };
 }
 
+// ------------------------------------------------------------------ 3D view
+//
+// The field can be tilted and turned: an orthographic camera, so the floor (and any plane parallel
+// to it) maps to the screen by an affine transform. The flat drawing code below draws in top-view
+// pixels (X, Y); ground(h) sets the canvas transform that lays that drawing on the plane at height
+// h. Things with height (walls, flowers, the HIVE, the robot's sides, balls in the air, shot arcs)
+// are projected point by point with P() and painted back to front. No WebGL, no per-pixel work:
+// a frame costs the same few hundred canvas calls as the flat view.
+
+/** Camera: turn about the vertical (rad) and tilt away from straight down (rad); 0, 0 = top view. */
+const cam = { yaw: 0, tilt: 0 };
+const MAX_TILT = (80 * Math.PI) / 180;
+const PRESET_3D = { yaw: 0, tilt: (55 * Math.PI) / 180 };
+let cyw = 1;
+let syw = 0;
+let ct = 1;
+let st = 0;
+/** Screen point of the view centre on the floor. */
+let cx0 = 0;
+let cy0 = 0;
+const tilted = () => st > 1e-3;
+
+/** Field point (m) -> canvas pixels. */
+function P(x: number, y: number, z: number): [number, number] {
+  const xr = x - view.cx;
+  const yr = y - view.cy;
+  return [cx0 + ppm * (cyw * xr - syw * yr), cy0 - ppm * (ct * (syw * xr + cyw * yr) + st * z)];
+}
+
+/** Distance from the camera along its view (larger = farther), for painting back to front. */
+function depth(x: number, y: number, z: number): number {
+  return (syw * (x - view.cx) + cyw * (y - view.cy)) * st - z * ct;
+}
+
+/** Lays the top-view drawing (X, Y pixels) on the horizontal plane at height h (m). */
+function ground(h = 0): void {
+  ctx.setTransform(cyw, -ct * syw, syw, ct * cyw, cx0 - cyw * cx0 - syw * cy0, cy0 + ct * syw * cx0 - ct * cyw * cy0 - ppm * h * st);
+}
+/** Back to plain canvas pixels, for P(). */
+const screen = () => ctx.setTransform(1, 0, 0, 1, 0, 0);
+
 function fit(): void {
   const r = fieldCanvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
-  fieldCanvas.width = Math.round(r.width * dpr);
-  fieldCanvas.height = Math.round(r.height * dpr);
-  const size = Math.min(fieldCanvas.width, fieldCanvas.height) - 40 * dpr;
-  ppm = size / view.size;
-  ox = fieldCanvas.width / 2 - view.cx * ppm;
-  oy = fieldCanvas.height / 2 - 8 * dpr + view.cy * ppm;
+  const w = Math.round(r.width * dpr);
+  const h = Math.round(r.height * dpr);
+  // resizing a canvas reallocates it: only when the size changed
+  if (fieldCanvas.width !== w || fieldCanvas.height !== h) {
+    fieldCanvas.width = w;
+    fieldCanvas.height = h;
+  }
+  cyw = Math.cos(cam.yaw);
+  syw = Math.sin(cam.yaw);
+  ct = Math.cos(cam.tilt);
+  st = Math.sin(cam.tilt);
+  // fit the turned square, and the tallest thing on it (the raised HIVE cells, or the robot)
+  const span = view.size * (Math.abs(cyw) + Math.abs(syw));
+  const tall = isOpen() ? 0.5 : 1.8;
+  ppm = Math.min((w - 40 * dpr) / span, (h - 40 * dpr) / (span * ct + tall * st));
+  cx0 = w / 2;
+  cy0 = h / 2 - 8 * dpr + (tall * st * ppm) / 2;
+  ox = cx0 - view.cx * ppm;
+  oy = cy0 + view.cy * ppm;
 }
 
 /** Open floor: foam tiles around the area used, no field elements. */
@@ -368,8 +435,8 @@ function drawStaticField(): void {
   ctx.moveTo(X(half), Y(-half));
   ctx.lineTo(X(half), Y(half));
   ctx.stroke();
-  // flowers
-  for (let i = 0; i < FLOWER.positions.length; i++) {
+  // flowers (standing up in a tilted view: drawFlower3D)
+  for (let i = 0; tilted() ? false : i < FLOWER.positions.length; i++) {
     const a = flowerAxis(i);
     ctx.fillStyle = "#6b5a2e";
     ctx.strokeStyle = "#c9a227";
@@ -386,85 +453,189 @@ function drawStaticField(): void {
   ctx.fillText("AUDIENCE", X(0), Y(-half) + 16 * (window.devicePixelRatio || 1));
 }
 
-/** Draws the HIVE; with no replay loaded it stands at rest (no tilt). */
-function drawHive(t: number): void {
-  // frame legs (top view)
+/** A closed polygon in canvas pixels (from P()). */
+function spoly(pts: [number, number][]): void {
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+}
+
+/** The perimeter walls standing up (tilted views), see-through so nothing hides behind them. */
+function drawWalls3D(): void {
+  const half = m(FIELD.halfIn);
+  const hw = m(FIELD.wallHeightIn);
+  const grey = "#8a8f96";
+  const walls: [number, number, number, number, string][] = [
+    [-half, -half, half, -half, grey],
+    [-half, half, half, half, grey],
+    [-half, -half, -half, half, css("--red")],
+    [half, -half, half, half, css("--blue")],
+  ];
+  screen();
+  for (const [x0, y0, x1, y1, c] of walls) {
+    spoly([P(x0, y0, 0), P(x1, y1, 0), P(x1, y1, hw), P(x0, y0, hw)]);
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = c;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = c;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(...P(x0, y0, hw));
+    ctx.lineTo(...P(x1, y1, hw));
+    ctx.stroke();
+  }
+  ctx.strokeStyle = grey;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (const [x, y] of [[-half, -half], [half, -half], [half, half], [-half, half]] as const) {
+    ctx.moveTo(...P(x, y, 0));
+    ctx.lineTo(...P(x, y, hw));
+  }
+  ctx.stroke();
+}
+
+/** A FLOWER standing up: a cone from its footprint to its top opening. */
+function drawFlower3D(i: number): void {
+  const a = flowerAxis(i);
+  const x = m(a.x);
+  const y = m(a.y);
+  const r0 = m(FLOWER.footprintRadiusIn);
+  const r1 = m(FLOWER.topOpeningDiaIn) * 0.75;
+  const h = m(FLOWER.topHeightIn);
+  ground(0);
+  ctx.fillStyle = "#6b5a2e";
+  ctx.strokeStyle = "#c9a227";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(X(x), Y(y), r0 * ppm, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // sides: through the outline's leftmost and rightmost points on screen
+  screen();
+  spoly([P(x - r0 * cyw, y + r0 * syw, 0), P(x + r0 * cyw, y - r0 * syw, 0), P(x + r1 * cyw, y - r1 * syw, h), P(x - r1 * cyw, y + r1 * syw, h)]);
+  ctx.fillStyle = "#5c4d27";
+  ctx.fill();
+  ctx.stroke();
+  ground(h);
+  ctx.fillStyle = "#2a2412";
+  ctx.beginPath();
+  ctx.arc(X(x), Y(y), r1 * ppm, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+}
+
+/** The HIVE frame: its base (and, tilted, its legs up to the pivots). */
+function drawHiveFrame(): void {
   const hx = m(HIVE.frameWidthIn / 2);
   const hy = m(HIVE.frameDepthIn / 2);
+  ground(0);
   ctx.strokeStyle = "#777b82";
   ctx.lineWidth = 2;
   ctx.strokeRect(X(-hx), Y(hy), 2 * hx * ppm, 2 * hy * ppm);
-  for (const a of ["red", "blue"] as Alliance[]) {
-    const tilt = replay ? seriesAt(replay.hiveTilt[a].t, replay.hiveTilt[a].v, t) ?? replay.hiveTilt[a].v[0] ?? 0 : 0;
-    const color = css(a === "red" ? "--red" : "--blue");
-    for (const side of ["audience", "far"] as CellSide[]) {
-      const f = cellFrame(a, side, tilt);
-      const b = cellBox(f);
-      // footprint: convex hull of the box corners projected to the floor
-      const pts: { x: number; y: number }[] = [];
-      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-        const p = { x: b.center.x, y: b.center.y };
-        for (let k = 0; k < 3; k++) {
-          const s = [sx, sy, sz][k]! * b.half[k]!;
-          p.x += b.axes[k]!.x * s;
-          p.y += b.axes[k]!.y * s;
-        }
-        pts.push(p);
+  if (!tilted()) return;
+  const top = m(HIVE.pivotHeightIn);
+  screen();
+  ctx.beginPath();
+  for (const sx of [-1, 1]) {
+    // an A-frame at each end, up to the pivot axles' line
+    ctx.moveTo(...P(sx * hx, -hy, 0));
+    ctx.lineTo(...P(sx * hx, 0, top));
+    ctx.lineTo(...P(sx * hx, hy, 0));
+  }
+  ctx.moveTo(...P(-hx, 0, top));
+  ctx.lineTo(...P(hx, 0, top));
+  ctx.stroke();
+}
+
+/** One alliance's HIVE CELLs; with no replay loaded it stands at rest (no tilt). */
+function drawHiveCells(a: Alliance, t: number): void {
+  screen();
+  const tilt = replay ? seriesAt(replay.hiveTilt[a].t, replay.hiveTilt[a].v, t) ?? replay.hiveTilt[a].v[0] ?? 0 : 0;
+  const color = css(a === "red" ? "--red" : "--blue");
+  const dpr = window.devicePixelRatio || 1;
+  for (const side of ["audience", "far"] as CellSide[]) {
+    const f = cellFrame(a, side, tilt);
+    const b = cellBox(f);
+    // outline: convex hull of the box corners as seen (from above, their footprint on the floor)
+    const pts: { x: number; y: number }[] = [];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const p = { ...b.center };
+      for (let k = 0; k < 3; k++) {
+        const s = [sx, sy, sz][k]! * b.half[k]!;
+        p.x += b.axes[k]!.x * s;
+        p.y += b.axes[k]!.y * s;
+        p.z += b.axes[k]!.z * s;
       }
-      const hull = convexHull(pts);
-      const up = f.openingCenter.z > hivePivot(a).z;
-      // translucent, so the POLLEN and NECTAR inside (drawn later) show through
-      ctx.globalAlpha = up ? 0.22 : 0.1;
-      ctx.fillStyle = color;
-      poly(hull);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = up ? 2 : 1;
-      ctx.stroke();
-      // opening edge
-      ctx.strokeStyle = up ? "#ffffff" : "#888";
+      const [px, py] = P(p.x, p.y, p.z);
+      pts.push({ x: px, y: py });
+    }
+    const hull = convexHull(pts);
+    const up = f.openingCenter.z > hivePivot(a).z;
+    if (tilted()) {
+      // the arm from the pivot axle out to the CELL
+      const pv = hivePivot(a);
+      ctx.strokeStyle = "#b9bdc4";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      const o = f.opening;
+      ctx.moveTo(...P(pv.x, pv.y, pv.z));
+      ctx.lineTo(...P(b.center.x, b.center.y, b.center.z));
+      ctx.stroke();
+    }
+    // translucent, so the POLLEN and NECTAR inside (drawn later) show through
+    ctx.globalAlpha = up ? 0.22 : 0.1;
+    ctx.fillStyle = color;
+    spoly(hull.map((q) => [q.x, q.y]));
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = up ? 2 : 1;
+    ctx.stroke();
+    // opening: its bottom edge from above, the whole pentagon when tilted
+    ctx.strokeStyle = up ? "#ffffff" : "#888";
+    ctx.lineWidth = 2;
+    const o = f.opening;
+    if (tilted()) {
+      spoly(o.map((q) => P(q.x, q.y, q.z)));
+      ctx.stroke();
+    } else {
       const lo = o.reduce((m0, p) => Math.min(m0, p.z), Infinity);
       const base = o.filter((p) => p.z < lo + 0.01);
       if (base.length >= 2) {
-        ctx.moveTo(X(base[0]!.x), Y(base[0]!.y));
-        ctx.lineTo(X(base[base.length - 1]!.x), Y(base[base.length - 1]!.y));
+        ctx.beginPath();
+        ctx.moveTo(...P(base[0]!.x, base[0]!.y, base[0]!.z));
+        ctx.lineTo(...P(base[base.length - 1]!.x, base[base.length - 1]!.y, base[base.length - 1]!.z));
         ctx.stroke();
       }
-      // AprilTags: on the CELL's underside, so dashed outlines at their true size (3.25 in) with IDs
-      const dpr = window.devicePixelRatio || 1;
-      ctx.strokeStyle = "rgba(232,232,232,0.7)";
-      ctx.fillStyle = "rgba(232,232,232,0.85)";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 2]);
-      ctx.font = `${Math.round(9 * dpr)}px system-ui`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      for (const tag of f.tags) {
-        const h = m(APRILTAG.sizeIn) / 2;
-        const c = tag.center;
-        // corners along the tag's own axes, projected to the floor
-        const corner = (sr: number, su: number) => ({ x: c.x + tag.right.x * h * sr + tag.up.x * h * su, y: c.y + tag.right.y * h * sr + tag.up.y * h * su });
-        poly([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]);
-        ctx.stroke();
-        if (m(APRILTAG.sizeIn) * ppm > 14 * dpr) ctx.fillText(String(tag.id), X(c.x), Y(c.y));
-      }
-      ctx.setLineDash([]);
-      ctx.textBaseline = "alphabetic";
     }
-    // pivot axle: the HIVE turns about it, at the field's centre line
-    const pv = hivePivot(a);
-    const armHalf = m(HIVE.openingWidthIn / 2);
-    ctx.strokeStyle = "#b9bdc4";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(X(pv.x - armHalf), Y(pv.y));
-    ctx.lineTo(X(pv.x + armHalf), Y(pv.y));
-    ctx.stroke();
+    // AprilTags: on the CELL's underside, so dashed outlines at their true size (3.25 in) with IDs
+    ctx.strokeStyle = "rgba(232,232,232,0.7)";
+    ctx.fillStyle = "rgba(232,232,232,0.85)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 2]);
+    ctx.font = `${Math.round(9 * dpr)}px system-ui`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const tag of f.tags) {
+      const h = m(APRILTAG.sizeIn) / 2;
+      const c = tag.center;
+      const corner = (sr: number, su: number) => P(c.x + tag.right.x * h * sr + tag.up.x * h * su, c.y + tag.right.y * h * sr + tag.up.y * h * su, c.z + tag.right.z * h * sr + tag.up.z * h * su);
+      spoly([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]);
+      ctx.stroke();
+      if (m(APRILTAG.sizeIn) * ppm > 14 * dpr) ctx.fillText(String(tag.id), ...P(c.x, c.y, c.z));
+    }
+    ctx.setLineDash([]);
+    ctx.textBaseline = "alphabetic";
   }
+  // pivot axle: the HIVE turns about it, at the field's centre line
+  const pv = hivePivot(a);
+  const armHalf = m(HIVE.openingWidthIn / 2);
+  ctx.strokeStyle = "#b9bdc4";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(...P(pv.x - armHalf, pv.y, pv.z));
+  ctx.lineTo(...P(pv.x + armHalf, pv.y, pv.z));
+  ctx.stroke();
 }
 
 function convexHull(p: { x: number; y: number }[]): { x: number; y: number }[] {
@@ -527,19 +698,115 @@ function drawRobotShape(x: number, y: number, yaw: number, l: number, w: number,
   ctx.restore();
 }
 
+/** The robot's footprint on the floor (m): its outline from photos, or its l x w box. */
+function footprint(x: number, y: number, yaw: number, l: number, w: number, outline?: number[]): { x: number; y: number }[] {
+  const local: [number, number][] = [];
+  if (outline && outline.length >= 6) for (let i = 0; i + 1 < outline.length; i += 2) local.push([outline[i]!, outline[i + 1]!]);
+  else local.push([l / 2, w / 2], [-l / 2, w / 2], [-l / 2, -w / 2], [l / 2, -w / 2]);
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return local.map(([u, v]) => ({ x: x + u * c - v * s, y: y + u * s + v * c }));
+}
+
+/** The robot: in a tilted view a block h tall (the sides that face the camera, then its top). */
+function drawRobot(x: number, y: number, yaw: number, l: number, w: number, h: number, fill: string, stroke: string, outline?: number[]): void {
+  if (tilted() && h > 0) {
+    const f = footprint(x, y, yaw, l, w, outline);
+    let area = 0;
+    f.forEach((p, i) => {
+      const q = f[(i + 1) % f.length]!;
+      area += p.x * q.y - q.x * p.y;
+    });
+    const ccw = area >= 0 ? 1 : -1;
+    screen();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = stroke;
+    f.forEach((p, i) => {
+      const q = f[(i + 1) % f.length]!;
+      // outward normal of this side, and how squarely it faces the camera
+      const nx = (q.y - p.y) * ccw;
+      const ny = -(q.x - p.x) * ccw;
+      const facing = -(nx * syw + ny * cyw) / (Math.hypot(nx, ny) || 1);
+      if (facing <= 0) return;
+      const k = Math.round(38 + 34 * facing);
+      spoly([P(p.x, p.y, 0), P(q.x, q.y, 0), P(q.x, q.y, h), P(p.x, p.y, h)]);
+      ctx.fillStyle = `rgb(${k},${k + 3},${k + 8})`;
+      ctx.fill();
+      ctx.globalAlpha = 0.6;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
+  }
+  ground(tilted() ? h : 0);
+  drawRobotShape(x, y, yaw, l, w, fill, stroke, false, outline);
+}
+
+/** A ball at its height; a shadow under it when the view is tilted and it is off the floor. */
+function drawBall(x: number, y: number, z: number, r: number, fill: string, stroke: string | null, rPx: number): void {
+  if (tilted() && z > r * 1.5) {
+    ground(0);
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.beginPath();
+    ctx.arc(X(x), Y(y), r * ppm, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  screen();
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(...P(x, y, z), rPx, 0, Math.PI * 2);
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+/**
+ * The field at the cursor. What has height (HIVE, robot, balls, FLOWERs) is painted back to front
+ * when the view is tilted; from above it goes in a fixed order (the HIVE under everything, the
+ * robot on top). What lies on the floor (trail, paths, ghost, camera wedge) is painted first.
+ */
 function draw(): void {
   fit();
+  screen();
   ctx.clearRect(0, 0, fieldCanvas.width, fieldCanvas.height);
+  ground(0);
   if (isOpen()) drawOpenFloor();
   else drawStaticField();
-  if (!isOpen()) drawHive(now);
-  if (!replay) return;
+  if (tilted() && !isOpen()) drawWalls3D();
+  const items: { order: number; d: number; paint: () => void }[] = [];
+  const add = (order: number, d: number, paint: () => void) => items.push({ order, d, paint });
+  const onFloor = Infinity;
   const t = now;
+  if (!isOpen()) {
+    if (tilted()) for (let i = 0; i < FLOWER.positions.length; i++) {
+      const a = flowerAxis(i);
+      add(0, depth(m(a.x), m(a.y), m(FLOWER.topHeightIn) / 2), () => drawFlower3D(i));
+    }
+    add(0, depth(0, 0, m(HIVE.pivotHeightIn) / 2), drawHiveFrame);
+    for (const a of ["red", "blue"] as Alliance[]) {
+      const pv = hivePivot(a);
+      add(0, depth(pv.x, pv.y, pv.z), () => drawHiveCells(a, t));
+    }
+  }
+  if (replay) addReplayItems(replay, t, add, onFloor);
+  if (tilted()) items.sort((a, b) => (a.d === b.d ? 0 : b.d > a.d ? 1 : -1));
+  else items.sort((a, b) => a.order - b.order);
+  for (const it of items) it.paint();
+  screen();
+  if (!replay) return;
+  updatePanel();
+  drawCharts();
+}
+
+function addReplayItems(replay: Replay, t: number, add: (order: number, d: number, paint: () => void) => void, onFloor: number): void {
   const robotObj = replay.scene.objects.find((o) => o.type === "robot")!;
   const allianceColor = css(robotObj.alliance === "blue" ? "--blue" : "--red");
   // trail
   const rt = replay.tracks.robot!;
-  if ($<HTMLInputElement>("opt-trail").checked) {
+  if ($<HTMLInputElement>("opt-trail").checked) add(1, onFloor, () => {
+    ground(0);
     ctx.strokeStyle = allianceColor;
     ctx.globalAlpha = 0.5;
     ctx.lineWidth = 1.5;
@@ -552,17 +819,20 @@ function draw(): void {
     }
     ctx.stroke();
     ctx.globalAlpha = 1;
-  }
+  });
   // planned path (from robot-side path following)
   for (const pl of replay.planned ?? []) {
     if (pl.t > t) continue;
-    ctx.strokeStyle = "#c9a227";
-    ctx.setLineDash([3, 4]);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    pl.points.forEach(([px, py], i) => (i ? ctx.lineTo(X(px), Y(py)) : ctx.moveTo(X(px), Y(py))));
-    ctx.stroke();
-    ctx.setLineDash([]);
+    add(1, onFloor, () => {
+      ground(0);
+      ctx.strokeStyle = "#c9a227";
+      ctx.setLineDash([3, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      pl.points.forEach(([px, py], i) => (i ? ctx.lineTo(X(px), Y(py)) : ctx.moveTo(X(px), Y(py))));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
   }
   // elements on the field
   for (const o of replay.scene.objects) {
@@ -571,13 +841,8 @@ function draw(): void {
     if (!tr) continue;
     const p = poseAt(tr, t);
     if (!p) continue;
-    ctx.fillStyle = o.color ?? "#fff";
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(X(p.x), Y(p.y), Math.max(3, o.dims.r! * ppm), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    const r = o.dims.r!;
+    add(2, depth(p.x, p.y, p.z), () => drawBall(p.x, p.y, p.z, r, o.color ?? "#fff", "#000", Math.max(3, r * ppm)));
   }
   // shots
   const showPaths = $<HTMLInputElement>("opt-paths").checked;
@@ -587,35 +852,36 @@ function draw(): void {
     const k = Math.min(n, Math.floor((t - s.t) / 0.01) + 1);
     const inFlight = k < n;
     if (!inFlight && !showPaths) continue;
-    // in, flying, came back out of a CELL (or off its rim), missed
-    ctx.strokeStyle = s.result === "cell" ? css("--good") : s.result === "flying" ? "#fff" : s.result === "bounced-out" || s.result === "rim-out" ? css("--series-2") : css("--critical");
-    ctx.globalAlpha = inFlight ? 1 : 0.45;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    for (let i = 0; i < k; i++) {
-      const px = s.path[i * 3]! / 1000;
-      const py = s.path[i * 3 + 1]! / 1000;
-      i ? ctx.lineTo(X(px), Y(py)) : ctx.moveTo(X(px), Y(py));
-    }
-    ctx.stroke();
-    ctx.globalAlpha = 1;
+    add(3, onFloor, () => {
+      screen();
+      // in, flying, came back out of a CELL (or off its rim), missed
+      ctx.strokeStyle = s.result === "cell" ? css("--good") : s.result === "flying" ? "#fff" : s.result === "bounced-out" || s.result === "rim-out" ? css("--series-2") : css("--critical");
+      ctx.globalAlpha = inFlight ? 1 : 0.45;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < k; i++) {
+        const q = P(s.path[i * 3]! / 1000, s.path[i * 3 + 1]! / 1000, s.path[i * 3 + 2]! / 1000);
+        i ? ctx.lineTo(...q) : ctx.moveTo(...q);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
     if (inFlight) {
       const px = s.path[(k - 1) * 3]! / 1000;
       const py = s.path[(k - 1) * 3 + 1]! / 1000;
       const pz = s.path[(k - 1) * 3 + 2]! / 1000;
-      ctx.fillStyle = s.element === "pollen" ? "#f2c200" : s.element === "nectarBlue" ? "#2a5bd4" : "#d42a2a";
-      ctx.beginPath();
-      // true size (as the balls on the field), drawn a little larger when higher (a cue for height)
+      const color = s.element === "pollen" ? "#f2c200" : s.element === "nectarBlue" ? "#2a5bd4" : "#d42a2a";
+      // true size (as the balls on the field); from above, a little larger when higher (a cue for height)
       const r = m((s.element === "pollen" ? ELEMENT.pollen : ELEMENT.nectarRed).diaIn) / 2;
-      ctx.arc(X(px), Y(py), Math.max(3, r * ppm * (1 + 0.3 * Math.max(0, pz))), 0, Math.PI * 2);
-      ctx.fill();
+      add(3, depth(px, py, pz), () => drawBall(px, py, pz, r, color, null, Math.max(3, r * ppm * (tilted() ? 1 : 1 + 0.3 * Math.max(0, pz)))));
     }
   }
   // camera view wedge
   if ($<HTMLInputElement>("opt-camera").checked && replay.camera.length) {
-    const i = idx(replay.camera.map((c) => c.t), t);
+    const i = idx(times(replay.camera), t);
     const c = i >= 0 ? replay.camera[i] : null;
-    if (c && t - c.t < 0.2) {
+    if (c && t - c.t < 0.2) add(4, onFloor, () => {
+      ground(0);
       const [cx, cy, , fx, fy] = c.pose as [number, number, number, number, number, number];
       const yaw = Math.atan2(fy!, fx!);
       const half = (c.hfovDeg * Math.PI) / 360;
@@ -627,27 +893,32 @@ function draw(): void {
       ctx.lineTo(X(cx + r * Math.cos(yaw + half)), Y(cy + r * Math.sin(yaw + half)));
       ctx.closePath();
       ctx.fill();
-    }
+    });
   }
-  // ghost (robot's own pose estimate)
+  // ghost (robot's own pose estimate), on the floor
   if ($<HTMLInputElement>("opt-ghost").checked && replay.ghost) {
     const g = replay.ghost;
-    const i = idx(g.t, t);
-    if (replay.overlay) drawPath(g, t, css("--ghost"), [5, 4]);
-    if (i >= 0) drawRobotShape(g.x[i]!, g.y[i]!, g.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--ghost"), true, robotObj.outline);
+    add(4, onFloor, () => {
+      ground(0);
+      const i = idx(g.t, t);
+      if (replay.overlay) drawPath(g, t, css("--ghost"), [5, 4]);
+      if (i >= 0) drawRobotShape(g.x[i]!, g.y[i]!, g.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--ghost"), true, robotObj.outline);
+    });
   }
-  // real robot (sim-vs-real overlay)
+  // real robot (sim-vs-real overlay), on the floor
   if (replay.overlay && $<HTMLInputElement>("opt-overlay").checked) {
     const o = replay.overlay;
-    drawPath(o, t, css("--real"), []);
-    const i = idx(o.t, t);
-    if (i >= 0) drawRobotShape(o.x[i]!, o.y[i]!, o.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--real"), false, robotObj.outline);
+    add(4, onFloor, () => {
+      ground(0);
+      drawPath(o, t, css("--real"), []);
+      const i = idx(o.t, t);
+      if (i >= 0) drawRobotShape(o.x[i]!, o.y[i]!, o.h[i]!, robotObj.dims.l!, robotObj.dims.w!, null, css("--real"), false, robotObj.outline);
+    });
   }
   // robot
   const rp = poseAt(rt, Math.max(t, rt.t[0]!));
-  if (rp) drawRobotShape(rp.x, rp.y, rp.yaw, robotObj.dims.l!, robotObj.dims.w!, "rgba(74,79,87,0.85)", allianceColor, false, robotObj.outline);
-  updatePanel();
-  drawCharts();
+  const h = robotObj.dims.h ?? 0.35;
+  if (rp) add(5, depth(rp.x, rp.y, h / 2), () => drawRobot(rp.x, rp.y, rp.yaw, robotObj.dims.l!, robotObj.dims.w!, h, "rgba(74,79,87,0.85)", allianceColor, robotObj.outline));
 }
 
 // ------------------------------------------------------------------ side panel
@@ -659,11 +930,11 @@ function updatePanel(): void {
   $("phase").textContent = t < 0 ? "waiting for START" : isOpen() ? "" : t <= 30 ? "AUTO" : t <= 38 ? "transition" : "";
   $("time-label").textContent = `${t.toFixed(2)} s`;
   $<HTMLInputElement>("slider").value = String(t);
-  const si = idx(replay.score.map((s) => s.t), t);
+  const si = idx(times(replay.score), t);
   const sc = si >= 0 ? replay.score[si]! : { red: 0, blue: 0 };
   $("score-red").textContent = String(sc.red);
   $("score-blue").textContent = String(sc.blue);
-  const ti = idx(replay.telemetry.map((f) => f.t), t);
+  const ti = idx(times(replay.telemetry), t);
   $("telemetry").textContent = ti >= 0 ? replay.telemetry[ti]!.lines.join("\n") : "";
   for (const li of $("events").children) (li as HTMLElement).classList.toggle("past", Number((li as HTMLElement).dataset.t) <= t);
   drawCamera(t);
@@ -689,7 +960,7 @@ const camOff = document.createElement("canvas");
 /** The camera at time t: mount, the streamed resolution and the robot pose (or the recorded pose for old replays). */
 function cameraSceneAt(t: number) {
   const r = replay!;
-  const i = idx(r.camera.map((c) => c.t), t);
+  const i = idx(times(r.camera), t);
   const rec = i >= 0 ? r.camera[i]! : r.camera[0];
   let mount: CameraMount | undefined = r.meta.cameras?.find((c) => c.name === rec?.cam) ?? r.meta.cameras?.[0];
   const width = rec?.width ?? mount?.width ?? 640;
@@ -991,6 +1262,8 @@ interface Chart {
   yMax: number;
   unit: string;
   hoverT: number | null;
+  /** Grid and series, drawn once per canvas size: each frame only copies it and adds the playhead. */
+  bg?: HTMLCanvasElement;
 }
 const charts: Chart[] = [];
 
@@ -1080,15 +1353,51 @@ function makeChart(canvas: HTMLCanvasElement, series: Series[], unit: string): C
 
 const fmt = (v: number | null) => (v === null ? "–" : Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2));
 
+/** A chart's grid, axis labels and series (they change only with the replay or the canvas size). */
+function drawChartBackground(c: Chart, g: CanvasRenderingContext2D, dpr: number, W: number, H: number, L: number, R: number, px: (t: number) => number, py: (v: number) => number): void {
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // recessive grid + axis labels
+  g.strokeStyle = "#2c2f34";
+  g.fillStyle = css("--text-secondary");
+  g.font = "10px system-ui";
+  g.lineWidth = 1;
+  g.textAlign = "right";
+  for (let k = 0; k <= 2; k++) {
+    const v = c.yMin + ((c.yMax - c.yMin) * k) / 2;
+    g.beginPath();
+    g.moveTo(L, py(v));
+    g.lineTo(W - R, py(v));
+    g.stroke();
+    g.fillText(fmt(v), L - 4, py(v) + 3);
+  }
+  g.textAlign = "center";
+  const span = tMax - Math.max(0, tMin);
+  const step = span <= 40 ? 10 : span <= 100 ? 20 : span <= 250 ? 50 : 100;
+  for (let tt = 0; tt <= tMax; tt += step) g.fillText(`${tt}`, px(tt), H - 3);
+  // series: 2px lines
+  for (const s of c.series) {
+    g.strokeStyle = s.color;
+    g.lineWidth = 2;
+    g.setLineDash(s.dash ? [4, 3] : []);
+    g.lineJoin = "round";
+    g.beginPath();
+    s.t.forEach((t, i) => (i ? g.lineTo(px(t), py(s.v[i]!)) : g.moveTo(px(t), py(s.v[i]!))));
+    g.stroke();
+  }
+  g.setLineDash([]);
+}
+
 function drawCharts(): void {
   for (const c of charts) {
     const cv = c.canvas;
     const dpr = window.devicePixelRatio || 1;
     const r = cv.getBoundingClientRect();
-    cv.width = Math.round(r.width * dpr);
-    cv.height = Math.round(r.height * dpr);
-    const g = cv.getContext("2d")!;
-    g.scale(dpr, dpr);
+    const cw = Math.round(r.width * dpr);
+    const ch = Math.round(r.height * dpr);
+    if (cv.width !== cw || cv.height !== ch) {
+      cv.width = cw;
+      cv.height = ch;
+    }
     const W = r.width;
     const H = r.height;
     const L = 44;
@@ -1097,35 +1406,17 @@ function drawCharts(): void {
     const B = 16;
     const px = (t: number) => L + ((t - tMin) / (tMax - tMin)) * (W - L - R);
     const py = (v: number) => T + (1 - (v - c.yMin) / (c.yMax - c.yMin)) * (H - T - B);
-    // recessive grid + axis labels
-    g.strokeStyle = "#2c2f34";
-    g.fillStyle = css("--text-secondary");
-    g.font = "10px system-ui";
-    g.lineWidth = 1;
-    g.textAlign = "right";
-    for (let k = 0; k <= 2; k++) {
-      const v = c.yMin + ((c.yMax - c.yMin) * k) / 2;
-      g.beginPath();
-      g.moveTo(L, py(v));
-      g.lineTo(W - R, py(v));
-      g.stroke();
-      g.fillText(fmt(v), L - 4, py(v) + 3);
+    if (!c.bg || c.bg.width !== cw || c.bg.height !== ch) {
+      c.bg ??= document.createElement("canvas");
+      c.bg.width = cw;
+      c.bg.height = ch;
+      drawChartBackground(c, c.bg.getContext("2d")!, dpr, W, H, L, R, px, py);
     }
-    g.textAlign = "center";
-    const span = tMax - Math.max(0, tMin);
-    const step = span <= 40 ? 10 : span <= 100 ? 20 : span <= 250 ? 50 : 100;
-    for (let tt = 0; tt <= tMax; tt += step) g.fillText(`${tt}`, px(tt), H - 3);
-    // series: 2px lines
-    for (const s of c.series) {
-      g.strokeStyle = s.color;
-      g.lineWidth = 2;
-      g.setLineDash(s.dash ? [4, 3] : []);
-      g.lineJoin = "round";
-      g.beginPath();
-      s.t.forEach((t, i) => (i ? g.lineTo(px(t), py(s.v[i]!)) : g.moveTo(px(t), py(s.v[i]!))));
-      g.stroke();
-    }
-    g.setLineDash([]);
+    const g = cv.getContext("2d")!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, cw, ch);
+    g.drawImage(c.bg, 0, 0);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
     // playhead
     g.strokeStyle = css("--text-primary");
     g.lineWidth = 1;
@@ -1199,6 +1490,65 @@ window.addEventListener("keydown", (e) => {
   } else if (e.key === "ArrowRight") seek(now + (e.shiftKey ? 1 : 0.1));
   else if (e.key === "ArrowLeft") seek(now - (e.shiftKey ? 1 : 0.1));
 });
+
+// ------------------------------------------------------------------ 3D view controls
+
+/** One redraw on the next frame, however many drag events come in before it (none while playing: tick draws). */
+let drawQueued = false;
+function requestDraw(): void {
+  if (drawQueued || (playing && replay)) return;
+  drawQueued = true;
+  requestAnimationFrame(() => {
+    drawQueued = false;
+    draw();
+  });
+}
+
+function setCam(yaw: number, tilt: number, save = true): void {
+  cam.yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+  cam.tilt = Math.max(0, Math.min(MAX_TILT, tilt));
+  const top = cam.tilt < 1e-3 && Math.abs(cam.yaw) < 1e-3;
+  $("view-top").setAttribute("aria-pressed", String(top));
+  $("view-3d").setAttribute("aria-pressed", String(!top));
+  if (save) localStorage.setItem("sim.view3d", JSON.stringify(cam));
+  requestDraw();
+}
+
+function setupViewControls(): void {
+  try {
+    const v = JSON.parse(localStorage.getItem("sim.view3d") ?? "null");
+    if (v && Number.isFinite(v.yaw) && Number.isFinite(v.tilt)) setCam(v.yaw, v.tilt, false);
+  } catch {
+    /* no saved view */
+  }
+  $("view-top").onclick = () => setCam(0, 0);
+  // 3D: the preset, or back to it after turning the field around
+  $("view-3d").onclick = () => setCam(PRESET_3D.yaw, PRESET_3D.tilt);
+  // drag: sideways turns the field, up and down tilts it
+  let drag: { x: number; y: number; yaw: number; tilt: number; id: number } | null = null;
+  fieldCanvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY, yaw: cam.yaw, tilt: cam.tilt, id: e.pointerId };
+    fieldCanvas.setPointerCapture(e.pointerId);
+    fieldCanvas.classList.add("dragging");
+  });
+  fieldCanvas.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const k = Math.PI / Math.max(300, fieldCanvas.clientHeight); // half a turn across the field's height
+    setCam(drag.yaw - (e.clientX - drag.x) * k, drag.tilt - (e.clientY - drag.y) * k, false);
+  });
+  const end = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    fieldCanvas.classList.remove("dragging");
+    localStorage.setItem("sim.view3d", JSON.stringify(cam));
+  };
+  fieldCanvas.addEventListener("pointerup", end);
+  fieldCanvas.addEventListener("pointercancel", end);
+  fieldCanvas.addEventListener("dblclick", () => setCam(0, 0));
+}
+setupViewControls();
+
 document.body.addEventListener("dragover", (e) => e.preventDefault());
 document.body.addEventListener("drop", (e) => {
   e.preventDefault();
