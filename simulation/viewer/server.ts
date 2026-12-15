@@ -7,6 +7,8 @@
  *   GET /match                 FTC match replay viewer (?replay=<name> opens one)
  *   GET /dashboard             optimization dashboard
  *   GET /launcher              launcher design simulator (API: viewer/sims/launcher-api.ts)
+ *   GET /api/match/options     bots, autonomous OpModes and starts to run (API: viewer/sims/match-api.ts)
+ *   POST /api/match/run        run one OpMode on one bot; the page then shows its replay
  *   GET /api/replays           [{ name, size, mtime, meta, result }] newest first
  *   GET /api/replays/:name     the replay JSON (gzip-encoded on the wire)
  *   GET /api/sets              scenario sets
@@ -23,6 +25,7 @@ import dashboard from "./dashboard.html";
 import launcher from "./launcher.html";
 import { SIMULATIONS } from "./sims/registry.ts";
 import { launcherRoutes } from "./sims/launcher-api.ts";
+import { matchRoutes } from "./sims/match-api.ts";
 import { ResultsDb } from "../src/batch/db.ts";
 import { loadScenarioSet } from "../src/batch/scenarios.ts";
 import { currentRobotKey, leaderboard } from "../src/cli/batch.ts";
@@ -121,6 +124,7 @@ export function startViewer(opts: ViewerOptions) {
       "/launcher": launcher,
       "/api/sims": () => Response.json(SIMULATIONS),
       ...launcherRoutes(opts.runsDir),
+      ...matchRoutes(opts.runsDir),
       "/api/tags": () => Response.json(tagImagesJson()),
       "/api/sets": () =>
         Response.json(

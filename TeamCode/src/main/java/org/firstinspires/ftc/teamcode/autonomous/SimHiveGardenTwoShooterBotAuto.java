@@ -59,6 +59,9 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
     // where the robot should be now (red field frame, inches), updated by each move
     private double estX, estY;
     private double ROUTE_POWER_NOW = 0.7;
+    // match clock (from START) and the time after which fireVolley stops, to leave time to park
+    private final ElapsedTime matchTime = new ElapsedTime();
+    private double volleyDeadlineS = Double.MAX_VALUE;
 
     // ==========================================
     // TUNING VARIABLES (Easily adjust times and speeds here)
@@ -103,6 +106,11 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
     public final double WALL_GAP_IN = 3.0;            // how far to back off the wall after finding it
     public final double ROUTE_POWER = 0.7;
     public final double TICKS_PER_INCH = 537.7 / (2 * Math.PI * 2.047);   // goBILDA 312 rpm, 104 mm wheels
+    // Parking is worth 5 (PARK) + 3 (LEAVE): the second volley stops firing at this match time so the
+    // park leg (about 9.5 s in the simulator, from the start spot to the LOADING ZONE) always finishes
+    // before AUTO ends at 30 s. A normal run fires its last shot near 16 s, well before it.
+    public final double PARK_LEG_S = 10.5;
+    public final double LAST_SHOT_BY_S = 30.0 - PARK_LEG_S - 0.5;
     // ==========================================
 
     // Pollen & Nectar Gate Positions
@@ -170,6 +178,7 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
         telemetry.update();
 
         waitForStart();
+        matchTime.reset();
 
         if (opModeIsActive()) {
 
@@ -207,12 +216,13 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
             estX = RETURN_X;
             estY = START_Y;
             turnTo(START_HEADING_DEG);
+            volleyDeadlineS = LAST_SHOT_BY_S;   // always leave time to park
             fireVolley();
             sleep(250); // let the gate close before moving
             pollenLauncher.setVelocity(0);
             pollenGate.setPosition(POLLEN_GATE_CLOSED);
 
-            // 4. park partly in the LOADING ZONE, off the wall
+            // 4. park partly in the LOADING ZONE, off the wall (always: PARK 5 + LEAVE 3)
             driveTo(RETURN_X, GARDEN_Y, 90);
             driveTo(LANE_X, GARDEN_Y, 90);
             driveTo(LANE_X, PARK_Y, 90);
@@ -269,14 +279,15 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
 
     /**
      * Fires stored POLLEN one ball at a time at a settled flywheel speed; stops after POLLEN_SHOTS,
-     * or when opening the gate launches nothing (empty).
+     * or when opening the gate launches nothing (empty), or at volleyDeadlineS (time to park).
      */
     private void fireVolley() {
         int fired = 0;
         ElapsedTime steady = new ElapsedTime();
         ElapsedTime fireTimer = new ElapsedTime();
         double settledAt = pollenLauncher.getVelocity();
-        while (opModeIsActive() && fired < POLLEN_SHOTS && fireTimer.seconds() < 12) {
+        while (opModeIsActive() && fired < POLLEN_SHOTS && fireTimer.seconds() < 12
+                && matchTime.seconds() < volleyDeadlineS) {
             double v = pollenLauncher.getVelocity();
             if (Math.abs(v - POLLEN_TARGET_VELOCITY) > VELOCITY_TOLERANCE * POLLEN_TARGET_VELOCITY
                     || Math.abs(v - settledAt) > SETTLED_CHANGE * POLLEN_TARGET_VELOCITY) {

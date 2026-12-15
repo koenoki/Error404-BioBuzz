@@ -6,7 +6,7 @@
     <title>BIOBUZZ sim replay</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
-  <body>
+  <body class="match">
     <header>
       <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
       <select id="replay-select" aria-label="Replay"></select>
@@ -14,6 +14,14 @@
       <span id="meta"></span>
       <a class="nav" href="/dashboard">Optimization →</a>
     </header>
+    <form id="run-bar" class="run-bar" title="Run an autonomous in the simulator and show it">
+      <span class="run-title">Run</span>
+      <label>1. Bot <select id="run-robot" aria-label="Bot"></select></label>
+      <label>2. Auto <select id="run-opmode" aria-label="Autonomous OpMode"></select></label>
+      <label>Start <select id="run-start" aria-label="Start pose"></select></label>
+      <button id="run-go" type="submit">▶ Simulate</button>
+      <span id="run-status" role="status"></span>
+    </form>
     <main>
       <section class="field-wrap">
         <canvas id="field" aria-label="Field, top view"></canvas>

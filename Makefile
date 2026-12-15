@@ -8,6 +8,10 @@ SIM_DIR := simulation
 PORT    ?= 5173
 HOST    ?= 127.0.0.1
 SIM     ?=
+# make view SIM=match BOT=two-shooter-bot AUTO=SimHiveGardenTwoShooterBotAuto: open the match viewer and
+# run that auto on that bot (the page's Run bar picks them otherwise).
+BOT     ?=
+AUTO    ?=
 # Replay made on the first `make view SIM=match` when runs/ (gitignored) has none.
 DEFAULT_OPMODE ?= AutonomousUseThisCode
 # bun is often only on the interactive PATH (~/.bun/bin), not Make's /bin/sh.
@@ -38,11 +42,12 @@ codex-yolo: codex ## same as make codex
 git-terminal: ## show current branch in the zsh prompt, add git completion, aliases and git defaults
 	./tools/shell/install-git-terminal.sh
 
-view: $(BUN) ## view a simulation in the browser: SIM=match|launcher, asks when unset (PORT, HOST)
+view: $(BUN) ## view a simulation in the browser: SIM=match|launcher, asks when unset (BOT, AUTO, PORT, HOST)
 	@sim="$(SIM)"; \
+	if [ -z "$$sim" ] && [ -n "$(BOT)$(AUTO)" ]; then sim=match; fi; \
 	if [ -z "$$sim" ] && [ -t 0 ]; then \
 		echo "Which simulation?"; \
-		echo "  1) FTC match (autonomous replays, optimization dashboard)"; \
+		echo "  1) FTC match (pick a bot, then an auto, and watch the simulated run)"; \
 		echo "  2) Launcher design"; \
 		printf "Choose [1/2]: "; read choice; \
 		case "$$choice" in 1|match) sim=match;; 2|launcher) sim=launcher;; *) echo "no choice: opening the home page";; esac; \
@@ -57,6 +62,13 @@ view: $(BUN) ## view a simulation in the browser: SIM=match|launcher, asks when 
 	if [ "$$sim" = match ] && ! ls $(SIM_DIR)/runs/*.replay.json.gz >/dev/null 2>&1; then \
 		echo ">>> no replays yet: running the starter bot's autonomous ($(DEFAULT_OPMODE)) once"; \
 		(cd $(SIM_DIR) && $(BUN) sim run $(DEFAULT_OPMODE)) || echo "!!! sim run failed: the viewer opens with an empty field" >&2; \
+	fi; \
+	if [ "$$sim" = match ]; then \
+		q=""; \
+		[ -n "$(BOT)" ] && q="$$q&robot=$(BOT)"; \
+		[ -n "$(AUTO)" ] && q="$$q&opmode=$(AUTO)"; \
+		[ -n "$$q" ] && path="$$path?run=1$$q"; \
+		echo ">>> in the page: Run bar -> 1. Bot, 2. Auto, then Simulate"; \
 	fi; \
 	url="http://$(HOST):$(PORT)$$path"; \
 	opener=""; \

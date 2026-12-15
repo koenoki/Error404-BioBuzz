@@ -39,7 +39,7 @@ async function refreshList(select?: string): Promise<void> {
   if (!list.length) sel.append(new Option("(no replays in runs/: run `bun sim run <OpMode>`)", ""));
   for (const r of list) {
     const pts = r.result?.autoPoints ?? "?";
-    sel.append(new Option(`${r.meta.opmode} · ${String(r.meta.scenario && (r.meta.scenario as any).id)} · ${pts} pts · ${new Date(r.meta.createdAt).toLocaleString()}`, r.name));
+    sel.append(new Option(`${r.meta.opmode} · ${r.meta.robot ?? "?"} · ${String(r.meta.scenario && (r.meta.scenario as any).id)} · ${pts} pts · ${new Date(r.meta.createdAt).toLocaleString()}`, r.name));
   }
   const want = select ?? new URLSearchParams(location.search).get("replay") ?? list[0]?.name;
   if (want) {
@@ -1131,5 +1131,136 @@ document.body.addEventListener("drop", (e) => {
   if (f) loadFile(f);
 });
 
+
+// ------------------------------------------------------------------ run bar: pick a bot, then an auto
+
+interface RunOptions {
+  robots: { name: string; description: string }[];
+  opmodes: { fqn: string; short: string; name: string; disabled: boolean; robots: string[]; defaultStart: string }[];
+  starts: { name: string; description: string; alliance: string }[];
+}
+let runOpts: RunOptions | null = null;
+const runRobot = () => $<HTMLSelectElement>("run-robot");
+const runOpMode = () => $<HTMLSelectElement>("run-opmode");
+const runStart = () => $<HTMLSelectElement>("run-start");
+const opLabel = (o: RunOptions["opmodes"][number]) => {
+  const cls = o.short.replace(/^autonomous\./, "");
+  return o.name && o.name !== cls.split(".").pop() ? `${cls}  "${o.name}"` : cls;
+};
+
+/** Lists the autos for the chosen bot first, then the ones written for other bots. */
+function fillRunOpModes(want?: string | null): void {
+  if (!runOpts) return;
+  const robot = runRobot().value;
+  const sel = runOpMode();
+  const prev = want ?? localStorage.getItem(`sim.opmode.${robot}`) ?? sel.value;
+  sel.innerHTML = "";
+  const mine = runOpts.opmodes.filter((o) => o.robots.includes(robot));
+  const others = runOpts.opmodes.filter((o) => !o.robots.includes(robot));
+  // its default bot first: autos made for this bot before ones it can also run
+  mine.sort((a, b) => Number(a.robots[0] !== robot) - Number(b.robots[0] !== robot));
+  const group = (label: string, list: RunOptions["opmodes"], note: (o: RunOptions["opmodes"][number]) => string) => {
+    if (!list.length) return;
+    const g = document.createElement("optgroup");
+    g.label = label;
+    for (const o of list) g.append(new Option(opLabel(o) + note(o) + (o.disabled ? " (disabled)" : ""), o.fqn));
+    sel.append(g);
+  };
+  group(`Autos for ${robot}`, mine, () => "");
+  group("Other autos (written for another bot: may not run on this one)", others, (o) => (o.robots.length ? `  [for ${o.robots.join(", ")}]` : ""));
+  const match = prev && runOpts.opmodes.find((o) => o.fqn === prev || o.short === prev || o.fqn.endsWith("." + prev));
+  sel.value = match ? match.fqn : (mine[0] ?? others[0])?.fqn ?? "";
+  fillRunStarts();
+}
+
+function fillRunStarts(): void {
+  if (!runOpts) return;
+  const sel = runStart();
+  const prev = sel.value;
+  const op = runOpts.opmodes.find((o) => o.fqn === runOpMode().value);
+  sel.innerHTML = "";
+  sel.append(new Option(`auto's default (${op?.defaultStart ?? "red-pos1"})`, ""));
+  for (const s of runOpts.starts) {
+    const o = new Option(s.name, s.name);
+    o.title = s.description;
+    sel.append(o);
+  }
+  sel.value = runOpts.starts.some((s) => s.name === prev) ? prev : "";
+}
+
+function setRunStatus(text: string, cls = "", title = text): void {
+  const el = $("run-status");
+  el.textContent = text;
+  el.className = cls;
+  el.title = title;
+}
+
+async function runSimulation(): Promise<void> {
+  const robot = runRobot().value;
+  const opmode = runOpMode().value;
+  if (!robot || !opmode) return;
+  const btn = $<HTMLButtonElement>("run-go");
+  btn.disabled = true;
+  const short = opmode.split(".").pop();
+  setRunStatus(`simulating ${short} on ${robot}…`);
+  try {
+    const res = await fetch("/api/match/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ robot, opmode, start: runStart().value || undefined }) });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error ?? res.statusText);
+    const r = j.result;
+    const yes = (b: boolean) => (b ? "yes" : "no");
+    if (r.crashed) setRunStatus(`${short} on ${robot} CRASHED: ${String(r.crashed).split("\n")[0]}`, "bad", String(r.crashed));
+    else setRunStatus(`${short} on ${robot}: ${r.autoPoints} AUTO pts · LEAVE ${yes(r.leave)} · PARK ${yes(r.park)} · TIPs ${r.tips} · shots in ${r.shotsInCell}/${r.shotsFired}`, "good");
+    await refreshList(j.replay);
+    if (!r.crashed) setPlaying(true);
+  } catch (e) {
+    const msg = (e as Error).message;
+    setRunStatus(`could not run ${short} on ${robot}: ${msg.split("\n")[0]}`, "bad", msg);
+  } finally {
+    btn.disabled = false;
+    btn.blur();
+  }
+}
+
+async function setupRunBar(): Promise<void> {
+  try {
+    const res = await fetch("/api/match/options");
+    if (!res.ok) throw new Error(res.statusText);
+    runOpts = (await res.json()) as RunOptions;
+  } catch {
+    $("run-bar").hidden = true; // opened without the server
+    return;
+  }
+  const q = new URLSearchParams(location.search);
+  const rsel = runRobot();
+  for (const r of runOpts.robots) {
+    const o = new Option(r.name, r.name);
+    o.title = r.description;
+    rsel.append(o);
+  }
+  const names = runOpts.robots.map((r) => r.name);
+  const wantRobot = [q.get("robot"), localStorage.getItem("sim.robot"), "two-shooter-bot"].find((n) => n && names.includes(n));
+  rsel.value = wantRobot ?? names[0] ?? "";
+  fillRunOpModes(q.get("opmode"));
+  rsel.onchange = () => {
+    localStorage.setItem("sim.robot", rsel.value);
+    fillRunOpModes();
+  };
+  runOpMode().onchange = () => {
+    localStorage.setItem(`sim.opmode.${rsel.value}`, runOpMode().value);
+    fillRunStarts();
+  };
+  $<HTMLFormElement>("run-bar").onsubmit = (e) => {
+    e.preventDefault();
+    runSimulation();
+  };
+  // ?robot=two-shooter-bot&opmode=SimHiveGardenTwoShooterBotAuto&run=1 (make view BOT=... AUTO=...)
+  if (q.get("run") === "1") {
+    q.delete("run");
+    history.replaceState(null, "", q.size ? `?${q}` : location.pathname);
+    await runSimulation();
+  }
+}
+
 requestAnimationFrame(tick);
-refreshList();
+refreshList().then(setupRunBar);
