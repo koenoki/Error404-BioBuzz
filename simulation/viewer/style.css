@@ -36,6 +36,8 @@ header a.nav { margin-left: auto; color: var(--text-primary); text-decoration: n
 .run-bar .step { display: inline-flex; gap: 10px; align-items: center; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); color: var(--text-secondary); flex-wrap: wrap; }
 .run-bar .or { font-style: italic; }
 .run-bar.no-server .needs-server { display: none; }
+.run-bar a.nav.nav-next { margin-left: 0; }
+.run-bar button.icon { padding: 2px 8px; }
 #run-go { font-weight: 600; }
 #run-go:disabled { opacity: .6; cursor: progress; }
 #run-status { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }

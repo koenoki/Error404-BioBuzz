@@ -13,6 +13,7 @@
       <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
       <label class="needs-server">1. Bot <select id="run-robot" aria-label="Bot"></select></label>
       <label class="needs-server">2. Auto <select id="run-opmode" aria-label="Autonomous OpMode"></select></label>
+      <button id="run-refresh" class="needs-server icon" type="button" title="Reload the autos from TeamCode (new and changed ones)" aria-label="Reload the autos">↻</button>
       <span class="step">
         <span class="needs-server">3.</span>
         <label title="Saved runs of this bot and auto, newest first">Past run <select id="replay-select" aria-label="Past run"></select></label>
@@ -21,7 +22,8 @@
         <button id="run-go" class="needs-server" type="submit">▶ Simulate</button>
       </span>
       <span id="run-status" role="status"></span>
-      <a class="nav" href="/dashboard" title="Compare versions of an auto over many simulated matches">Optimization →</a>
+      <a class="nav" id="to-autos" href="/autos" title="This auto's code versions and how each scores">Autos →</a>
+      <a class="nav nav-next" href="/dashboard" title="Variants of an auto, optimized over many simulated matches">Optimization →</a>
     </form>
     <main>
       <section class="field-wrap">

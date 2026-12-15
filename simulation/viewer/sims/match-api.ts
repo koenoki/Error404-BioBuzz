@@ -1,8 +1,10 @@
 /**
  * /api/match/...: run an autonomous from the match viewer (pick a bot, then an OpMode).
  *
- *   GET  /api/match/options   { robots: [{ name, description }], opmodes: [{ fqn, short, name, robots, defaultStart }],
- *                               starts: [{ name, description, alliance }] }
+ *   GET  /api/match/options   { robots: [{ name, description }], opmodes: [{ fqn, short, name, robots, defaultStart,
+ *                               ok, version }], starts: [{ name, description, alliance }] }: every autonomous
+ *                               in TeamCode as it is now (robots [] = bot not set; version = its current
+ *                               code version, null if it does not translate)
  *   POST /api/match/run       { robot, opmode, start?, seed?, version? } -> { replay, result, code } (replay
  *                             is the file name under runs/), or { error } with status 400. With version,
  *                             that stored code version runs (runs/sources/<version>/), not TeamCode.
@@ -13,8 +15,9 @@
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { compileOpMode, runMatch, SIM_ROOT, TranslationFailed } from "../../src/sim/run.ts";
-import { listOpModes, resolveOpModeSpec } from "../../src/sim/opmodes.ts";
-import { defaultStartFor, loadStarts, resolveStart, robotsFor } from "../../src/sim/starts.ts";
+import { resolveOpModeSpec } from "../../src/sim/opmodes.ts";
+import { checkAutos } from "../../src/history/check.ts";
+import { defaultStartFor, loadStarts, resolveStart } from "../../src/sim/starts.ts";
 import { defaultScenario } from "../../src/sim/scenario.ts";
 import { loadRobotConfig } from "../../src/robot/config.ts";
 import { slug, writeReplay } from "../../src/replay/io.ts";
@@ -28,7 +31,7 @@ function robotNames(): string[] {
   return existsSync(ROBOTS_DIR) ? readdirSync(ROBOTS_DIR).filter((f) => f.endsWith(".yaml")).map((f) => basename(f, ".yaml")).sort() : [];
 }
 
-function options() {
+async function options() {
   const robots = robotNames().map((name) => {
     let description = "";
     try {
@@ -38,9 +41,16 @@ function options() {
     }
     return { name, description };
   });
-  const opmodes = listOpModes()
-    .filter((o) => o.kind === "autonomous")
-    .map((o) => ({ fqn: o.fqn, short: o.fqn.replace(TEAMCODE_PREFIX, ""), name: o.name, disabled: o.disabled, robots: robotsFor(o.fqn), defaultStart: defaultStartFor(o.fqn) ?? "red-pos1" }));
+  const opmodes = (await checkAutos(undefined, { version: true })).map((c) => ({
+    fqn: c.fqn,
+    short: c.fqn.replace(TEAMCODE_PREFIX, ""),
+    name: c.name,
+    disabled: c.disabled,
+    robots: c.robots,
+    defaultStart: defaultStartFor(c.fqn) ?? "red-pos1",
+    ok: c.ok,
+    version: c.version?.id ?? null,
+  }));
   const starts = Object.entries(loadStarts()).map(([name, s]) => ({ name, description: s.description ?? "", alliance: s.alliance }));
   return { robots, opmodes, starts };
 }
@@ -84,7 +94,13 @@ async function run(runsDir: string, body: { robot?: string; opmode?: string; sta
 
 export function matchRoutes(runsDir: string) {
   return {
-    "/api/match/options": () => Response.json(options()),
+    "/api/match/options": async () => {
+      try {
+        return Response.json(await options());
+      } catch (e) {
+        return Response.json({ error: (e as Error).message }, { status: 500 });
+      }
+    },
     "/api/match/run": {
       POST: async (req: Request) => {
         try {

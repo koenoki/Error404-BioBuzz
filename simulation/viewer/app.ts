@@ -54,7 +54,9 @@ async function refreshList(select?: string): Promise<void> {
     const when = new Date(r.meta.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
     const other = runOpts && !mine(r) ? `${r.meta.opmode} · ${r.meta.robot ?? "?"} · ` : "";
     const crashed = r.result?.crashed ? " · CRASHED" : "";
-    sel.append(new Option(`${other}${start} · ${pts} pts${crashed} · ${when}`, r.name));
+    const opt = new Option(`${other}${start} · ${pts} pts${crashed} · ${when} · ${versionTag(r)}`, r.name);
+    opt.title = r.meta.code ? `code version ${r.meta.code.version}${r.meta.code.commit ? `, commit ${r.meta.code.commit.slice(0, 7)}` : ""}${r.meta.code.dirty ? ", uncommitted changes" : ""}` : "made before code versions were recorded";
+    sel.append(opt);
   }
   sel.disabled = !shown.length;
   const want = askedRec ? askedRec.name : shown[0]?.name;
@@ -62,6 +64,25 @@ async function refreshList(select?: string): Promise<void> {
     sel.value = want;
     if (want !== loadedName) await loadByName(want);
   } else clearReplay();
+  updateAutosLink();
+}
+
+/** "current" when the replay ran the auto's code as it is now, else its version; "version unknown" for older replays. */
+function versionTag(r: Listing): string {
+  const v = r.meta.code?.version;
+  if (!v) return "version unknown";
+  const cur = runOpts?.opmodes.find((o) => o.fqn === r.meta.javaClass)?.version;
+  return v === cur ? `${v.slice(0, 8)} (current)` : `${v.slice(0, 8)} (older)`;
+}
+
+/** Points the Autos link at the chosen bot, and at the version on screen (or the chosen auto). */
+function updateAutosLink(): void {
+  const a = document.getElementById("to-autos") as HTMLAnchorElement | null;
+  if (!a || !runOpts) return;
+  const q = new URLSearchParams({ robot: runRobot().value });
+  const fqn = runOpMode().value;
+  if (fqn) q.set("open", `${fqn}|${replay?.meta.javaClass === fqn ? (replay.meta.code?.version ?? "") : ""}`);
+  a.href = `/autos?${q}`;
 }
 
 /** Empties the field and the side panel: the chosen auto has no runs to show. */
@@ -877,6 +898,11 @@ function renderResult(): void {
   row("auto", meta.javaClass.split(".").pop() ?? meta.javaClass).classList.add("clip");
   row("bot", meta.robot ?? "?");
   row("start / seed", `${String((meta.scenario as any)?.id ?? "?")} / ${meta.seed}`);
+  if (meta.code) {
+    const cur = runOpts?.opmodes.find((o) => o.fqn === meta.javaClass)?.version;
+    const dd = row("code version", `${meta.code.version.slice(0, 8)}${cur ? (cur === meta.code.version ? " (current)" : " (older)") : ""}${meta.code.dirty ? " · uncommitted" : ""}`);
+    dd.title = `${meta.code.version}${meta.code.commit ? `, commit ${meta.code.commit.slice(0, 7)}` : ""}${meta.code.dirty ? ", with uncommitted changes" : ""}`;
+  }
   if (isOpen()) {
     row("environment", "open floor (no field, no match timer)");
     const s = r.sysid;
@@ -1162,7 +1188,7 @@ function setPlaying(p: boolean): void {
 $("play").onclick = () => setPlaying(!playing);
 $<HTMLSelectElement>("speed").onchange = (e) => (speed = Number((e.target as HTMLSelectElement).value));
 $<HTMLInputElement>("slider").oninput = (e) => seek(Number((e.target as HTMLInputElement).value));
-$<HTMLSelectElement>("replay-select").onchange = (e) => loadByName((e.target as HTMLSelectElement).value);
+$<HTMLSelectElement>("replay-select").onchange = (e) => void loadByName((e.target as HTMLSelectElement).value).then(updateAutosLink);
 for (const id of ["opt-paths", "opt-trail", "opt-ghost", "opt-camera", "opt-overlay"]) $(id).onchange = draw;
 window.addEventListener("resize", draw);
 window.addEventListener("keydown", (e) => {
@@ -1185,7 +1211,7 @@ document.body.addEventListener("drop", (e) => {
 
 interface RunOptions {
   robots: { name: string; description: string }[];
-  opmodes: { fqn: string; short: string; name: string; disabled: boolean; robots: string[]; defaultStart: string }[];
+  opmodes: { fqn: string; short: string; name: string; disabled: boolean; robots: string[]; defaultStart: string; ok: boolean; version: string | null }[];
   starts: { name: string; description: string; alliance: string }[];
 }
 let runOpts: RunOptions | null = null;
@@ -1197,7 +1223,10 @@ const opLabel = (o: RunOptions["opmodes"][number]) => {
   return o.name && o.name !== cls.split(".").pop() ? `${cls}  "${o.name}"` : cls;
 };
 
-/** Lists the autos written for the chosen bot (configs/opmode-robots.yaml), and only those. */
+/**
+ * Lists the autos written for the chosen bot (configs/opmode-robots.yaml), then the autos with no
+ * bot set (they may not run on it), each as TeamCode has it now.
+ */
 function fillRunOpModes(want?: string | null): void {
   if (!runOpts) return;
   const robot = runRobot().value;
@@ -1206,9 +1235,13 @@ function fillRunOpModes(want?: string | null): void {
   sel.innerHTML = "";
   // autos made for this bot (it is their default) before ones it can also run
   const mine = runOpts.opmodes
-    .filter((o) => o.robots.includes(robot))
-    .sort((a, b) => Number(a.robots[0] !== robot) - Number(b.robots[0] !== robot));
-  for (const o of mine) sel.append(new Option(opLabel(o) + (o.disabled ? " (disabled)" : ""), o.fqn));
+    .filter((o) => o.robots.includes(robot) || o.robots.length === 0)
+    .sort((a, b) => Number(!a.robots.length) - Number(!b.robots.length) || Number(a.robots[0] !== robot) - Number(b.robots[0] !== robot));
+  for (const o of mine) {
+    const opt = new Option(opLabel(o) + (o.disabled ? " (disabled)" : "") + (o.robots.length ? "" : " (bot not set)") + (o.ok ? "" : " (does not translate)"), o.fqn);
+    if (!o.robots.length) opt.title = "Not in configs/opmode-robots.yaml: it may not run on this bot";
+    sel.append(opt);
+  }
   if (!mine.length) sel.append(new Option(`(no autos for ${robot}: add them in configs/opmode-robots.yaml)`, ""));
   sel.disabled = !mine.length;
   $<HTMLButtonElement>("run-go").disabled = !mine.length;
@@ -1269,7 +1302,7 @@ async function runSimulation(): Promise<void> {
     const r = j.result;
     const yes = (b: boolean) => (b ? "yes" : "no");
     if (r.crashed) setRunStatus(`${short} on ${robot} CRASHED: ${String(r.crashed).split("\n")[0]}`, "bad", String(r.crashed));
-    else setRunStatus(`${short} on ${robot}: ${r.autoPoints} AUTO pts · LEAVE ${yes(r.leave)} · PARK ${yes(r.park)} · TIPs ${r.tips} · shots in ${r.shotsInCell}/${r.shotsFired}`, "good");
+    else setRunStatus(`${short} on ${robot}: ${r.autoPoints} AUTO pts · LEAVE ${yes(r.leave)} · PARK ${yes(r.park)} · TIPs ${r.tips} · shots in ${r.shotsInCell}/${r.shotsFired}${j.code ? ` · version ${String(j.code.version).slice(0, 8)}${j.code.dirty ? " (uncommitted)" : ""}` : ""}`, "good");
     await refreshList(j.replay);
     if (!r.crashed) setPlaying(true);
   } catch (e) {
@@ -1281,11 +1314,34 @@ async function runSimulation(): Promise<void> {
   }
 }
 
+async function fetchRunOptions(): Promise<RunOptions> {
+  const res = await fetch("/api/match/options");
+  if (!res.ok) throw new Error(res.statusText);
+  return (await res.json()) as RunOptions;
+}
+
+/** ↻: reads TeamCode's autos again (a new auto, or one whose code changed), keeping the choices. */
+async function reloadAutos(): Promise<void> {
+  const btn = $<HTMLButtonElement>("run-refresh");
+  btn.disabled = true;
+  setRunStatus("reloading the autos from TeamCode…");
+  try {
+    runOpts = await fetchRunOptions();
+    fillRunOpModes(runOpMode().value);
+    await refreshList();
+    const n = runOpts.opmodes.length;
+    const bad = runOpts.opmodes.filter((o) => !o.ok).length;
+    setRunStatus(`${n} autos in TeamCode${bad ? `, ${bad} do not translate` : ""}`, bad ? "bad" : "");
+  } catch (e) {
+    setRunStatus(`could not reload the autos: ${(e as Error).message}`, "bad");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function setupRunBar(): Promise<void> {
   try {
-    const res = await fetch("/api/match/options");
-    if (!res.ok) throw new Error(res.statusText);
-    runOpts = (await res.json()) as RunOptions;
+    runOpts = await fetchRunOptions();
   } catch {
     $("run-bar").classList.add("no-server"); // opened without the server: only replays to watch
     await refreshList();
@@ -1312,6 +1368,7 @@ async function setupRunBar(): Promise<void> {
     fillRunStarts();
     refreshList(); // that auto's runs
   };
+  $<HTMLButtonElement>("run-refresh").onclick = () => void reloadAutos();
   $<HTMLFormElement>("run-bar").onsubmit = (e) => {
     e.preventDefault();
     runSimulation();
