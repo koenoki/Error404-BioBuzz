@@ -1,4 +1,4 @@
-.PHONY: list claude codex codex-yolo git-terminal view view-match view-launcher
+.PHONY: list claude codex codex-yolo git-terminal view view-match view-launcher awake-30 awake-60
 
 list: ## list all available make commands
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -38,6 +38,21 @@ codex: ## launch Codex in YOLO mode (Remote Control, Mac kept awake)
 		codex --dangerously-bypass-approvals-and-sandbox'
 
 codex-yolo: codex ## same as make codex
+
+# Keep the Mac awake for a fixed time with caffeinate (display, idle, disk and system
+# sleep blocked). Runs in the background so the terminal is free; stop early with
+# `pkill caffeinate`. Sleep still happens if the lid is closed on battery.
+define keep_awake
+	@if [ "$$(uname)" != Darwin ]; then echo "!!! caffeinate is macOS only" >&2; exit 1; fi; \
+	nohup caffeinate -dims -t $$(( $(1) * 60 )) >/dev/null 2>&1 & \
+	echo ">>> Mac kept awake for $(1) min (until $$(date -v+$(1)M +%H:%M), caffeinate pid $$!); stop early with: kill $$!"
+endef
+
+awake-30: ## keep the Mac awake for 30 minutes (caffeinate, in the background)
+	$(call keep_awake,30)
+
+awake-60: ## keep the Mac awake for 60 minutes (caffeinate, in the background)
+	$(call keep_awake,60)
 
 git-terminal: ## show current branch in the zsh prompt, add git completion, aliases and git defaults
 	./tools/shell/install-git-terminal.sh
