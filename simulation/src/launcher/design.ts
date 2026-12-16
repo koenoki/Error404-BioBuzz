@@ -120,17 +120,17 @@ export interface LauncherDesign {
   /** Elements this launcher fires. */
   elements: BallKind[];
   cad: {
-    /** CAD file relative to the design file: .glb/.gltf (preferred) or .stl; or `generate`. */
+    /** CAD file relative to the design file: .glb/.gltf, .3mf (Onshape Export > 3MF) or .stl; or `generate`. */
     file?: string;
     /** Several STL files, one per part. */
     files?: string[];
     generate?: GenerateSpec;
-    /** STL units (glTF is always metres). Default mm. */
+    /** STL units (glTF is always metres; 3MF names its own). Default mm. */
     units?: "mm" | "cm" | "m" | "in";
     /** Which CAD axis points forward (the robot's +x) and which up. Default +x, +z. */
     forward?: Axis;
     up?: Axis;
-    /** CAD point (CAD units) that goes to `mount`. Default [0,0,0]. */
+    /** CAD point that goes to `mount`, in CAD units: STL `units`, metres for glTF, mm for 3MF. Default [0,0,0]. */
     origin?: [number, number, number];
   };
   mount: { xIn: number; yIn: number; zIn: number; yawDeg?: number };

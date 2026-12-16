@@ -7,7 +7,7 @@
  * simulated in the robot frame (the robot stands still and level); the HIVE is brought into it.
  */
 import { join } from "node:path";
-import { loadCad, UNIT_SCALE } from "../cad/load.ts";
+import { cadUnitScale, loadCad } from "../cad/load.ts";
 import { fitWheel, inertiaAbout, massProperties, transformPositions, type Mat4, type PartMesh, type WheelFit } from "../cad/mesh.ts";
 import { material, printedDensity, type Material } from "../physics/materials.ts";
 import { motorSpec, type MotorSpec } from "../physics/motor.ts";
@@ -123,7 +123,8 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
   // ---- geometry in CAD units -> metres
   let cadParts: PartMesh[];
   let generatedFeed: { atMm: [number, number, number]; velocityMs: [number, number, number] } | null = null;
-  const unit = d.cad.generate ? 1 : d.cad.file?.match(/\.(glb|gltf)$/i) ? 1 : (UNIT_SCALE[d.cad.units ?? "mm"] ?? 0.001);
+  // the loaders give metres; `unit` is metres per CAD unit, for cad.origin
+  const unit = d.cad.generate ? 1 : cadUnitScale((d.cad.files ?? [d.cad.file!])[0]!, d.cad.units ?? "mm");
   if (d.cad.generate) {
     const g = generate(d.cad.generate);
     cadParts = g.parts;
@@ -148,8 +149,8 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
   ];
   const M = Rz.map((rz) => [0, 1, 2].map((j) => rz[0]! * R[0]![j]! + rz[1]! * R[1]![j]! + rz[2]! * R[2]![j]!));
   const t = [0, 1, 2].map((i) => mount[i]! - (M[i]![0]! * o[0]! + M[i]![1]! * o[1]! + M[i]![2]! * o[2]!));
-  // column-major 4x4 for CAD-units -> robot metres (the CAD scale folded in)
-  const toRobotCad: Mat4 = [M[0]![0]! * unit, M[1]![0]! * unit, M[2]![0]! * unit, 0, M[0]![1]! * unit, M[1]![1]! * unit, M[2]![1]! * unit, 0, M[0]![2]! * unit, M[1]![2]! * unit, M[2]![2]! * unit, 0, t[0]!, t[1]!, t[2]!, 1];
+  // column-major 4x4 for CAD metres -> robot metres
+  const toRobotCad: Mat4 = [M[0]![0]!, M[1]![0]!, M[2]![0]!, 0, M[0]![1]!, M[1]![1]!, M[2]![1]!, 0, M[0]![2]!, M[1]![2]!, M[2]![2]!, 0, t[0]!, t[1]!, t[2]!, 1];
   // launcher frame (metres) -> robot: Rz then mount (for the feed, given in the launcher frame)
   const toRobot: Mat4 = [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, mount[0]!, mount[1]!, mount[2]!, 1];
   const rotVec = (v: [number, number, number]): V3 => ({ x: M[0]![0]! * v[0] + M[0]![1]! * v[1] + M[0]![2]! * v[2], y: M[1]![0]! * v[0] + M[1]![1]! * v[1] + M[1]![2]! * v[2], z: M[2]![0]! * v[0] + M[2]![1]! * v[1] + M[2]![2]! * v[2] });

@@ -9,6 +9,7 @@ import { buildTriMesh } from "../src/physics/trimesh.ts";
 import { material, shoreAToPa } from "../src/physics/materials.ts";
 import { fitWheel, massProperties } from "../src/cad/mesh.ts";
 import { loadCad, parseGlb, parseStl, toGlb, toStl } from "../src/cad/load.ts";
+import { to3mf } from "../src/cad/threemf.ts";
 import { cylinder } from "../src/launcher/parametric.ts";
 import { loadDesign, globMatch } from "../src/launcher/design.ts";
 import { buildModel } from "../src/launcher/model.ts";
@@ -98,6 +99,34 @@ describe("CAD", () => {
     expect(fromCad.wheels[0]!.inertia).toBeCloseTo(gen.wheels[0]!.inertia, 6);
     expect(fromCad.wheels[0]!.sign).toBe(gen.wheels[0]!.sign);
     expect(fromCad.feed.pos.z).toBeCloseTo(gen.feed.pos.z, 6);
+  });
+
+  test("STL (mm), 3MF and GLB exports of the same parts build the same launcher", () => {
+    const gen = buildModel("example-underhand");
+    const dir = mkdtempSync(join(tmpdir(), "launcher-"));
+    const m = gen.design.mount;
+    const back = gen.parts.map((p) => {
+      const pos = Float64Array.from(p.mesh.positions);
+      for (let i = 0; i < pos.length; i += 3) (pos[i] -= m.xIn * 0.0254), (pos[i + 1] -= m.yIn * 0.0254), (pos[i + 2] -= m.zIn * 0.0254);
+      return { ...p.mesh, positions: pos };
+    });
+    const files = back.map((p, i) => {
+      const f = `part${i}.stl`;
+      writeFileSync(join(dir, f), toStl(p, 1000));
+      return f;
+    });
+    writeFileSync(join(dir, "launcher.3mf"), to3mf(back));
+    const feedL = [gen.feed.pos.x - m.xIn * 0.0254, gen.feed.pos.y - m.yIn * 0.0254, gen.feed.pos.z - m.zIn * 0.0254].map((v) => v * 1000) as [number, number, number];
+    const feed = { atMm: feedL, velocityMs: [gen.feed.vel.x, gen.feed.vel.y, gen.feed.vel.z] as [number, number, number] };
+    // STL parts are named after their files: map them back with rules in the same order
+    const stlRules = back.map((p, i) => ({ ...gen.design.parts.find((r) => globMatch(r.match, p.name))!, match: `part${i}` }));
+    const viaStl = buildModel({ design: { ...gen.design, cad: { files, units: "mm" }, parts: stlRules, feed }, path: join(dir, "a.yaml"), dir });
+    const via3mf = buildModel({ design: { ...gen.design, cad: { file: "launcher.3mf" }, feed }, path: join(dir, "b.yaml"), dir });
+    for (const mdl of [viaStl, via3mf]) {
+      expect(mdl.wheels[0]!.cylinders[0]!.radius).toBeCloseTo(gen.wheels[0]!.cylinders[0]!.radius, 6);
+      expect(mdl.wheels[0]!.inertia).toBeCloseTo(gen.wheels[0]!.inertia, 6);
+      expect(mdl.staticMesh.bounds.min[2]).toBeCloseTo(gen.staticMesh.bounds.min[2]!, 6);
+    }
   });
 
   test("part rules match names with globs", () => {

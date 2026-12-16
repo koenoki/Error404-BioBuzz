@@ -3,21 +3,26 @@
  *
  * Preferred: one glTF binary (.glb) of the launcher's Part Studio or Assembly (Onshape: right-click
  * the tab > Export > Format "GLTF", "Export as a single file"). It keeps every part's name and
- * placement, and Onshape writes it in metres. Also accepted: .gltf (JSON + .bin beside it), and STL
- * (one file per part, the part name is the file name; Onshape's default STL unit is the document's,
- * so give `units` in the design file).
+ * placement, and Onshape writes it in metres. Also accepted: 3MF (Export > "3MF": named parts, units
+ * in the file; src/cad/threemf.ts), .gltf (JSON + .bin beside it), and STL (one file per part, the
+ * part name is the file name; Onshape's default STL unit is the document's, so give `units` in the
+ * design file).
+ *
+ * Every loader returns metres.
  */
 import { readFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { IDENTITY, mulMat, transformPositions, type Mat4, type PartMesh } from "./mesh.ts";
+import { parse3mf } from "./threemf.ts";
 
 export const UNIT_SCALE: Record<string, number> = { m: 1, mm: 0.001, cm: 0.01, in: 0.0254 };
 
-/** Loads every part of a CAD file. `units` applies to STL (glTF is metres by the spec). */
+/** Loads every part of a CAD file, in metres. `units` applies to STL (glTF is metres by the spec, 3MF names its unit). */
 export function loadCad(path: string, units = "mm"): PartMesh[] {
   const ext = extname(path).toLowerCase();
   if (ext === ".stl") return [parseStl(readFileSync(path), basename(path, extname(path)), UNIT_SCALE[units] ?? scaleErr(units))];
   if (ext === ".glb") return parseGlb(readFileSync(path));
+  if (ext === ".3mf") return parse3mf(readFileSync(path));
   if (ext === ".gltf") {
     const json = JSON.parse(readFileSync(path, "utf8"));
     const buffers = (json.buffers ?? []).map((b: { uri?: string }) => {
@@ -27,7 +32,19 @@ export function loadCad(path: string, units = "mm"): PartMesh[] {
     });
     return parseGltf(json, buffers);
   }
-  throw new Error(`unsupported CAD file ${path}: use .glb/.gltf (preferred) or .stl`);
+  throw new Error(`unsupported CAD file ${path}: use .glb/.gltf, .3mf or .stl`);
+}
+
+/**
+ * Metres per "CAD unit", the unit of `cad.origin` in a design file: the STL `units`, metres for
+ * glTF (its unit), millimetres for 3MF (whatever the file's own unit: Onshape writes metres, but
+ * people measure in mm).
+ */
+export function cadUnitScale(file: string, units = "mm"): number {
+  const ext = extname(file).toLowerCase();
+  if (ext === ".glb" || ext === ".gltf") return 1;
+  if (ext === ".3mf") return 0.001;
+  return UNIT_SCALE[units] ?? scaleErr(units);
 }
 
 function scaleErr(u: string): never {
