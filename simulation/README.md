@@ -89,9 +89,14 @@ can also be dropped onto the page.
 **3D view.** *View: top | 3D* under the field tilts it (3D, seen from the audience side); drag the
 field to tilt and turn it (sideways turns, up and down tilts), double-click it for the top view
 again. It works while the replay plays, and the page remembers the angle. Tilted, the walls,
-FLOWERs, HIVE (frame, arms, CELLs with their openings and tags), the robot (a block its height),
-balls at their height (with a shadow under those in the air) and the shot arcs stand up; the
-trail, ghost, real-robot overlay and camera wedge lie on the floor. It is a simple orthographic
+FLOWERs, HIVE, the robot (a block its height), balls at their height (with a shadow under those in
+the air) and the shot arcs stand up; the trail, ghost, real-robot overlay and camera wedge lie on
+the floor. Each HIVE CELL is drawn as what it is, a see-through pentagonal tube open at the front
+(floor with its tags, side walls, two roof panels, back wall), and the two CELLs of a HIVE sit on
+the bar along its arm, hung from a hub on the frame's top rail. A FLOWER is a clear tube holding
+its 4 POLLEN in a stack, with petals around the top opening; the tube stands on posts on the wall
+side, so the bottom POLLEN sits in the open gap under it, where a robot takes it. The sizes of the
+bar, hub, tube, posts and gap are estimates (the collisions still use the simple shapes). It is a simple orthographic
 view drawn with the same 2D canvas calls as the top view (no WebGL), so it costs no more to play.
 
 The **camera panel** shows what the robot's camera sees at every moment of the replay, in fast and

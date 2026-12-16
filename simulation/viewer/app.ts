@@ -4,8 +4,10 @@
  * cursor. Renders the replay format in src/replay/format.ts.
  */
 import type { Replay, Track } from "../src/replay/format.ts";
-import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, flowerAxis, m, type Alliance, type CellSide } from "../src/field/spec.ts";
-import { cellBox, cellFrame, hivePivot } from "../src/field/hive.ts";
+import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, cellFloorOffsetIn, flowerAxis, m, type Alliance, type CellSide } from "../src/field/spec.ts";
+import { cellFrame, hivePivot, restTilt } from "../src/field/hive.ts";
+import { openingProfileM, upCellOf } from "../src/field/hiveMesh.ts";
+import { add, cross, dot, norm, scale, sub, v3, type V3 } from "../src/field/geometry.ts";
 import type { CameraMount } from "../src/replay/format.ts";
 import { buildCameraFrame, decodable, paintCameraFrame, type Ball, type CameraFrame, type TagImages } from "./camera-view.ts";
 
@@ -435,17 +437,6 @@ function drawStaticField(): void {
   ctx.moveTo(X(half), Y(-half));
   ctx.lineTo(X(half), Y(half));
   ctx.stroke();
-  // flowers (standing up in a tilted view: drawFlower3D)
-  for (let i = 0; tilted() ? false : i < FLOWER.positions.length; i++) {
-    const a = flowerAxis(i);
-    ctx.fillStyle = "#6b5a2e";
-    ctx.strokeStyle = "#c9a227";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(X(m(a.x)), Y(m(a.y)), m(FLOWER.footprintRadiusIn) * ppm, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
   // audience label
   ctx.fillStyle = css("--text-secondary");
   ctx.font = `${Math.round(11 * (window.devicePixelRatio || 1))}px system-ui`;
@@ -504,147 +495,309 @@ function drawWalls3D(pass: "far" | "near"): void {
   }
 }
 
-/** A FLOWER standing up: a cone from its footprint to its top opening. */
-function drawFlower3D(i: number): void {
+// ---- solids: what the FLOWERs and the HIVE are built from
+
+/** Painter's-list callback, as in draw(): order (top view), depth (tilted), paint. */
+type AddItem = (order: number, d: number, paint: () => void) => void;
+
+/** The direction the camera looks along (field frame): a face whose normal points against it is seen. */
+const viewDir = (): V3 => v3(st * syw, st * cyw, -ct);
+const LIGHT = norm(v3(-0.35, -0.55, 0.75));
+const depthOf = (p: V3) => depth(p.x, p.y, p.z);
+const PV = (p: V3) => P(p.x, p.y, p.z);
+const centroid = (pts: V3[]) => scale(pts.reduce((s, p) => add(s, p), v3(0, 0, 0)), 1 / pts.length);
+
+/** Fills the current path with a colour, darkened the more its normal turns from the light. */
+function shadedFill(color: string, n: V3, alpha: number): void {
+  const lum = 0.55 + 0.45 * Math.abs(dot(n, LIGHT));
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.globalAlpha = alpha * (1 - lum) * 0.9;
+  ctx.fillStyle = "#000";
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+/** An opaque box (centre, unit axes, half sizes): the faces that look at the camera, shaded. */
+function drawSolidBox(c: V3, ax: [V3, V3, V3], h: [number, number, number], fill: string, stroke: string): void {
+  screen();
+  const vd = viewDir();
+  for (let k = 0; k < 3; k++) for (const s of [-1, 1]) {
+    const n = scale(ax[k]!, s);
+    if (dot(n, vd) > -1e-6) continue;
+    const i = (k + 1) % 3;
+    const j = (k + 2) % 3;
+    const f = add(c, scale(n, h[k]!));
+    const corner = (a: number, b: number) => PV(add(f, add(scale(ax[i]!, a * h[i]!), scale(ax[j]!, b * h[j]!))));
+    spoly([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]);
+    shadedFill(fill, n, 1);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+/** Screen outline of an upright (possibly tapered) cylinder: hull of its two end circles. */
+function cylinderOutline(x: number, y: number, r0: number, z0: number, r1: number, z1: number): [number, number][] {
+  const pts: { x: number; y: number }[] = [];
+  for (let k = 0; k < 32; k++) {
+    const a = (k / 32) * Math.PI * 2;
+    for (const [r, z] of [[r0, z0], [r1, z1]] as const) {
+      const [px, py] = P(x + r * Math.cos(a), y + r * Math.sin(a), z);
+      pts.push({ x: px, y: py });
+    }
+  }
+  return convexHull(pts).map((q) => [q.x, q.y]);
+}
+
+/** A ball drawn where it sits (no shadow: it rests on something). */
+function restingBall(p: V3, r: number, color: string): void {
+  screen();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(...PV(p), Math.max(2, r * ppm), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+}
+
+// ---- FLOWER
+
+/**
+ * The FLOWER's dispenser, as drawn (estimates, not from the manual): a clear tube holding the
+ * POLLEN stacked one above the other, up to the 4 in top opening with its petals, standing on
+ * three posts on the wall side over a base plate. The bottom POLLEN rests on the plate in the gap
+ * under the tube, open toward the field: that is the one a robot takes, and the stack drops down.
+ */
+const FLOWER_LOOK = {
+  basePlateIn: 0.5,
+  tubeRadiusIn: 1.75,
+  postRadiusIn: 0.25,
+  /** Clear height over the bottom POLLEN, up to the tube. */
+  gapIn: 1.2,
+  petals: 6,
+  /** POLLEN in each FLOWER at the start (the simulator stages 4, out of the robot's reach). */
+  pollen: 4,
+} as const;
+
+/** Unit vector (field frame) from a FLOWER's axis toward the wall it stands against. */
+function flowerWallDir(i: number): { x: number; y: number } {
+  const w = FLOWER.positions[i]!.wall;
+  return w === "far" ? { x: 0, y: 1 } : w === "audience" ? { x: 0, y: -1 } : w === "blue" ? { x: 1, y: 0 } : { x: -1, y: 0 };
+}
+
+function drawFlower(i: number): void {
   const a = flowerAxis(i);
   const x = m(a.x);
   const y = m(a.y);
-  const r0 = m(FLOWER.footprintRadiusIn);
-  const r1 = m(FLOWER.topOpeningDiaIn) * 0.75;
-  const h = m(FLOWER.topHeightIn);
-  ground(0);
-  ctx.fillStyle = "#6b5a2e";
-  ctx.strokeStyle = "#c9a227";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(X(x), Y(y), r0 * ppm, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  // sides: through the outline's leftmost and rightmost points on screen
+  const wd = flowerWallDir(i);
+  const rBase = m(FLOWER.footprintRadiusIn);
+  const plate = m(FLOWER_LOOK.basePlateIn);
+  const rTube = m(FLOWER_LOOK.tubeRadiusIn);
+  const rTop = m(FLOWER.topOpeningDiaIn) / 2;
+  const top = m(FLOWER.topHeightIn);
+  const rBall = m(ELEMENT.pollen.diaIn) / 2;
+  // the tube starts just above the bottom POLLEN, so it can be pulled out from under the stack
+  const tube0 = plate + 2 * rBall + m(FLOWER_LOOK.gapIn);
+  const gold = "#c9a227";
+  // base plate
   screen();
-  spoly([P(x - r0 * cyw, y + r0 * syw, 0), P(x + r0 * cyw, y - r0 * syw, 0), P(x + r1 * cyw, y - r1 * syw, h), P(x - r1 * cyw, y + r1 * syw, h)]);
+  spoly(cylinderOutline(x, y, rBase, 0, rBase, plate));
   ctx.fillStyle = "#5c4d27";
   ctx.fill();
-  ctx.stroke();
-  ground(h);
-  ctx.fillStyle = "#2a2412";
+  ground(plate);
+  ctx.fillStyle = "#6b5a2e";
+  ctx.strokeStyle = gold;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.arc(X(x), Y(y), r1 * ppm, 0, Math.PI * 2);
+  ctx.arc(X(x), Y(y), rBase * ppm, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-}
-
-/** The HIVE frame: its base (and, tilted, its legs up to the pivots). */
-function drawHiveFrame(): void {
-  const hx = m(HIVE.frameWidthIn / 2);
-  const hy = m(HIVE.frameDepthIn / 2);
-  ground(0);
-  ctx.strokeStyle = "#777b82";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(X(-hx), Y(hy), 2 * hx * ppm, 2 * hy * ppm);
-  if (!tilted()) return;
-  const top = m(HIVE.pivotHeightIn);
+  // posts on the wall side (the field side stays open)
   screen();
+  ctx.strokeStyle = "#b8a868";
+  ctx.lineWidth = Math.max(1.5, 2 * m(FLOWER_LOOK.postRadiusIn) * ppm);
+  const wa = Math.atan2(wd.y, wd.x);
   ctx.beginPath();
-  for (const sx of [-1, 1]) {
-    // an A-frame at each end, up to the pivot axles' line
-    ctx.moveTo(...P(sx * hx, -hy, 0));
-    ctx.lineTo(...P(sx * hx, 0, top));
-    ctx.lineTo(...P(sx * hx, hy, 0));
+  for (const da of [-1.2, 0, 1.2]) {
+    const px = x + rTube * Math.cos(wa + da);
+    const py = y + rTube * Math.sin(wa + da);
+    ctx.moveTo(...P(px, py, plate));
+    ctx.lineTo(...P(px, py, tube0));
   }
-  ctx.moveTo(...P(-hx, 0, top));
-  ctx.lineTo(...P(hx, 0, top));
   ctx.stroke();
-}
-
-/** One alliance's HIVE CELLs; with no replay loaded it stands at rest (no tilt). */
-function drawHiveCells(a: Alliance, t: number): void {
+  // the POLLEN stack, bottom first (higher is nearer the camera, from above and tilted alike)
+  for (let k = 0; k < FLOWER_LOOK.pollen; k++) restingBall(v3(x, y, plate + rBall + k * 2 * rBall), rBall, ELEMENT.pollen.color);
+  // the tube, clear: the stack shows through it
   screen();
-  const tilt = replay ? seriesAt(replay.hiveTilt[a].t, replay.hiveTilt[a].v, t) ?? replay.hiveTilt[a].v[0] ?? 0 : 0;
-  const color = css(a === "red" ? "--red" : "--blue");
-  const dpr = window.devicePixelRatio || 1;
-  for (const side of ["audience", "far"] as CellSide[]) {
-    const f = cellFrame(a, side, tilt);
-    const b = cellBox(f);
-    // outline: convex hull of the box corners as seen (from above, their footprint on the floor)
-    const pts: { x: number; y: number }[] = [];
-    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-      const p = { ...b.center };
-      for (let k = 0; k < 3; k++) {
-        const s = [sx, sy, sz][k]! * b.half[k]!;
-        p.x += b.axes[k]!.x * s;
-        p.y += b.axes[k]!.y * s;
-        p.z += b.axes[k]!.z * s;
-      }
-      const [px, py] = P(p.x, p.y, p.z);
-      pts.push({ x: px, y: py });
-    }
-    const hull = convexHull(pts);
-    const up = f.openingCenter.z > hivePivot(a).z;
-    if (tilted()) {
-      // the arm from the pivot axle out to the CELL
-      const pv = hivePivot(a);
-      ctx.strokeStyle = "#b9bdc4";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(...P(pv.x, pv.y, pv.z));
-      ctx.lineTo(...P(b.center.x, b.center.y, b.center.z));
-      ctx.stroke();
-    }
-    // translucent, so the POLLEN and NECTAR inside (drawn later) show through
-    ctx.globalAlpha = up ? 0.22 : 0.1;
-    ctx.fillStyle = color;
-    spoly(hull.map((q) => [q.x, q.y]));
+  spoly(cylinderOutline(x, y, rTube, tube0, rTop, top));
+  ctx.globalAlpha = 0.16;
+  ctx.fillStyle = "#e8e8e8";
+  ctx.fill();
+  ctx.globalAlpha = 0.7;
+  ctx.strokeStyle = "#d8d8d8";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ground(tube0);
+  ctx.strokeStyle = "rgba(216,216,216,0.7)";
+  ctx.beginPath();
+  ctx.arc(X(x), Y(y), rTube * ppm, 0, Math.PI * 2);
+  ctx.stroke();
+  // petals around the top opening, and its rim
+  ground(top);
+  ctx.fillStyle = gold;
+  ctx.strokeStyle = "#7a6216";
+  ctx.lineWidth = 1;
+  const petalLen = rBase - rTop + m(1);
+  for (let k = 0; k < FLOWER_LOOK.petals; k++) {
+    const ang = wa + Math.PI / FLOWER_LOOK.petals + (k / FLOWER_LOOK.petals) * Math.PI * 2;
+    const d = rTop + petalLen / 2;
+    ctx.beginPath();
+    // ground() keeps the top view's handedness: field angle a is canvas angle -a
+    ctx.ellipse(X(x + d * Math.cos(ang)), Y(y + d * Math.sin(ang)), (petalLen / 2) * ppm, m(1.1) * ppm, -ang, 0, Math.PI * 2);
+    ctx.globalAlpha = 0.85;
     ctx.fill();
     ctx.globalAlpha = 1;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = up ? 2 : 1;
     ctx.stroke();
-    // opening: its bottom edge from above, the whole pentagon when tilted
-    ctx.strokeStyle = up ? "#ffffff" : "#888";
-    ctx.lineWidth = 2;
-    const o = f.opening;
-    if (tilted()) {
-      spoly(o.map((q) => P(q.x, q.y, q.z)));
-      ctx.stroke();
-    } else {
-      const lo = o.reduce((m0, p) => Math.min(m0, p.z), Infinity);
-      const base = o.filter((p) => p.z < lo + 0.01);
-      if (base.length >= 2) {
-        ctx.beginPath();
-        ctx.moveTo(...P(base[0]!.x, base[0]!.y, base[0]!.z));
-        ctx.lineTo(...P(base[base.length - 1]!.x, base[base.length - 1]!.y, base[base.length - 1]!.z));
-        ctx.stroke();
-      }
-    }
-    // AprilTags: on the CELL's underside, so dashed outlines at their true size (3.25 in) with IDs
-    ctx.strokeStyle = "rgba(232,232,232,0.7)";
-    ctx.fillStyle = "rgba(232,232,232,0.85)";
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 2]);
-    ctx.font = `${Math.round(9 * dpr)}px system-ui`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (const tag of f.tags) {
-      const h = m(APRILTAG.sizeIn) / 2;
-      const c = tag.center;
-      const corner = (sr: number, su: number) => P(c.x + tag.right.x * h * sr + tag.up.x * h * su, c.y + tag.right.y * h * sr + tag.up.y * h * su, c.z + tag.right.z * h * sr + tag.up.z * h * su);
-      spoly([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]);
-      ctx.stroke();
-      if (m(APRILTAG.sizeIn) * ppm > 14 * dpr) ctx.fillText(String(tag.id), ...P(c.x, c.y, c.z));
-    }
-    ctx.setLineDash([]);
-    ctx.textBaseline = "alphabetic";
   }
-  // pivot axle: the HIVE turns about it, at the field's centre line
-  const pv = hivePivot(a);
-  const armHalf = m(HIVE.openingWidthIn / 2);
-  ctx.strokeStyle = "#b9bdc4";
+  ctx.strokeStyle = gold;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(...P(pv.x - armHalf, pv.y, pv.z));
-  ctx.lineTo(...P(pv.x + armHalf, pv.y, pv.z));
+  ctx.arc(X(x), Y(y), rTop * ppm, 0, Math.PI * 2);
   ctx.stroke();
+}
+
+// ---- HIVE
+
+/** Bar along each HIVE's arm under its two CELLs (square tube, size estimated). */
+const BAR_HALF_IN = 1;
+
+/** The HIVE frame: base on the floor, an A-frame at each end, the top rail the HIVEs turn on. */
+function addHiveFrame(addItem: AddItem): void {
+  const hx = m(HIVE.frameWidthIn / 2);
+  const hy = m(HIVE.frameDepthIn / 2);
+  const top = m(HIVE.pivotHeightIn);
+  const tube = m(HIVE.legTubeIn);
+  const steel = "#777b82";
+  const line = (a: V3, b: V3) => () => {
+    screen();
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#3d4046";
+    ctx.lineWidth = Math.max(2, tube * ppm) + 2;
+    ctx.beginPath();
+    ctx.moveTo(...PV(a));
+    ctx.lineTo(...PV(b));
+    ctx.stroke();
+    ctx.strokeStyle = steel;
+    ctx.lineWidth = Math.max(2, tube * ppm);
+    ctx.stroke();
+    ctx.lineCap = "butt";
+  };
+  const seg = (a: V3, b: V3) => addItem(0, depthOf(scale(add(a, b), 0.5)), line(a, b));
+  for (const sx of [-1, 1]) {
+    seg(v3(sx * hx, -hy, 0), v3(sx * hx, hy, 0));
+    seg(v3(sx * hx, -hy, 0), v3(sx * hx, 0, top));
+    seg(v3(sx * hx, hy, 0), v3(sx * hx, 0, top));
+  }
+  for (const sy of [-1, 1]) seg(v3(-hx, sy * hy, 0), v3(hx, sy * hy, 0));
+  // the top rail in pieces, so each HIVE's hub paints over or under it in the right place
+  const xs = [-hx, ...(["red", "blue"] as Alliance[]).map((a) => hivePivot(a).x), hx];
+  for (let k = 0; k + 1 < xs.length; k++) seg(v3(xs[k]!, 0, top), v3(xs[k + 1]!, 0, top));
+}
+
+/**
+ * One alliance's HIVE at its tilt (with no replay, at rest with its starting CELL up): its two CELLs, each a pentagonal
+ * tube open at the front (floor, side walls, two roof panels, back wall) in thin see-through
+ * plates, and the bar along the arm that joins them, hung from the pivot hub on the top rail.
+ * Every plate is its own item, so balls in a CELL paint between its far and near plates.
+ */
+function addHive(a: Alliance, t: number, addItem: AddItem): void {
+  const tilt = replay ? seriesAt(replay.hiveTilt[a].t, replay.hiveTilt[a].v, t) ?? replay.hiveTilt[a].v[0] ?? 0 : restTilt(upCellOf(a));
+  const color = css(a === "red" ? "--red" : "--blue");
+  const pv = hivePivot(a);
+  const prof = openingProfileM();
+  const depthM = m(HIVE.cellDepthIn);
+  const halfArm = m(HIVE.armLengthIn / 2);
+  const bar = m(BAR_HALF_IN);
+  const far = cellFrame(a, "far", tilt);
+  // the bar: under the CELL floors, the arm's full length, in three pieces (under each CELL, between)
+  const barUp = -m(cellFloorOffsetIn()) - bar;
+  const barAt = (s: number) => add3(pv, scale(far.up, barUp), scale(far.along, s));
+  const barAx: [V3, V3, V3] = [far.right, far.along, far.up];
+  const inner = halfArm - depthM;
+  for (const [s0, s1] of [[-halfArm, -inner], [-inner, inner], [inner, halfArm]] as const) {
+    const c = barAt((s0 + s1) / 2);
+    addItem(0, depthOf(c), () => drawSolidBox(c, barAx, [bar, (s1 - s0) / 2, bar], "#8d9299", "#3d4046"));
+  }
+  // the hub: from the axle on the top rail down to the bar
+  const hubC = add(pv, scale(far.up, barUp / 2));
+  addItem(0, depthOf(hubC), () => drawSolidBox(hubC, barAx, [m(2), m(1.25), Math.abs(barUp) / 2 + bar], "#a3a8af", "#3d4046"));
+  for (const side of ["audience", "far"] as CellSide[]) {
+    const f = side === "far" ? far : cellFrame(a, side, tilt);
+    const up = f.openingCenter.z > pv.z;
+    const at = (r: number, u: number, back: number): V3 => add3(f.floorCenterAtOpening, add(scale(f.right, r), scale(f.up, u)), scale(f.along, -back));
+    const mid = at(0, m(HIVE.openingHeightIn) / 2, depthM / 2);
+    const plates: V3[][] = prof.map((p, k) => {
+      const q = prof[(k + 1) % prof.length]!;
+      return [at(p.r, p.u, 0), at(q.r, q.u, 0), at(q.r, q.u, depthM), at(p.r, p.u, depthM)];
+    });
+    plates.push(prof.map((p) => at(p.r, p.u, depthM)));
+    plates.forEach((pts, k) => {
+      const c = centroid(pts);
+      let n = norm(cross(sub(pts[1]!, pts[0]!), sub(pts[pts.length - 1]!, pts[0]!)));
+      if (dot(n, sub(c, mid)) < 0) n = scale(n, -1);
+      addItem(0, depthOf(c), () => {
+        screen();
+        spoly(pts.map(PV));
+        // the floor a little denser, so the bar under it reads as under it
+        shadedFill(color, n, (up ? 0.3 : 0.16) * (k === 0 ? 1.8 : 1));
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = up ? 0.9 : 0.5;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        if (k === 0) drawCellTags(f);
+      });
+    });
+    // the opening's rim: the front edges of the plates, a little nearer than the plates themselves
+    const rim = prof.map((p) => at(p.r, p.u, 0));
+    addItem(0, depthOf(centroid(rim)) - 1e-3, () => {
+      screen();
+      spoly(rim.map(PV));
+      ctx.strokeStyle = up ? color : "#888";
+      ctx.lineWidth = Math.max(2, m(0.6) * ppm);
+      ctx.lineJoin = "round";
+      ctx.stroke();
+      ctx.lineJoin = "miter";
+    });
+  }
+}
+
+const add3 = (a: V3, b: V3, c: V3): V3 => add(add(a, b), c);
+
+/** AprilTags on a CELL's underside: dashed outlines at their true size (3.25 in), with IDs. */
+function drawCellTags(f: ReturnType<typeof cellFrame>): void {
+  const dpr = window.devicePixelRatio || 1;
+  ctx.strokeStyle = "rgba(232,232,232,0.7)";
+  ctx.fillStyle = "rgba(232,232,232,0.85)";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 2]);
+  ctx.font = `${Math.round(9 * dpr)}px system-ui`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const tag of f.tags) {
+    const h = m(APRILTAG.sizeIn) / 2;
+    const c = tag.center;
+    const corner = (sr: number, su: number) => P(c.x + tag.right.x * h * sr + tag.up.x * h * su, c.y + tag.right.y * h * sr + tag.up.y * h * su, c.z + tag.right.z * h * sr + tag.up.z * h * su);
+    spoly([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]);
+    ctx.stroke();
+    if (m(APRILTAG.sizeIn) * ppm > 14 * dpr) ctx.fillText(String(tag.id), ...P(c.x, c.y, c.z));
+  }
+  ctx.setLineDash([]);
+  ctx.textBaseline = "alphabetic";
 }
 
 function convexHull(p: { x: number; y: number }[]): { x: number; y: number }[] {
@@ -789,19 +942,17 @@ function draw(): void {
   const onFloor = Infinity;
   const t = now;
   if (!isOpen()) {
-    if (tilted()) for (let i = 0; i < FLOWER.positions.length; i++) {
+    for (let i = 0; i < FLOWER.positions.length; i++) {
       const a = flowerAxis(i);
-      add(0, depth(m(a.x), m(a.y), m(FLOWER.topHeightIn) / 2), () => drawFlower3D(i));
+      add(0, depth(m(a.x), m(a.y), m(FLOWER.topHeightIn) / 2), () => drawFlower(i));
     }
-    add(0, depth(0, 0, m(HIVE.pivotHeightIn) / 2), drawHiveFrame);
-    for (const a of ["red", "blue"] as Alliance[]) {
-      const pv = hivePivot(a);
-      add(0, depth(pv.x, pv.y, pv.z), () => drawHiveCells(a, t));
-    }
+    addHiveFrame(add);
+    for (const a of ["red", "blue"] as Alliance[]) addHive(a, t, add);
   }
   if (replay) addReplayItems(replay, t, add, onFloor);
   if (tilted()) items.sort((a, b) => (a.d === b.d ? 0 : b.d > a.d ? 1 : -1));
-  else items.sort((a, b) => a.order - b.order);
+  // from above: by order, then lower things first (what lies on the floor keeps its place)
+  else items.sort((a, b) => a.order - b.order || (a.d === b.d || !isFinite(a.d) || !isFinite(b.d) ? 0 : b.d - a.d));
   for (const it of items) it.paint();
   if (tilted() && !isOpen()) drawWalls3D("near");
   screen();
