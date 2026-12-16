@@ -102,6 +102,8 @@ let autos: Auto[] = [];
 let jobs: Job[] = [];
 /** The open version: "fqn|version". */
 let open: string | null = null;
+/** Autos (fqn) showing all their versions; the others show only the latest (versions[0]: current, else last run). */
+const expanded = new Set<string>();
 let setInfo = { name: "train", count: 48 };
 const robot = () => $<HTMLSelectElement>("robot").value;
 const status = (t: string) => ($("status").textContent = t);
@@ -162,7 +164,9 @@ function render(): void {
         ${a.disabled ? `<span class="badge">disabled</span>` : ""}
         ${a.ok ? "" : `<span class="badge warn">does not translate</span>`}</h2>`;
       const errs = a.ok ? "" : `<div class="errors">${esc(a.errors.slice(0, 8).join("\n"))}${a.errors.length > 8 ? `\n… ${a.errors.length - 8} more (bun sim translate ${esc(a.short)})` : ""}</div>`;
-      const rows = a.versions
+      const showAll = expanded.has(a.fqn);
+      const older = a.versions.length - 1;
+      const rows = (showAll ? a.versions : a.versions.slice(0, 1))
         .map((v) => {
           const key = `${a.fqn}|${v.id}`;
           const single = v.singleRuns.n ? `${v.singleRuns.n} <span class="hint">(mean ${f1(v.singleRuns.mean ?? NaN)})</span>` : "–";
@@ -181,7 +185,11 @@ function render(): void {
       const table = a.versions.length
         ? `<div class="table-wrap"><table class="versions">
           <thead><tr><th class="l">Version</th><th class="l">Commit</th><th class="l">Last run</th><th>Score</th><th>Worst 10%</th><th>TIP</th><th>PARK</th><th>Fouls</th><th>Crash</th><th>vs best</th><th>Single runs</th><th></th></tr></thead>
-          <tbody>${rows}</tbody></table></div>`
+          <tbody>${rows}</tbody></table></div>${
+            older > 0
+              ? `<button class="more" data-fqn="${esc(a.fqn)}" aria-expanded="${showAll}">${showAll ? "Less" : `More (${older} older version${older === 1 ? "" : "s"})`}</button>`
+              : ""
+          }`
         : "";
       return `<section class="auto">${head}${errs}${table}</section>`;
     })
@@ -192,6 +200,17 @@ function render(): void {
     tr.querySelector<HTMLButtonElement>('[data-act="score"]')?.addEventListener("click", () => score(fqn, id));
     tr.querySelector<HTMLButtonElement>('[data-act="open"]')?.addEventListener("click", () => {
       open = open === `${fqn}|${id}` ? null : `${fqn}|${id}`;
+      render();
+    });
+  }
+  for (const b of root.querySelectorAll<HTMLButtonElement>("button.more")) {
+    b.addEventListener("click", () => {
+      const fqn = b.dataset.fqn!;
+      if (expanded.has(fqn)) {
+        expanded.delete(fqn);
+        // close an open older version that is now hidden
+        if (open?.startsWith(`${fqn}|`) && autos.find((x) => x.fqn === fqn)?.versions[0]?.id !== open.slice(fqn.length + 1)) open = null;
+      } else expanded.add(fqn);
       render();
     });
   }
@@ -366,6 +385,7 @@ async function main(): Promise<void> {
   sel.onchange = () => {
     localStorage.setItem("sim.robot", sel.value);
     open = null;
+    expanded.clear();
     void load();
   };
   jobs = await get<Job[]>("/api/autos/jobs");
@@ -378,6 +398,7 @@ async function main(): Promise<void> {
     const v = a?.versions.find((x) => x.id === ver || (ver && x.id.startsWith(ver))) ?? (a && !ver ? a.versions[0] : undefined);
     if (a && v) {
       open = `${a.fqn}|${v.id}`;
+      if (v !== a.versions[0]) expanded.add(a.fqn);
       render();
     }
   }
