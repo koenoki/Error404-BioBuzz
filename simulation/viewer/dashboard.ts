@@ -154,10 +154,10 @@ function renderProgress(batches: Batch[]) {
   const yMax = Math.max(5, Math.ceil((Math.max(...ys) + 2) / 5) * 5);
   const x = (i: number) => m.l + (batches.length === 1 ? (W - m.l - m.r) / 2 : (i * (W - m.l - m.r)) / (batches.length - 1));
   const y = (v: number) => H - m.b - (v / yMax) * (H - m.t - m.b);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Mean AUTO points per batch, oldest first">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Mean Autonomous points per batch, oldest first">`;
   for (let v = 0; v <= yMax; v += yMax <= 20 ? 5 : 10) svg += `<line class="grid" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
   svg += `<text x="${m.l}" y="${H - 8}">batch 1</text><text x="${W - m.r}" y="${H - 8}" text-anchor="end">batch ${batches.length}</text>`;
-  svg += `<text x="${(m.l + W - m.r) / 2}" y="${H - 8}" text-anchor="middle">batches, oldest first (mean AUTO points)</text>`;
+  svg += `<text x="${(m.l + W - m.r) / 2}" y="${H - 8}" text-anchor="middle">batches, oldest first (mean Autonomous points)</text>`;
   // baseline reference: the first batch of a variant without a base
   const baseline = batches.find((b) => !b.base);
   if (baseline) {

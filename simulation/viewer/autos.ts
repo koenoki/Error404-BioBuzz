@@ -114,10 +114,10 @@ function jobFor(fqn: string, version: string): Job | undefined {
 
 function badges(a: Auto, v: Version): string {
   const b: string[] = [];
-  if (v.current) b.push(`<span class="badge current" title="The auto's code on disk now">current</span>`);
-  if (a.best === v.id) b.push(`<span class="badge best" title="Best current score of this auto">best</span>`);
+  if (v.current) b.push(`<span class="badge current" title="The Autonomous's code on disk now">current</span>`);
+  if (a.best === v.id) b.push(`<span class="badge best" title="Best current score of this Autonomous">best</span>`);
   if (v.dirty && v.known) b.push(`<span class="badge" title="Some of its files differed from the commit (or are not in git)">uncommitted</span>`);
-  if (!v.known) b.push(`<span class="badge" title="A batch from before code versions were recorded: only the auto's own file is known, so it can be diffed but not run again">before versioning</span>`);
+  if (!v.known) b.push(`<span class="badge" title="A batch from before code versions were recorded: only the Autonomous's own file is known, so it can be diffed but not run again">before versioning</span>`);
   return b.join("");
 }
 
@@ -236,8 +236,8 @@ async function renderDetail(): Promise<void> {
   const others = a.versions.filter((x) => x.id !== id);
   const runnable = v.current || (v.known && v.stored);
   const rerun = runnable
-    ? `<div class="row"><button id="rerun">▶ Run this version once</button> <span class="hint">from its ${v.current ? "TeamCode source" : "stored copy"}, at the auto's default start; opens in the match viewer</span></div>`
-    : `<div class="row hint">${v.known ? "Its source was not kept, so it cannot be run again." : "Only the auto's own file is known for this version, so it cannot be run again."}</div>`;
+    ? `<div class="row"><button id="rerun">▶ Run this version once</button> <span class="hint">from its ${v.current ? "TeamCode source" : "stored copy"}, at the Autonomous's default start; opens in the match viewer</span></div>`
+    : `<div class="row hint">${v.known ? "Its source was not kept, so it cannot be run again." : "Only the Autonomous's own file is known for this version, so it cannot be run again."}</div>`;
   cell.innerHTML = `${rerun}
     <h3>Scored runs ${v.score ? `<span class="hint">(${v.score.summary.n} ${esc(v.score.setName)} scenarios, worst first${v.score.stale ? `; out of date: ${esc(v.score.stale)}` : ""}; click one to watch it)</span>` : ""}</h3>
     <div id="d-scored">${v.score ? "loading…" : `<span class="hint">Not scored yet.</span>`}</div>
@@ -357,13 +357,13 @@ function updateProgress(): void {
 }
 
 async function load(showLoading = true): Promise<void> {
-  if (showLoading) status(`loading ${robot()}'s autos (translating each to find its current version)…`);
+  if (showLoading) status(`loading ${robot()}'s Autonomous OpModes (translating each to find its current version)…`);
   try {
     autos = await get<Auto[]>(`/api/autos?robot=${encodeURIComponent(robot())}`);
     status("");
   } catch (e) {
     autos = [];
-    status(`could not load the autos: ${(e as Error).message}`);
+    status(`could not load the Autonomous OpModes: ${(e as Error).message}`);
   }
   $<HTMLAnchorElement>("to-match").href = `/match?robot=${encodeURIComponent(robot())}`;
   render();
