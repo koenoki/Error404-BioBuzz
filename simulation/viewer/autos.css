@@ -23,5 +23,8 @@
 .detail .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; color: var(--text-secondary); }
 .detail table { width: auto; min-width: 640px; }
 .detail tbody tr.click { cursor: pointer; }
+/* the detail panel is already --surface-1 (the page's row hover): a lighter one, and a mark on the left */
+.detail tbody tr.click:hover { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--text-secondary); }
 .detail .code { max-height: 480px; }
 progress { width: 90px; vertical-align: middle; }
+.auto button.more { margin-top: 6px; }
