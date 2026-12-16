@@ -1176,7 +1176,7 @@ function renderResult(): void {
     return dd;
   };
   // which run this is (the bar shows only the start, points and time)
-  row("auto", meta.javaClass.split(".").pop() ?? meta.javaClass).classList.add("clip");
+  row("autonomous", meta.javaClass.split(".").pop() ?? meta.javaClass).classList.add("clip");
   row("bot", meta.robot ?? "?");
   row("start / seed", `${String((meta.scenario as any)?.id ?? "?")} / ${meta.seed}`);
   if (meta.code) {
@@ -1602,7 +1602,7 @@ function fillRunOpModes(want?: string | null): void {
     if (!o.robots.length) opt.title = "Not in configs/opmode-robots.yaml: it may not run on this bot";
     sel.append(opt);
   }
-  if (!mine.length) sel.append(new Option(`(no autos for ${robot}: add them in configs/opmode-robots.yaml)`, ""));
+  if (!mine.length) sel.append(new Option(`(no Autonomous OpModes for ${robot}: add them in configs/opmode-robots.yaml)`, ""));
   sel.disabled = !mine.length;
   $<HTMLButtonElement>("run-go").disabled = !mine.length;
   const match = prev && mine.find((o) => o.fqn === prev || o.short === prev || o.fqn.endsWith("." + prev));
@@ -1631,7 +1631,7 @@ function fillRunStarts(): void {
   const prev = sel.value;
   const op = runOpts.opmodes.find((o) => o.fqn === runOpMode().value);
   sel.innerHTML = "";
-  sel.append(new Option(`auto's default (${op?.defaultStart ?? "red-pos1"})`, ""));
+  sel.append(new Option(`Autonomous's default (${op?.defaultStart ?? "red-pos1"})`, ""));
   for (const s of runOpts.starts) {
     const o = new Option(s.name, s.name);
     o.title = s.description;
@@ -1684,16 +1684,16 @@ async function fetchRunOptions(): Promise<RunOptions> {
 async function reloadAutos(): Promise<void> {
   const btn = $<HTMLButtonElement>("run-refresh");
   btn.disabled = true;
-  setRunStatus("reloading the autos from TeamCode…");
+  setRunStatus("reloading the Autonomous OpModes from TeamCode…");
   try {
     runOpts = await fetchRunOptions();
     fillRunOpModes(runOpMode().value);
     await refreshList();
     const n = runOpts.opmodes.length;
     const bad = runOpts.opmodes.filter((o) => !o.ok).length;
-    setRunStatus(`${n} autos in TeamCode${bad ? `, ${bad} do not translate` : ""}`, bad ? "bad" : "");
+    setRunStatus(`${n} Autonomous OpModes in TeamCode${bad ? `, ${bad} do not translate` : ""}`, bad ? "bad" : "");
   } catch (e) {
-    setRunStatus(`could not reload the autos: ${(e as Error).message}`, "bad");
+    setRunStatus(`could not reload the Autonomous OpModes: ${(e as Error).message}`, "bad");
   } finally {
     btn.disabled = false;
   }

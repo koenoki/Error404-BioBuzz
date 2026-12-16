@@ -13,7 +13,7 @@ export interface SimEntry {
   title: string;
   /** One or two sentences: what it simulates and what it answers. */
   summary: string;
-  /** Main page first. */
+  /** Main page first: the home page card links to it. */
   pages: SimPage[];
   /** CLI entry point, shown on the card. */
   cli: string;
@@ -22,10 +22,10 @@ export interface SimEntry {
 export const SIMULATIONS: SimEntry[] = [
   {
     id: "match",
-    title: "FTC match (autonomous)",
-    summary: "Runs the team's Java autonomous OpModes on the BIOBUZZ field: drivetrain, intake, launchers, camera, HIVE tips and scoring. Autos: each auto's code versions and how each scores; Match: watch one run.",
+    title: "FTC match (Autonomous)",
+    summary: "Runs the team's Java Autonomous OpModes on the BIOBUZZ field (drivetrain, intake, launchers, camera, HIVE tips and scoring) and shows how each code version of each Autonomous scores.",
     pages: [
-      { label: "Autos", href: "/autos" },
+      { label: "Autonomous", href: "/autos" },
       { label: "Match", href: "/match" },
       { label: "Optimization", href: "/dashboard" },
     ],
