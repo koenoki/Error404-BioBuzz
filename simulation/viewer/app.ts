@@ -460,21 +460,30 @@ function spoly(pts: [number, number][]): void {
   ctx.closePath();
 }
 
-/** The perimeter walls standing up (tilted views), see-through so nothing hides behind them. */
-function drawWalls3D(): void {
+/**
+ * The perimeter walls standing up (tilted views), see-through so nothing hides behind them.
+ * Everything on the field is inside the walls, so the walls whose inner face the camera sees
+ * ("far") are painted before it and the ones it sees from outside ("near") after it: painting a
+ * near wall first would put the robot and FLOWERs beside it in front of it, i.e. outside the field.
+ */
+function drawWalls3D(pass: "far" | "near"): void {
   const half = m(FIELD.halfIn);
   const hw = m(FIELD.wallHeightIn);
   const grey = "#8a8f96";
-  const walls: [number, number, number, number, string][] = [
-    [-half, -half, half, -half, grey],
-    [-half, half, half, half, grey],
-    [-half, -half, -half, half, css("--red")],
-    [half, -half, half, half, css("--blue")],
+  // x0, y0, x1, y1, colour, outward normal
+  const walls: [number, number, number, number, string, number, number][] = [
+    [-half, -half, half, -half, grey, 0, -1],
+    [-half, half, half, half, grey, 0, 1],
+    [-half, -half, -half, half, css("--red"), -1, 0],
+    [half, -half, half, half, css("--blue"), 1, 0],
   ];
   screen();
-  for (const [x0, y0, x1, y1, c] of walls) {
+  for (const [x0, y0, x1, y1, c, nx, ny] of walls) {
+    // depth() grows along (syw, cyw): a wall facing out against it is nearer than the field
+    const near = nx * syw + ny * cyw < 0;
+    if (near !== (pass === "near")) continue;
     spoly([P(x0, y0, 0), P(x1, y1, 0), P(x1, y1, hw), P(x0, y0, hw)]);
-    ctx.globalAlpha = 0.16;
+    ctx.globalAlpha = near ? 0.24 : 0.16;
     ctx.fillStyle = c;
     ctx.fill();
     ctx.globalAlpha = 1;
@@ -484,15 +493,15 @@ function drawWalls3D(): void {
     ctx.moveTo(...P(x0, y0, hw));
     ctx.lineTo(...P(x1, y1, hw));
     ctx.stroke();
+    ctx.strokeStyle = grey;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const [x, y] of [[x0, y0], [x1, y1]] as const) {
+      ctx.moveTo(...P(x, y, 0));
+      ctx.lineTo(...P(x, y, hw));
+    }
+    ctx.stroke();
   }
-  ctx.strokeStyle = grey;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (const [x, y] of [[-half, -half], [half, -half], [half, half], [-half, half]] as const) {
-    ctx.moveTo(...P(x, y, 0));
-    ctx.lineTo(...P(x, y, hw));
-  }
-  ctx.stroke();
 }
 
 /** A FLOWER standing up: a cone from its footprint to its top opening. */
@@ -774,7 +783,7 @@ function draw(): void {
   ground(0);
   if (isOpen()) drawOpenFloor();
   else drawStaticField();
-  if (tilted() && !isOpen()) drawWalls3D();
+  if (tilted() && !isOpen()) drawWalls3D("far");
   const items: { order: number; d: number; paint: () => void }[] = [];
   const add = (order: number, d: number, paint: () => void) => items.push({ order, d, paint });
   const onFloor = Infinity;
@@ -794,6 +803,7 @@ function draw(): void {
   if (tilted()) items.sort((a, b) => (a.d === b.d ? 0 : b.d > a.d ? 1 : -1));
   else items.sort((a, b) => a.order - b.order);
   for (const it of items) it.paint();
+  if (tilted() && !isOpen()) drawWalls3D("near");
   screen();
   if (!replay) return;
   updatePanel();
