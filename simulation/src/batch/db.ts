@@ -1,9 +1,11 @@
 /**
  * Results database (R-O4): variants (with their Java source and diff from the base), batches
  * (a variant on a scenario set), runs (per-scenario metrics and replay path), notes (what was
- * learned), and match_runs (single runs: `bun sim run` and the match viewer's Simulate). Batches
- * and match runs carry the code version they ran (src/history/version.ts). SQLite in
- * runs/results.sqlite.
+ * learned), match_runs (single runs: `bun sim run` and the match viewer's Simulate) and
+ * launcher_runs (the launcher simulator's reports, sweeps and angle studies: a summary and the
+ * file in runs/launcher/ holding the whole result, src/batch/launcher-runs.ts). Batches and match
+ * runs carry the code version they ran (src/history/version.ts), launcher runs the design's and
+ * the launcher simulator's versions. SQLite in runs/results.sqlite.
  */
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
@@ -62,6 +64,25 @@ export interface MatchRunRow {
   wallS: number;
   replay: string | null;
   result: MatchResult;
+}
+
+export interface LauncherRunRow {
+  id: number;
+  created: string;
+  kind: "report" | "sweep" | "angles";
+  design: string;
+  /** The elements it fired, e.g. ["pollen", "nectar"]. */
+  elements: string[];
+  placement: unknown;
+  /** The options it ran with (src/batch/launcher-runs.ts optionsKey): the same key and versions -> the same result. */
+  optionsKey: string;
+  /** null: saved before versions were recorded. */
+  designVersion: string | null;
+  simSha: string | null;
+  /** File name in runs/launcher/. */
+  file: string;
+  elapsedS: number;
+  summary: unknown;
 }
 
 export interface RunRow {
@@ -160,6 +181,21 @@ CREATE TABLE IF NOT EXISTS match_runs (
   result TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS match_runs_fqn ON match_runs(fqn, code_version);
+CREATE TABLE IF NOT EXISTS launcher_runs (
+  id INTEGER PRIMARY KEY,
+  created TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  design TEXT NOT NULL,
+  elements TEXT NOT NULL,
+  placement TEXT NOT NULL,
+  options_key TEXT NOT NULL,
+  design_version TEXT,
+  sim_sha TEXT,
+  file TEXT NOT NULL UNIQUE,
+  elapsed_s REAL NOT NULL,
+  summary TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS launcher_runs_design ON launcher_runs(design, kind);
 CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY,
   variant_id INTEGER REFERENCES variants(id),
@@ -260,6 +296,49 @@ export class ResultsDb {
         )
         .all({ $fqn: filter.fqn ?? null, $robot: filter.robot ?? null, $cv: filter.codeVersion ?? null }) as any[]
     ).map(toMatchRun);
+  }
+
+  addLauncherRun(r: Omit<LauncherRunRow, "id">): number {
+    const row = this.db
+      .query(
+        `INSERT INTO launcher_runs (created, kind, design, elements, placement, options_key, design_version, sim_sha, file, elapsed_s, summary)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(file) DO UPDATE SET created = excluded.created, kind = excluded.kind, design = excluded.design, elements = excluded.elements,
+           placement = excluded.placement, options_key = excluded.options_key, design_version = excluded.design_version, sim_sha = excluded.sim_sha,
+           elapsed_s = excluded.elapsed_s, summary = excluded.summary
+         RETURNING id`,
+      )
+      .get(r.created, r.kind, r.design, r.elements.join(","), JSON.stringify(r.placement), r.optionsKey, r.designVersion, r.simSha, r.file, r.elapsedS, JSON.stringify(r.summary)) as { id: number };
+    return row.id;
+  }
+
+  /** Launcher runs, newest first (optionally of one design / kind). */
+  launcherRuns(filter: { design?: string; kind?: string } = {}): LauncherRunRow[] {
+    if (!this.hasTable("launcher_runs")) return [];
+    return (
+      this.db
+        .query(`SELECT * FROM launcher_runs WHERE ($design IS NULL OR design = $design) AND ($kind IS NULL OR kind = $kind) ORDER BY created DESC, id DESC`)
+        .all({ $design: filter.design ?? null, $kind: filter.kind ?? null }) as any[]
+    ).map((x) => ({
+      id: x.id,
+      created: x.created,
+      kind: x.kind,
+      design: x.design,
+      elements: x.elements ? String(x.elements).split(",") : [],
+      placement: JSON.parse(x.placement),
+      optionsKey: x.options_key,
+      designVersion: x.design_version,
+      simSha: x.sim_sha,
+      file: x.file,
+      elapsedS: x.elapsed_s,
+      summary: JSON.parse(x.summary),
+    }));
+  }
+
+  /** Forgets launcher runs whose files are gone. */
+  dropLauncherRuns(files: string[]): void {
+    const q = this.db.query(`DELETE FROM launcher_runs WHERE file = ?`);
+    for (const f of files) q.run(f);
   }
 
   addRun(batchId: number, scenario: Scenario & { startName?: string }, result: MatchResult, wallS: number, replay: string | null): void {

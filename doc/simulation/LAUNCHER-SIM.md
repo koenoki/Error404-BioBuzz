@@ -94,7 +94,14 @@ bun sim view                                   # http://127.0.0.1:5173/ -> Launc
 ```
 
 Speeds are the motor's encoder ticks/s, as the team's code sets them (`setVelocity`). Sweeps run on
-all cores and are saved in `runs/launcher/`; the page opens them, or runs new ones.
+all cores and are saved in `runs/launcher/`, and recorded in `runs/results.sqlite` with the
+design's and the launcher simulator's versions (`src/batch/launcher-runs.ts`).
+
+**In the viewer.** `/launcher` lists every launcher design with its latest reliability report
+(recommended speed and hit rate per element); click one for its page
+(`/launcher/design?design=<name>`): the report, sweeps, angle studies and its saved runs. A study
+with the same options on an unchanged design and simulator is not run again: the saved run is
+shown. Runs whose design or simulator changed since are marked out of date.
 
 ### The reliability report
 

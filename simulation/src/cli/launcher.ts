@@ -25,7 +25,7 @@
  *   launcher export-cad <design> --out file.glb    the design's geometry as GLB (e.g. generated geometry)
  */
 import { parseArgs } from "node:util";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { listDesigns, loadDesign } from "../launcher/design.ts";
 import { buildModel, describeModel, motorOf, surfaceSpeed } from "../launcher/model.ts";
@@ -41,8 +41,10 @@ import { MATERIALS } from "../physics/materials.ts";
 import { toGlb } from "../cad/load.ts";
 import { Rng } from "../sim/rng.ts";
 import { SIM_ROOT } from "../sim/run.ts";
+import { anglesKey, reportKey, saveLauncherRun, sweepKey } from "../batch/launcher-runs.ts";
 
-export const LAUNCHER_RUNS = join(SIM_ROOT, "runs", "launcher");
+const RUNS_DIR = join(SIM_ROOT, "runs");
+export const LAUNCHER_RUNS = join(RUNS_DIR, "launcher");
 
 function die(msg: string): never {
   console.error(msg);
@@ -245,9 +247,8 @@ async function anglesCmd(args: string[]): Promise<void> {
   });
   if (process.stderr.isTTY) process.stderr.write("\r");
   printAngles(r);
-  mkdirSync(LAUNCHER_RUNS, { recursive: true });
-  const out = values.out ?? join(LAUNCHER_RUNS, `${r.design}-angles-${element}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`);
-  writeFileSync(out, JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
+  const key = anglesKey({ element, alliance: r.alliance, distanceIn: r.distanceIn, bearings, turnWith, speeds: r.speeds, n: r.n, seed: r.seed, cellBalls: parseCellBalls(values["cell-balls"]), headingDeg: values.heading !== undefined ? Number(values.heading) : undefined });
+  const out = saveLauncherRun(RUNS_DIR, loaded, r, key, values.out);
   console.log(`  saved ${relative(process.cwd(), out)}   (bun sim view -> Launcher design)`);
 }
 
@@ -344,9 +345,8 @@ async function sweepCmd(args: string[]): Promise<void> {
   );
   if (process.stderr.isTTY) process.stderr.write("\r");
   printSweep(r);
-  mkdirSync(LAUNCHER_RUNS, { recursive: true });
-  const out = values.out ?? join(LAUNCHER_RUNS, `${r.design}-${element}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`);
-  writeFileSync(out, JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
+  const key = sweepKey({ element, placement: placementFrom(values), speeds, n, burst: values.burst !== undefined ? Number(values.burst) : undefined, firing: firingFrom(values.firing), seed: Number(values.seed), cellBalls: parseCellBalls(values["cell-balls"]), servoPositions: servoOverrides(values.servo) });
+  const out = saveLauncherRun(RUNS_DIR, loaded, r, key, values.out);
   console.log(`  saved ${relative(process.cwd(), out)}   (bun sim view -> Launcher design)`);
 }
 
@@ -392,9 +392,8 @@ async function reportCmd(args: string[]): Promise<void> {
   });
   if (process.stderr.isTTY) process.stderr.write("\r");
   console.log(describeReport(r));
-  mkdirSync(LAUNCHER_RUNS, { recursive: true });
-  const out = values.out ?? join(LAUNCHER_RUNS, `${r.design}-report-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`);
-  writeFileSync(out, JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
+  const key = reportKey(loaded, { elements, placement: placementFrom(values), quick: values.quick, seed: Number(values.seed), coarse, n: values.n ? Number(values.n) : undefined, fineN: values["fine-n"] ? Number(values["fine-n"]) : undefined, sensN: values["sens-n"] ? Number(values["sens-n"]) : undefined });
+  const out = saveLauncherRun(RUNS_DIR, loaded, r, key, values.out);
   console.log(`  saved ${relative(process.cwd(), out)}   (bun sim view -> Launcher design)`);
 }
 

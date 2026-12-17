@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>BIOBUZZ sim: launcher design</title>
+    <title>BIOBUZZ sim: launcher</title>
     <link rel="stylesheet" href="./style.css" />
     <link rel="stylesheet" href="./dashboard.css" />
     <link rel="stylesheet" href="./launcher.css" />
@@ -11,14 +11,15 @@
   <body class="dash launcher-page">
     <header>
       <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
-      <span class="crumb">Launcher design</span>
-      <label>Saved runs <select id="runs" aria-label="Saved runs"></select></label>
-      <a class="nav" href="/match">Match replays →</a>
+      <span class="crumb"><a href="/launcher">Launchers</a> · <span id="crumb-design"></span></span>
+      <label>Saved runs <select id="runs" aria-label="Saved runs of this launcher"></select></label>
+      <span id="run-status"></span>
+      <a class="nav" href="/launcher">← All launchers</a>
     </header>
     <div class="lz">
       <form id="setup" class="setup" autocomplete="off">
         <h2>Setup</h2>
-        <label>Design <select id="design" aria-label="Launcher design"></select></label>
+        <label>Launcher <select id="design" aria-label="Launcher design"></select></label>
         <p id="design-desc" class="hint"></p>
         <label>Element <select id="element"></select></label>
         <fieldset>
@@ -65,7 +66,9 @@
           <label title="Balls fired back to back at the feed interval: the flywheel dips and recovers between them">burst <input id="burst" type="number" value="" placeholder="design" min="1" max="8" /></label>
           <label>seed <input id="seed" type="number" value="1" min="1" /></label>
         </div>
+        <label class="row" title="A saved run with the same options, on the design and simulator as they are now, is shown instead of running it again (the shots are seeded: the result would be the same)"><input type="checkbox" id="force" /> run again even if saved</label>
         <button id="run" type="submit">Run report</button>
+        <p id="reused" class="hint" role="status" hidden></p>
         <div id="progress" class="progress" hidden><div></div><span></span></div>
         <p id="error" class="error" role="alert" hidden></p>
         <details id="design-details">
