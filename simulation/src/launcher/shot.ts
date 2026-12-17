@@ -75,7 +75,7 @@ export interface ShotResult {
    * (+ lifts it), sidespin (about vertical, + = counter-clockwise from above), rifle (about the path).
    */
   exit: { t: number; speed: number; elevationDeg: number; yawDeg: number; spinRpm: number; backspinRpm: number; sidespinRpm: number; rifleRpm: number; pos: V3 } | null;
-  /** Wheel speed (ticks/s at the motor) when the ball arrived, lowest during the shot, the drop (%), and seconds to get back within 2 % of the speed it had. */
+  /** Wheel speed (ticks/s at the motor) when the ball arrived, lowest during the shot, the drop (%), and seconds from the ball leaving to the wheel being back within 2 % of the speed it had. */
   wheel: { atFeedTps: number; minTps: number; dropPct: number; recoverS: number | null };
   /** Largest force squeezing the ball in the launcher (N), until it left. */
   peakSqueezeN: number;
@@ -428,6 +428,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
   const trace: number[] = [];
   let lastRec = -1;
   let exit: ShotResult["exit"] = null;
+  let recoveredAt: number | null = null;
   /** Largest normal force while in the launcher (the squeeze), not counting the HIVE. */
   let squeezeN = 0;
   let outcome: Outcome | null = null;
@@ -451,7 +452,12 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
   while (!outcome) {
     const info = world.step();
     const b = world.ball;
-    if (main) minTps = Math.min(minTps, tpsOf(main));
+    if (main) {
+      const v = tpsOf(main);
+      minTps = Math.min(minTps, v);
+      // recovery: from the ball leaving the launcher, back within 2 % of the speed before it
+      if (exit && recoveredAt === null && Math.abs(v - atFeedTps) <= Math.max(10, 0.02 * Math.abs(atFeedTps))) recoveredAt = world.t - exit.t;
+    }
     rec();
     if (!exit) {
       if (!inLauncher(b.pos) && info.contacts === 0) {
@@ -496,12 +502,13 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
   }
   rec(true);
 
-  // flywheel recovery after the ball leaves
-  let recoverS: number | null = null;
-  if (main && o.recoverS) {
+  // flywheel recovery after the ball leaves (if the flight was too short to see it)
+  let recoverS: number | null = recoveredAt;
+  if (main && o.recoverS && recoverS === null && exit) {
     // back to where it was before the ball (a PIDF may settle a little off its target)
     const target = atFeedTps || main.motor.port.velocityTarget;
     const dt = 1e-3;
+    const flown = world.t - exit.t;
     for (let t = 0; t < o.recoverS; t += dt) {
       let current = 0;
       for (const d of o.drives) {
@@ -510,7 +517,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
       }
       o.battery.update(current, dt);
       if (o.record) trace.push(round(world.t + t, 5), tpsOf(main));
-      if (recoverS === null && Math.abs(tpsOf(main) - target) <= Math.max(10, 0.02 * Math.abs(target))) recoverS = t;
+      if (recoverS === null && Math.abs(tpsOf(main) - target) <= Math.max(10, 0.02 * Math.abs(target))) recoverS = flown + t;
     }
   }
 

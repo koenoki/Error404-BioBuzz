@@ -1,0 +1,100 @@
+# ERROR404 PollenNectarLauncherV1 (Onshape, December 2026): POLLEN and NECTAR, on a turret. The back
+# wall ("Pollen Shooter") slides on rails, pushed by a servo crank and link, to fit either ball.
+# Team: it worked somewhat reliably, but the mechanism is complex, and the balls had a lot of
+# backspin: they often went into the HIVE, bounced off the CELL's back wall and came out.
+#
+# Geometry read from the CAD (cad/PollenNectarLauncherV1.3mf, units metres; here in mm, CAD axes):
+#   flywheel 96 mm x 24 mm (rim) on an axle along y through the origin
+#   back wall: a cup about the flywheel axis, 118.0 mm from it at the middle (y = 0), from 70 to
+#   110 deg from straight up, on the +x side -> 70.0 mm gap: a 72 mm POLLEN is squeezed 2.0 mm
+#   (as drawn: the POLLEN setting). The face also curves around the ball across the lane.
+#   servo crank: 15.1 mm from the servo axis at (192.1, 0, 8.1) to the link, link 46.4 mm to the
+#   wall's pin at (130.5, 0, 8.1): a slider-crank with 30.3 mm of stroke, drawn at the end nearest
+#   the flywheel
+#   turret ring (Helical Gear Mount) under it all, a 100 mm hole centred at (83, 0): the ball comes
+#   up through the turret's middle, straight into the pinch; it leaves over the wheel toward CAD -x
+#
+# Every number marked (estimate) is a placeholder until measured.
+name: pollen-nectar-v1
+description: PollenNectarLauncherV1 — POLLEN and NECTAR, servo-set sliding back wall, on a turret (turret held centred)
+robot: starter-bot
+elements: [pollen, nectar]
+
+cad:
+  file: cad/PollenNectarLauncherV1.3mf
+  forward: -x                        # the ball leaves toward CAD -x
+  up: +z
+  origin: [0, 0, 0]                  # mm: the flywheel axis, at the middle of the lane
+
+# (estimate) on the starter bot: the turret ring's underside 5.8 in above the floor (top of the side
+# walls at the robot's 12.2 in top), the front of the launcher at the robot's front edge.
+mount: { xIn: 8.0, yIn: 0, zIn: 8.2, yawDeg: 0 }
+
+parts:
+  - match: Flywheel
+    material: Compliant35A           # (estimate) a standard FTC 96 mm wheel: silicone tread ~30A on a plastic core
+    massG: 85                        # (estimate) 24 mm wide: weigh yours
+    wheel: main
+  - match: Flywheel Shaft
+    material: Steel
+    wheel: main
+    contact: false                   # turns with the wheel; the ball never touches it
+  - match: Motor to Pollen Shooter   # the servo's link: behind the wall, never touches the ball
+    material: PETG
+    contact: false
+  - match: Shaft and Motor
+    material: PETG
+    contact: false
+  - match: "*"
+    material: PETG
+    print: { infill: 0.25, wallsMm: 1.2 }
+
+wheels:
+  main:
+    motor: goBILDA 5203 6000rpm      # (estimate) as the starter bot's launchers
+    ratio: 1
+    pidf: { p: 40, i: 0, d: 0, f: 12.5 }   # the team code's launcher PIDF (AutonomousUseThisCode)
+    extraInertia: 0.000005           # (estimate) hub and bearings, not in the CAD
+
+servos:
+  backwall:
+    servo: goBILDA 2000 Torque       # (estimate) the servo is not identified in the CAD
+    parts: [Pollen Shooter]
+    # Slides straight away from the flywheel (CAD +x = launcher -x). The slider-crank is not linear;
+    # only the two settings matter, so this is its mean rate: 30.3 mm over 180 deg of crank.
+    translate: { direction: [-1, 0, 0], mmPerServoDeg: 0.168 }
+    cadPosition: 0
+    # (estimate) NECTAR (nominal 91.4 mm) squeezed as much as POLLEN (2.0 mm): the wall 19.4 mm
+    # further out = 19.4 / (0.168 x 300) = 0.385 of the servo's travel
+    positions: { pollen: 0, nectar: 0.385 }
+
+feed:
+  # team: pushed up from below by a ramp, through the turret ring. (estimate) Straight up at 1.5 m/s,
+  # on the line that clears the ring's 100 mm hole (centred at CAD x 83: within 14 mm of it for
+  # POLLEN), the wheel and the back wall's lower corner (CAD x 110, z -40): CAD x 69-74, so 71.5.
+  # Launcher frame (x = -CAD x), mm.
+  atMm: [-71.5, 0, -80]
+  velocityMs: [0, 0, 1.5]
+  intervalS: 0.4
+  byElement:
+    # NECTAR clears the ring only within 4.3 mm of its middle, and the moved wall's corner below CAD
+    # x 83.7: CAD x 78.7-83.7, so 81
+    nectar: { atMm: [-81, 0, -100], velocityMs: [0, 0, 1.5] }
+
+# The team's firing code (AutonomousUseThisCode, used to test the launchers): RUN_USING_ENCODER with
+# the PIDF above, setVelocity(target), open the gate once getVelocity() >= 0.9 x target and keep it open.
+control:
+  targetTps: 1300                    # team: assume 1300 for now
+  gateAtFraction: 0.9
+  gateDelayS: 0.15                   # (estimate)
+  burst: 3                           # (estimate)
+
+# Ball size and stiffness: configs/hive.yaml `balls` (shared by every design and the match simulator).
+
+variation:
+  ballDiameterPct: 0.7               # (estimate)
+  feedPositionMm: 1.5
+  squishPct: 10
+  frictionPct: 8
+  robotPositionIn: 0.5
+  robotHeadingDeg: 0.75
