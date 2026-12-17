@@ -536,24 +536,27 @@ export class BallWorld {
     const q = B.state.orient;
     if (s.holes && q && a > 1e-5) {
       const rh = s.holes.radius;
-      const Ap = Math.PI * a * a;
+      // the shell carries the load over at least its bending zone around the patch
+      const a2 = a * a + R * s.holes.shell;
+      const al = Math.sqrt(a2);
+      const Ap = Math.PI * a2;
       // contact direction (from the centre to the patch) in the ball's frame
       const cw: V3 = { x: -n[0], y: -n[1], z: -n[2] };
       const cb = rotateByConjQ(q, cw);
       let missing = 0;
       let mx = 0, my = 0, mz = 0;
-      const reach = (a + rh) / R;
+      const reach = (al + rh) / R;
       for (const h of s.holes.dirs) {
         const cosPhi = Math.max(-1, Math.min(1, h[0] * cb.x + h[1] * cb.y + h[2] * cb.z));
         const phi = Math.acos(cosPhi);
         if (phi >= reach) continue;
         const dist = R * phi;
-        const A = circleOverlap(a, rh, dist);
+        const A = circleOverlap(al, rh, dist);
         if (A <= 0) continue;
         missing += A;
         if (dist < 1e-9) continue;
         // the overlap's centroid, along the line to the hole (midpoint of its extent), in world axes
-        const along = 0.5 * (Math.max(dist - rh, -a) + Math.min(dist + rh, a));
+        const along = 0.5 * (Math.max(dist - rh, -al) + Math.min(dist + rh, al));
         const hw = rotateByQ(q, { x: h[0], y: h[1], z: h[2] });
         const dn = hw.x * cw.x + hw.y * cw.y + hw.z * cw.z;
         let tx = hw.x - dn * cw.x, ty = hw.y - dn * cw.y, tz = hw.z - dn * cw.z;

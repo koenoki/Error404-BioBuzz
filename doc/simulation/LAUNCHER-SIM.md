@@ -207,10 +207,11 @@ The simulation now models each cause. All three apply only to contacts with the 
 parts (wheels, the static launcher, the parts a servo moves). The HIVE and the match simulator
 see a plain ball, so their CELL physics is unchanged.
 
-**POLLEN's holes** (`balls.pollen.holes: { count, diaMm }`, default 26 × 12 mm, *estimate*:
-count them and measure one). The holes are spread evenly over the shell, and the ball's
+**POLLEN's holes** (`balls.pollen.holes: { count, diaMm, shellMm }`, default 26 × 12 mm with a 2 mm
+wall, *estimate*: count them, measure one, and measure the wall at a hole). The holes are spread evenly over the shell, and the ball's
 orientation is tracked from its spin. At every contact the patch (the area where the undeformed
-ball and the surface overlap, radius √(2R*δ)) loses the area over holes: less force, and the
+ball and the surface overlap, radius √(2R*δ); a hollow shell spreads the load over at least its
+bending zone, so the radius used is √(2R*δ + R·wall)) loses the area over holes: less force, and the
 force acts at the centroid of what is left, away from the holes. That off-centre force puts a
 torque on the ball, so a hole under the wheel at the wrong moment changes the spin, the speed
 and the direction. These are the bumps you feel. Every shot starts the ball at a random
@@ -224,8 +225,8 @@ so the resisting torque grows with force × √squeeze. It slows the ball and, t
 on the wheel, the flywheel. The wheel now also feels the reaction to every rolling-resistance
 torque; before this it felt only the friction force. On the generated underhand example, the
 flywheel's dip per ball goes from 11 % at a 64 mm gap to 17 % at 60 mm, 25 % at 56 mm and 38 %
-at 52 mm. Holes alone (orientation the only thing varying) spread the launch angle by ±0.12°
-at 64 mm, ±0.22° at 60 mm, ±0.37° at 56 mm and ±0.46° at 52 mm. Tighter is less repeatable, as
+at 52 mm. With holes, and only the orientation and sideways feed position varying, the launch angle spreads ±0.08°
+at 64 mm, ±0.17° at 60 mm, ±0.25° at 56 mm and ±0.39° at 52 mm. Tighter is less repeatable, as
 the team saw.
 
 **A frame that gives** (`frame:`, absent = rigid):
@@ -247,14 +248,25 @@ lightly damped oscillator driven by the ball's load. Pushed open, it squeezes an
 ball less. An off-centre ball twists it. The hole bumps set it ringing, so the frame is in a
 different place when each ball leaves. `launcher shoot` prints how far it gave and twisted, and
 sweeps report it (`frameMm`, `frameDeg`). On the generated dual-element example, an 8 N/mm
-frame gives about 4 mm and twists 0.75° per shot, and the launch-angle spread goes from ±0.19°
-(rigid) to ±0.48°. Play (`playMm`, `playDeg`) adds a skew that differs from shot to shot
+frame gives about 4.5 mm and twists 0.73° per shot, and the launch-angle spread goes from ±0.16°
+(rigid) to ±0.46°. Play (`playMm`, `playDeg`) adds a skew that differs from shot to shot
 before the ball arrives.
 
 To measure the stiffness, hold the flywheel and pull with a luggage scale where the ball
 squeezes the hood or ramp: about 20 N. Measure how far it moves with calipers against a fixed
 point. Then pull at one edge of the lane to get the twist. Next to a measured `squish`, the
 stiffness tells you how much of the squeeze the frame takes away from the ball.
+
+**The team's three launchers** (orientation and lateral feed position the only things varying,
+16 shots each, at each report's recommended speed): holes spread the exit speed by ±0.11 m/s
+(`pollen-v1`, 0.6 mm squeeze) and ±0.09 m/s (`pollen-roller-v1`, 2.5 mm), and the launch angle
+by ±0.15° and ±0.17°. The roller launcher dips the flywheel 15 % per ball against 8 %, and its
+direction spreads ±4° (the counter-rollers steer an off-centre ball). The frame of
+`pollen-nectar-v1` is left rigid until measured (a commented `frame:` block in its file): a
+uniformly soft frame there takes up its 2 mm squeeze and makes it *more* consistent, and a
+twist stiffness that is merely guessed moves its mean launch angle by degrees. Its skew most
+likely comes from the sliding back wall rocking on its rails (play, low twist stiffness), which
+is what `torsionNmPerDeg`, `pivotMm` and `playDeg` describe.
 
 ### Servos (a back wall for NECTAR or POLLEN) and a turret
 

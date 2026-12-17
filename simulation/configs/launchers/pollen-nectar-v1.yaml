@@ -99,3 +99,14 @@ variation:
   frictionPct: 8
   robotPositionIn: 0.5
   robotHeadingDeg: 0.75
+
+# Team (17 Dec 2026): less reliable than the POLLEN-only launchers; the structure isn't rigid
+# enough, so it skews a little differently as each ball goes through. Measure it and uncomment
+# (doc/simulation/LAUNCHER-SIM.md, "Holes, compression and a frame that gives"). Not guessed:
+# the twist stiffness moves the mean launch angle by degrees, so a guess would mis-aim the report.
+# frame:
+#   stiffnessNPerMm: 40              # wheel held: pull the back wall away from the wheel, N per mm
+#   torsionNmPerDeg: 0.3             # twist of the wall on its rails, N m per degree
+#   pivotMm: [-118, 0, 0]            # the back wall's middle (launcher frame)
+#   playMm: 0.1                      # rail play: how it sits differently each shot
+#   playDeg: 0.3

@@ -10,7 +10,7 @@ import { buildTriMesh } from "../src/physics/trimesh.ts";
 import { material } from "../src/physics/materials.ts";
 import { loadDesign, type LauncherDesign } from "../src/launcher/design.ts";
 import { buildModel } from "../src/launcher/model.ts";
-import { cloneDrive, makeBattery, makeDrive, NO_VARIATION, resolvePlacement, sampleShotVariation, simulateShot, spinUp, type ShotResult } from "../src/launcher/shot.ts";
+import { cloneDrive, makeBattery, makeDrives, NO_VARIATION, resolvePlacement, sampleShotVariation, simulateShot, spinUp, type ShotResult } from "../src/launcher/shot.ts";
 import { Rng } from "../src/sim/rng.ts";
 
 const sd = (a: number[]) => {
@@ -25,7 +25,7 @@ function shots(name: string, change: (d: LauncherDesign) => void, n: number, tps
   const design = structuredClone(ld.design);
   change(design);
   const mdl = buildModel({ ...ld, design });
-  const drives = mdl.wheels.map((w) => makeDrive(w, tps));
+  const drives = makeDrives(mdl, tps);
   spinUp(drives, makeBattery(mdl));
   const pose = resolvePlacement(mdl, { start: "red-hive" });
   const rng = new Rng(3);
@@ -36,7 +36,9 @@ function shots(name: string, change: (d: LauncherDesign) => void, n: number, tps
   }
   return out;
 }
-const holes = (count: number) => (d: LauncherDesign) => (d.balls = { pollen: { holes: { count, diaMm: 12 } } });
+/** Changes a design's POLLEN, keeping its other ball settings (the examples' soft-foam squish). */
+const ball = (d: LauncherDesign, b: object) => (d.balls = { ...d.balls, pollen: { ...d.balls?.pollen, ...b } });
+const holes = (count: number) => (d: LauncherDesign) => ball(d, { holes: { count, diaMm: 12 } });
 
 describe("ball holes", () => {
   test("circle overlap and the hole pattern", () => {
@@ -100,8 +102,8 @@ describe("compression", () => {
   }, 60_000);
 
   test("rolling hysteresis costs flywheel speed", () => {
-    const none = shots("example-underhand", (d) => (d.balls = { pollen: { holes: { count: 0, diaMm: 0 }, hysteresis: 0 } }), 1);
-    const some = shots("example-underhand", (d) => (d.balls = { pollen: { holes: { count: 0, diaMm: 0 }, hysteresis: 0.12 } }), 1);
+    const none = shots("example-underhand", (d) => ball(d, { holes: { count: 0, diaMm: 0 }, hysteresis: 0 }), 1);
+    const some = shots("example-underhand", (d) => ball(d, { holes: { count: 0, diaMm: 0 }, hysteresis: 0.12 }), 1);
     expect(some[0]!.wheel.dropPct).toBeGreaterThan(none[0]!.wheel.dropPct);
     expect(some[0]!.exit!.speed).toBeLessThan(none[0]!.exit!.speed);
   }, 60_000);

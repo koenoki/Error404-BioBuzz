@@ -36,7 +36,7 @@ export interface BallSpec {
    * Where a hole is under a contact the shell carries no load: the patch loses that area and its
    * centre of pressure moves away from the hole. Only launcher contacts see them (see BallWorld).
    */
-  holes: { dirs: [number, number, number][]; radius: number } | null;
+  holes: { dirs: [number, number, number][]; radius: number; shell: number } | null;
   /**
    * Rolling hysteresis of the squeezed shell: the normal force acts this fraction of the contact
    * patch's radius ahead of its centre, so rolling through a squeeze costs energy that grows with
@@ -55,8 +55,13 @@ export interface BallMeasurements {
   diaIn?: number;
   cd?: number;
   liftScale?: number;
-  /** Holes in the shell: how many (spread evenly) and their diameter (mm). count 0 = none. */
-  holes?: { count: number; diaMm: number };
+  /**
+   * Holes in the shell: how many (spread evenly), their diameter (mm), and the shell's wall
+   * thickness (mm, default 2: a hollow shell carries a load over its bending zone, about
+   * sqrt(radius x wall), so a hole under a light squeeze loses less than its share of the
+   * geometric patch). count 0 = none.
+   */
+  holes?: { count: number; diaMm: number; shellMm?: number };
   /** Rolling hysteresis (fraction of the contact patch radius), see BallSpec.hysteresis. */
   hysteresis?: number;
 }
@@ -65,7 +70,7 @@ export interface BallMeasurements {
 export const BALL_DEFAULTS: Record<BallKind, Required<Pick<BallMeasurements, "squish" | "restitution" | "inertiaFactor" | "holes" | "hysteresis">>> = {
   // POLLEN has holes in its shell (estimate: count and size until counted and measured); the team
   // feels them as bumps turning the flywheel by hand with a POLLEN squeezed under it
-  pollen: { squish: { forceN: 20, atMm: 10, exponent: 1.5 }, restitution: 0.55, inertiaFactor: 0.5, holes: { count: 26, diaMm: 12 }, hysteresis: 0.06 },
+  pollen: { squish: { forceN: 20, atMm: 10, exponent: 1.5 }, restitution: 0.55, inertiaFactor: 0.5, holes: { count: 26, diaMm: 12, shellMm: 2 }, hysteresis: 0.06 },
   nectar: { squish: { forceN: 25, atMm: 10, exponent: 1.5 }, restitution: 0.5, inertiaFactor: 0.5, holes: { count: 0, diaMm: 0 }, hysteresis: 0.06 },
 };
 
@@ -95,7 +100,7 @@ export function ballSpec(kind: BallKind, meas: BallMeasurements = {}): BallSpec 
 }
 
 /** Holes spread evenly over the shell (a Fibonacci sphere): directions and radius (m). */
-export function holePattern(h: { count: number; diaMm: number }): BallSpec["holes"] {
+export function holePattern(h: { count: number; diaMm: number; shellMm?: number }): BallSpec["holes"] {
   const n = Math.round(h.count);
   if (!(n > 0) || !(h.diaMm > 0)) return null;
   const dirs: [number, number, number][] = [];
@@ -105,7 +110,7 @@ export function holePattern(h: { count: number; diaMm: number }): BallSpec["hole
     const r = Math.sqrt(1 - z * z);
     dirs.push([r * Math.cos(golden * i), r * Math.sin(golden * i), z]);
   }
-  return { dirs, radius: h.diaMm / 2000 };
+  return { dirs, radius: h.diaMm / 2000, shell: (h.shellMm ?? 2) / 1000 };
 }
 
 export function ballInertia(b: BallSpec): number {
