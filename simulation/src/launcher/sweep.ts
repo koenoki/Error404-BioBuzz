@@ -73,6 +73,9 @@ export interface SpeedResult {
   efficiency: number;
   wheelDropPct: Stat;
   peakSqueezeN: Stat;
+  /** A flexing frame (design `frame`): how far it moved and twisted under the ball. */
+  frameMm?: Stat;
+  frameDeg?: Stat;
   timeInLauncherMs: Stat;
   /** Shot-number-in-burst hit rates (bursts only). */
   byBallInBurst?: number[];
@@ -202,6 +205,7 @@ export function summarize(mdl: LauncherModel, tps: number, shots: ShotResult[], 
     efficiency: surface > 0 ? es.mean / surface : NaN,
     wheelDropPct: stat(shots.map((s) => s.wheel.dropPct)),
     peakSqueezeN: stat(shots.map((s) => s.peakSqueezeN)),
+    ...(shots.some((s) => s.frame) ? { frameMm: stat(shots.filter((s) => s.frame).map((s) => s.frame!.peakMm)), frameDeg: stat(shots.filter((s) => s.frame).map((s) => s.frame!.peakDeg)) } : {}),
     timeInLauncherMs: stat(shots.map((s) => s.timeInLauncherS * 1000)),
     byBallInBurst,
     examples: shots.filter((s) => s.path).map((s) => ({ outcome: s.outcome, path: s.path!, wheelTrace: s.wheelTrace! })),
