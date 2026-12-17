@@ -53,7 +53,7 @@ describe("ball holes", () => {
     expect(h.radius).toBeCloseTo(0.006, 9);
     expect(holePattern({ count: 0, diaMm: 12 })).toBeNull();
     expect(ballSpec("pollen").holes).not.toBeNull();
-    expect(ballSpec("nectar").holes).toBeNull();
+    expect(ballSpec("nectar").holes).not.toBeNull();   // manual 9.8: NECTAR has holes too
   });
 
   test("a ball turning keeps its orientation in step with its spin", () => {
