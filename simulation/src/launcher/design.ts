@@ -178,6 +178,8 @@ export interface LauncherDesign {
   /** Servos that move parts (a back wall that fits each element...). */
   servos?: Record<string, ServoMechanism>;
   turret?: TurretSpec;
+  /** The launcher's structure, if it is not rigid: it flexes and twists under the ball's load. */
+  frame?: FrameSpec;
   /** Real-world spread, 1 sigma. Defaults in DEFAULT_VARIATION. */
   variation?: Partial<Variation>;
   /** Measured ball properties (squish, bounce...), per element. */
@@ -215,6 +217,30 @@ export function controlOf(d: LauncherDesign): Required<ControlSpec> {
   return { ...DEFAULT_CONTROL, ...d.control };
 }
 
+/**
+ * A launcher structure that gives (printed plates, a hood held at one end, long standoffs). The
+ * whole static launcher moves relative to the wheels on springs while the ball is in it: pushed
+ * open, the squeeze and the grip drop; twisted by an off-centre ball, the exit path skews (more
+ * for a ball that enters further off-centre, so shots spread). Measure it with the wheel held:
+ * push where the ball squeezes the hood or ramp with a known force (a luggage scale) and measure
+ * how far it moves, then push at the edge of the lane and measure the twist.
+ */
+export interface FrameSpec {
+  /** Force per mm it moves, pushed where the ball squeezes it (N/mm). Rigid aluminium: 200+; a printed hood on one side: 5-30. */
+  stiffnessNPerMm: number;
+  /** Torque per degree of twist about the pivot (N m/deg). Default: what stiffnessNPerMm gives at 60 mm. */
+  torsionNmPerDeg?: number;
+  /** Natural frequency (Hz) of the structure: tap it and listen (a phone spectrum app), or leave the default 40. */
+  naturalHz?: number;
+  /** How fast its ringing dies away (damping ratio). Default 0.05 (printed plastic, bolted). */
+  dampingRatio?: number;
+  /** Where the structure is held (launcher frame, mm): it twists about this. Default the launcher origin (the wheel axle for generated geometry). */
+  pivotMm?: [number, number, number];
+  /** Loose joints: a different sit for every shot, 1 sigma (mm and deg). Default 0. */
+  playMm?: number;
+  playDeg?: number;
+}
+
 export interface Variation {
   /** Ball feed position (mm) and speed (m/s). */
   feedPositionMm: number;
@@ -227,6 +253,11 @@ export interface Variation {
   /** Robot placement on the field (in, deg). */
   robotPositionIn: number;
   robotHeadingDeg: number;
+  /**
+   * The ball enters turned any way (true, the default: what puts a POLLEN's holes in a different
+   * place under the wheel every shot). False: always the same way (a test, or a feed that orients it).
+   */
+  randomOrientation: boolean;
 }
 
 export const DEFAULT_VARIATION: Variation = {
@@ -238,6 +269,7 @@ export const DEFAULT_VARIATION: Variation = {
   frictionPct: 8,
   robotPositionIn: 0.5,
   robotHeadingDeg: 0.75,
+  randomOrientation: true,
 };
 
 export interface LoadedDesign {
@@ -315,6 +347,17 @@ export function validate(d: LauncherDesign, path: string): void {
       fail(path, `cad.extraParts "${x.name}": cylinder { centerMm: [x, y, z], axis: [x, y, z], diaMm, widthMm }`);
   }
   if (!d.cad.generate && (!d.feed?.atMm || !d.feed?.velocityMs)) fail(path, "feed: atMm and velocityMs are required");
+  const fr = d.frame;
+  if (fr) {
+    const pos = (v: number | undefined) => v === undefined || (Number.isFinite(v) && v > 0);
+    const nonneg = (v: number | undefined) => v === undefined || (Number.isFinite(v) && v >= 0);
+    if (!(Number.isFinite(fr.stiffnessNPerMm) && fr.stiffnessNPerMm > 0)) fail(path, "frame.stiffnessNPerMm: N per mm the launcher gives where the ball squeezes it, > 0");
+    if (!pos(fr.torsionNmPerDeg)) fail(path, "frame.torsionNmPerDeg: > 0");
+    if (!pos(fr.naturalHz)) fail(path, "frame.naturalHz: > 0");
+    if (!(fr.dampingRatio === undefined || (fr.dampingRatio >= 0 && fr.dampingRatio <= 2))) fail(path, "frame.dampingRatio: 0-2");
+    if (!nonneg(fr.playMm) || !nonneg(fr.playDeg)) fail(path, "frame.playMm / playDeg: >= 0");
+    if (fr.pivotMm !== undefined && !(Array.isArray(fr.pivotMm) && fr.pivotMm.length === 3 && fr.pivotMm.every((x) => Number.isFinite(x)))) fail(path, "frame.pivotMm: [x, y, z] (mm, launcher frame)");
+  }
   for (const k of Object.keys(d.feed?.byElement ?? {})) if (!d.elements.includes(k as BallKind)) fail(path, `feed.byElement.${k}: not one of this launcher's elements`);
   const servo = (where: string, r: ServoRef) => {
     try {

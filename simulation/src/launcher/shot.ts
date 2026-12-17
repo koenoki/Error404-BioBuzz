@@ -6,7 +6,7 @@
  *
  * Shots are simulated in the robot frame (the robot stands still); the HIVE CELLs are moved into it.
  */
-import { BallWorld, type StaticBody, type Wheel } from "../physics/ballworld.ts";
+import { BallWorld, makeFlex, type BodyFlex, type StaticBody, type Wheel } from "../physics/ballworld.ts";
 import { ballSpec, type BallKind, type BallMeasurements, type BallSpec } from "../physics/ball.ts";
 import { Battery, MotorUnit } from "../physics/motor.ts";
 import { newHub, newMotorPort } from "../sdk/ports.ts";
@@ -79,6 +79,8 @@ export interface ShotResult {
   wheel: { atFeedTps: number; minTps: number; dropPct: number; recoverS: number | null };
   /** Largest force squeezing the ball in the launcher (N), until it left. */
   peakSqueezeN: number;
+  /** How far a flexing frame moved and twisted under the ball (beyond its play), if the design has one. */
+  frame: { peakMm: number; peakDeg: number } | null;
   timeInLauncherS: number;
   /** The ball's radius (m) in this shot (it varies from ball to ball). */
   radius: number;
@@ -119,9 +121,13 @@ export interface ShotVariation {
   dhDeg: number;
   /** Turret aim error (backlash), deg. */
   dTurretDeg: number;
+  /** How the ball is turned as it enters (unit quaternion w, x, y, z): where a POLLEN's holes meet the wheel. */
+  orientation: [number, number, number, number];
+  /** How a loose frame sits this shot (launcher frame): translation (mm) and rotation vector (deg). */
+  framePlay: { tMm: [number, number, number]; rDeg: [number, number, number] } | null;
 }
 
-export const NO_VARIATION: ShotVariation = { feedOffset: { x: 0, y: 0, z: 0 }, feedSpeedScale: 1, diaScale: 1, massScale: 1, squishScale: 1, frictionScale: 1, dxIn: 0, dyIn: 0, dhDeg: 0, dTurretDeg: 0 };
+export const NO_VARIATION: ShotVariation = { feedOffset: { x: 0, y: 0, z: 0 }, feedSpeedScale: 1, diaScale: 1, massScale: 1, squishScale: 1, frictionScale: 1, dxIn: 0, dyIn: 0, dhDeg: 0, dTurretDeg: 0, orientation: [1, 0, 0, 0], framePlay: null };
 
 export function sampleShotVariation(mdl: LauncherModel, rng: Rng, element?: BallKind): ShotVariation {
   const v = variationOf(mdl.design);
@@ -139,10 +145,42 @@ export function sampleShotVariation(mdl: LauncherModel, rng: Rng, element?: Ball
     dyIn: g() * v.robotPositionIn,
     dhDeg: g() * v.robotHeadingDeg,
     dTurretDeg: 0,
+    orientation: [1, 0, 0, 0],
+    framePlay: null,
   };
-  // drawn last, and only with a turret, so designs without one keep their random stream
+  // drawn last, and only when they apply, so other designs keep their random stream
   if (mdl.turret) out.dTurretDeg = g() * mdl.turret.backlashDeg;
+  if (v.randomOrientation) {
+    // uniform over all orientations: a normalised 4-D Gaussian
+    const q: [number, number, number, number] = [g(), g(), g(), g()];
+    const l = Math.hypot(...q) || 1;
+    out.orientation = [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
+  }
+  const fr = mdl.design.frame;
+  if (fr && ((fr.playMm ?? 0) > 0 || (fr.playDeg ?? 0) > 0)) {
+    const t = fr.playMm ?? 0, r = fr.playDeg ?? 0;
+    out.framePlay = { tMm: [g() * t, g() * t, g() * t], rDeg: [g() * r, g() * r, g() * r] };
+  }
   return out;
+}
+
+/**
+ * The launcher's structure as a flexing body (design `frame`), in the simulation's frame, sitting
+ * where this shot's play puts it. Null for a rigid launcher.
+ */
+export function frameFlex(mdl: LauncherModel, play: ShotVariation["framePlay"]): BodyFlex | null {
+  const fr = mdl.design.frame;
+  if (!fr) return null;
+  const L = mdl.toRobot;
+  const c = L[0]!, s = L[1]!;
+  const pm = (fr.pivotMm ?? [0, 0, 0]).map((v) => v / 1000);
+  const pivot = { x: L[0]! * pm[0]! + L[4]! * pm[1]! + L[12]!, y: L[1]! * pm[0]! + L[5]! * pm[1]! + L[13]!, z: pm[2]! + L[14]! };
+  const vec = (v: [number, number, number], k: number): V3 => ({ x: (c * v[0] - s * v[1]) * k, y: (s * v[0] + c * v[1]) * k, z: v[2] * k });
+  const kLin = fr.stiffnessNPerMm * 1000;
+  // default torsion: the same spring felt 60 mm from the pivot
+  const kRot = fr.torsionNmPerDeg !== undefined ? (fr.torsionNmPerDeg * 180) / Math.PI : kLin * 0.06 * 0.06;
+  const rest = play ? { t: vec(play.tMm, 1e-3), r: vec(play.rDeg, Math.PI / 180) } : undefined;
+  return makeFlex(pivot, kLin, kRot, fr.naturalHz ?? 40, fr.dampingRatio ?? 0.05, rest);
 }
 
 // ------------------------------------------------------------------ robot placement
@@ -340,12 +378,16 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
     return { x: pose.x + ch * p.x - sh * p.y, y: pose.y + sh * p.x + ch * p.y, z: p.z };
   };
 
-  const bodies: StaticBody[] = [{ name: "launcher", mesh: mdl.staticMesh, materials: mdl.staticMaterials }];
+  // the launcher's own parts are `launcher` contacts (the ball's holes, rolling hysteresis); its
+  // structure flexes if the design says it is not rigid
+  const flex = frameFlex(mdl, v.framePlay);
+  const bodies: StaticBody[] = [{ name: "launcher", mesh: mdl.staticMesh, materials: mdl.staticMaterials, launcher: true, ...(flex ? { flex } : {}) }];
   const servoSet = servoBodies(mdl, o.element, o.servoPositions);
   const servoBodyAt = new Map<number, number>(); // body index -> servoSet index
-  servoSet.forEach((sb, i) => servoBodyAt.set(bodies.push(sb.body) - 1, i));
-  const fixed = fixedBody(mdl, turretDeg);
-  if (fixed) bodies.push(fixed);
+  // parts a servo moves are held by the same frame
+  servoSet.forEach((sb, i) => servoBodyAt.set(bodies.push({ ...sb.body, launcher: true, ...(flex ? { flex } : {}) }) - 1, i));
+  const fixed = fixedBody(mdl, turretDeg); // stays with the robot, off the turret's frame: rigid
+  if (fixed) bodies.push({ ...fixed, launcher: true });
   const alliance = o.pose.alliance;
   const up = upCellOf(alliance);
   const upFrame = cellFrame(alliance, up, restTilt(up));
@@ -387,6 +429,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
       pos: { x: feed.pos.x + v.feedOffset.x, y: feed.pos.y + v.feedOffset.y, z: feed.pos.z + v.feedOffset.z },
       vel: { x: feed.vel.x * fs, y: feed.vel.y * fs, z: feed.vel.z * fs },
       spin: { x: 0, y: 0, z: 0 },
+      orient: [...v.orientation],
     },
     { ...cal, friction: (cal.friction ?? 1) * v.frictionScale },
     scene?.others ?? [],
@@ -526,6 +569,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
     exit,
     wheel: { atFeedTps, minTps, dropPct: atFeedTps ? (100 * (atFeedTps - minTps)) / atFeedTps : 0, recoverS },
     peakSqueezeN: exit ? squeezeN : world.peakNormal,
+    frame: flex ? { peakMm: flex.peakT * 1000, peakDeg: (flex.peakR * 180) / Math.PI } : null,
     timeInLauncherS: exit ? exit.t : world.t,
     radius: spec.radius,
     flightS: exit ? world.t - exit.t : 0,

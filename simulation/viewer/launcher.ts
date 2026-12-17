@@ -576,12 +576,13 @@ function flightView(r: SweepResult, s: SpeedResult): void {
 // ------------------------------------------------------------------ table and profile
 
 function table(r: SweepResult): void {
-  const head = ["ticks/s", "wheel rpm", "surface m/s", "hit rate", "95 % CI", "exit m/s", "angle °", "yaw °", "spin rpm (+back)", "exit height in", "% of surface", "flywheel drop", "squeeze N", "in launcher ms", ...MISSES];
+  const flexed = r.speeds.some((s) => s.frameMm);
+  const head = ["ticks/s", "wheel rpm", "surface m/s", "hit rate", "95 % CI", "exit m/s", "angle °", "yaw °", "spin rpm (+back)", "exit height in", "% of surface", "flywheel drop", "squeeze N", ...(flexed ? ["frame gave mm", "frame twist °"] : []), "in launcher ms", ...MISSES];
   const rows = r.speeds.map((s, i) => {
     const cells = [
       s.tps, s.wheelRpm.toFixed(0), s.surfaceMs.toFixed(2), `${(s.rate * 100).toFixed(0)} %`, `${(s.ci[0] * 100).toFixed(0)}–${(s.ci[1] * 100).toFixed(0)} %`,
       `${s.exitSpeed.mean.toFixed(2)} ± ${s.exitSpeed.sd.toFixed(2)}`, `${s.elevationDeg.mean.toFixed(1)} ± ${s.elevationDeg.sd.toFixed(2)}`, s.yawDeg.mean.toFixed(1), s.backspinRpm.mean.toFixed(0), s.exitHeightIn.mean.toFixed(1),
-      `${(s.efficiency * 100).toFixed(1)} %`, `${s.wheelDropPct.mean.toFixed(1)} %`, s.peakSqueezeN.mean.toFixed(0), s.timeInLauncherMs.mean.toFixed(0),
+      `${(s.efficiency * 100).toFixed(1)} %`, `${s.wheelDropPct.mean.toFixed(1)} %`, s.peakSqueezeN.mean.toFixed(0), ...(flexed ? [s.frameMm?.mean.toFixed(1) ?? "", s.frameDeg?.mean.toFixed(2) ?? ""] : []), s.timeInLauncherMs.mean.toFixed(0),
       ...MISSES.map((k) => s.outcomes[k] ?? 0),
     ];
     return `<tr data-i="${i}" class="${i === selected ? "sel" : ""}">${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;

@@ -212,6 +212,20 @@ export interface ContactResult {
 }
 
 /**
+ * A launcher contact's extras (src/physics/ballworld.ts contactDetail): the share of the patch's
+ * normal force left by the ball's holes, where the force acts (offset from the patch centre, m,
+ * world axes: away from the holes), and the rolling hysteresis arm (m: the normal force acts this
+ * far ahead of the patch centre, against the rolling).
+ */
+export interface ContactDetail {
+  kScale: number;
+  ox: number;
+  oy: number;
+  oz: number;
+  hysteresisArm: number;
+}
+
+/**
  * Force and torque on a ball from one contact.
  * @param n unit normal from the contact point toward the ball centre
  * @param delta approach (m)
@@ -229,6 +243,7 @@ export function contactForce(
   ws: [number, number, number],
   dt: number,
   out: ContactResult,
+  detail: ContactDetail | null = null,
 ): void {
   const r = ball.radius - delta * 0.5;
   // contact point relative to the ball centre: -r n
@@ -241,7 +256,8 @@ export function contactForce(
   const un = ux * n[0] + uy * n[1] + uz * n[2]; // > 0 separating
   const tx = ux - un * n[0], ty = uy - un * n[1], tz = uz - un * n[2];
 
-  const fe = law.force(delta);
+  const ks = detail ? detail.kScale : 1;
+  const fe = law.force(delta) * ks;
   // Hunt-Crossley damping with the impact speed; a contact that keeps closing faster than it
   // started (a ball pulled into a converging gap) uses that rate, so damping stays <= (1 + c) x elastic
   if (-un > st.vImpact) st.vImpact = -un;
@@ -264,7 +280,7 @@ export function contactForce(
   xx += tx * dt;
   xy += ty * dt;
   xz += tz * dt;
-  const kn = law.stiffness(delta);
+  const kn = law.stiffness(delta) * ks;
   const kt = 0.8 * kn;
   const mt = ball.mass * (ball.inertiaFactor / (1 + ball.inertiaFactor));
   const ct = 2 * 0.5 * Math.sqrt(mt * kt);
@@ -295,6 +311,14 @@ export function contactForce(
   out.tx = ry * ftz - rz * fty;
   out.ty = rz * ftx - rx * ftz;
   out.tz = rx * fty - ry * ftx;
+  if (detail && (detail.ox !== 0 || detail.oy !== 0 || detail.oz !== 0)) {
+    // the whole contact force acts at the moved centre of pressure: add offset x F
+    const { ox, oy, oz } = detail;
+    const Fx = fn * n[0] + ftx, Fy = fn * n[1] + fty, Fz = fn * n[2] + ftz;
+    out.tx += oy * Fz - oz * Fy;
+    out.ty += oz * Fx - ox * Fz;
+    out.tz += ox * Fy - oy * Fx;
+  }
   // rolling resistance against the relative spin (perpendicular to the normal)
   let wx = wb.x - ws[0], wy = wb.y - ws[1], wz = wb.z - ws[2];
   const wn = wx * n[0] + wy * n[1] + wz * n[2];
@@ -305,8 +329,9 @@ export function contactForce(
   out.rollX = 0;
   out.rollY = 0;
   out.rollZ = 0;
-  if (w > 1e-9 && law.rolling > 0) {
-    const tr = (law.rolling * ball.radius * fn) / (w + 1);
+  const arm = law.rolling * ball.radius + (detail ? detail.hysteresisArm : 0);
+  if (w > 1e-9 && arm > 0) {
+    const tr = (arm * fn) / (w + 1);
     out.rollX = -tr * wx;
     out.rollY = -tr * wy;
     out.rollZ = -tr * wz;

@@ -25,7 +25,9 @@ One shot, end to end, in one physics integrator (`src/physics/ballworld.ts`):
      modulus);
    - damping solved from the pair's coefficient of restitution;
    - friction: a stick spring capped by static then kinetic Coulomb friction, per material pair;
-   - rolling resistance; the ball's spin and its inertia (shell or solid).
+   - rolling resistance; the ball's spin and its inertia (shell or solid);
+   - on the launcher's own parts: POLLEN's **holes**, the shell's **rolling hysteresis** under
+     the squeeze, and a **frame that gives** (section "Holes, compression and a frame that gives").
 
    Exit speed, launch angle, spin (backspin or topspin), the flywheel's dip and the squeeze force
    all come out of this; none of them is an input.
@@ -45,7 +47,9 @@ in), `low` / `high` / `wide` (passed the opening's plane below, above or beside 
 `hive` (hit the other CELL), `jam`, `dropped`.
 
 **Success rate.** A Monte Carlo over what varies from shot to shot (`variation` in the design file):
-ball diameter, mass, squish and grip, feed position and speed, and the robot's position and heading.
+ball diameter, mass, squish and grip, feed position and speed, the robot's position and heading,
+which way the ball is turned as it enters (where a POLLEN's holes meet the wheel), and how a loose
+frame sits.
 Each speed's hit rate comes with a 95 % (Wilson) interval. Bursts (`--burst N`) fire balls back to
 back at the feed interval, so each one meets the flywheel the previous ball slowed.
 
@@ -187,6 +191,71 @@ variation: { feedPositionMm: 1.5, squishPct: 10, frictionPct: 8, robotPositionIn
 calibration: { stiffness: 1.0, wheelFriction: 1.0 }   # written by `launcher fit`
 ```
 
+### Holes, compression and a frame that gives
+
+Added 17 December 2026 after the first real launchers didn't match the simulation. What the team saw:
+
+- **The combined POLLEN/NECTAR launcher** was less reliable. Its structure wasn't rigid enough, so
+  it skewed a little differently as each ball went through.
+- **The POLLEN launcher with a back roller** was inconsistent because its compression was too
+  high. Turning the flywheel by hand with a POLLEN under it, you feel bumps as the wheel passes
+  over the ball's holes. Each ball enters turned a different way, so the wheel meets a different
+  part of a hole every time. The tight squeeze also slowed the flywheel more.
+- **The POLLEN launcher without the roller** looks consistent so far (real tests pending).
+
+The simulation now models each cause. All three apply only to contacts with the launcher's own
+parts (wheels, the static launcher, the parts a servo moves). The HIVE and the match simulator
+see a plain ball, so their CELL physics is unchanged.
+
+**POLLEN's holes** (`balls.pollen.holes: { count, diaMm }`, default 26 × 12 mm, *estimate*:
+count them and measure one). The holes are spread evenly over the shell, and the ball's
+orientation is tracked from its spin. At every contact the patch (the area where the undeformed
+ball and the surface overlap, radius √(2R*δ)) loses the area over holes: less force, and the
+force acts at the centroid of what is left, away from the holes. That off-centre force puts a
+torque on the ball, so a hole under the wheel at the wrong moment changes the spin, the speed
+and the direction. These are the bumps you feel. Every shot starts the ball at a random
+orientation (`variation.randomOrientation`, default true). With holes, two shots that are
+otherwise identical leave differently. Without holes, orientation changes nothing.
+
+**Rolling hysteresis** (`balls.<element>.hysteresis`, default 0.06, *estimate*). A squeezed
+shell rolling through the gap doesn't give back all the energy that squeezing it took. The
+normal force acts a fraction of the patch radius ahead of the patch centre, against the rolling,
+so the resisting torque grows with force × √squeeze. It slows the ball and, through the reaction
+on the wheel, the flywheel. The wheel now also feels the reaction to every rolling-resistance
+torque; before this it felt only the friction force. On the generated underhand example, the
+flywheel's dip per ball goes from 11 % at a 64 mm gap to 17 % at 60 mm, 25 % at 56 mm and 38 %
+at 52 mm. Holes alone (orientation the only thing varying) spread the launch angle by ±0.12°
+at 64 mm, ±0.22° at 60 mm, ±0.37° at 56 mm and ±0.46° at 52 mm. Tighter is less repeatable, as
+the team saw.
+
+**A frame that gives** (`frame:`, absent = rigid):
+
+```yaml
+frame:
+  stiffnessNPerMm: 10     # wheel held, push where the ball squeezes the hood/ramp: N per mm it moves
+  torsionNmPerDeg: 0.3    # twist about the pivot (default: the same spring 60 mm from it)
+  naturalHz: 40           # tap it: its ringing (a phone spectrum app); default 40
+  dampingRatio: 0.05      # how fast the ringing dies; default 0.05
+  pivotMm: [0, 0, 0]      # where the structure is held, launcher frame (default the origin)
+  playMm: 0.1             # loose joints: a different sit every shot, 1 sigma
+  playDeg: 0.3
+```
+
+The launcher's static parts, and any parts a servo moves, are one body on springs relative to
+the wheels. Each direction, three of translation and three of twist about `pivotMm`, is a
+lightly damped oscillator driven by the ball's load. Pushed open, it squeezes and grips the
+ball less. An off-centre ball twists it. The hole bumps set it ringing, so the frame is in a
+different place when each ball leaves. `launcher shoot` prints how far it gave and twisted, and
+sweeps report it (`frameMm`, `frameDeg`). On the generated dual-element example, an 8 N/mm
+frame gives about 4 mm and twists 0.75° per shot, and the launch-angle spread goes from ±0.19°
+(rigid) to ±0.48°. Play (`playMm`, `playDeg`) adds a skew that differs from shot to shot
+before the ball arrives.
+
+To measure the stiffness, hold the flywheel and pull with a luggage scale where the ball
+squeezes the hood or ramp: about 20 N. Measure how far it moves with calipers against a fixed
+point. Then pull at one edge of the lane to get the twist. Next to a measured `squish`, the
+stiffness tells you how much of the squeeze the frame takes away from the ball.
+
 ### Servos (a back wall for NECTAR or POLLEN) and a turret
 
 The CAD usually leaves out the flywheel motor and the servos. The design says what they move:
@@ -287,7 +356,10 @@ observations:
 2. **Materials** of each part, the print settings (infill, walls) of printed parts, and the
    **weighed mass** of every spinning part (wheel, hub, weights).
 3. **The balls:** the squish test (force at a known squish between two boards on a kitchen
-   scale), the drop test (rebound height from 1 m), for POLLEN and NECTAR.
+   scale), the drop test (rebound height from 1 m), for POLLEN and NECTAR; POLLEN's hole count
+   and hole diameter.
+3b. **How rigid each launcher is** (`frame.stiffnessNPerMm`, section "Holes, compression and a
+   frame that gives"): the combined POLLEN/NECTAR launcher first.
 4. **Shots:** exit speed (slow-motion video beside a ruler, 240 fps is enough) or landing
    distances at 3 flywheel speeds; the hit rate from a known position; the flywheel's velocity log
    during a burst. These go in `observations.yaml`.
@@ -330,13 +402,15 @@ What decides each prediction, and so what to measure first:
 - More than one ball in the launcher at a time (bursts are sequential: each ball leaves before
   the next is fed). BallWorld has ball–ball contact now (used at the HIVE), so this is a matter of
   feeding the next ball into the same world.
-- Flexing parts other than the contact patch (a hood that bends, a wheel's spokes).
+- Flexing within a part (a hood that bends along its length, a wheel's spokes): the frame flexes
+  as one body on springs, and wheels are rigid cylinders.
 - Non-round spinning parts in contact (a star-shaped compliant wheel is treated as its outer
   cylinder); the robot moving while it shoots; the HIVE tipping during a burst.
 - Servos as rigid holders: the ball's load is reported against the stall torque, but the servo
   does not give way during the shot, and the turret does not move while the ball is in the
   launcher. Servo travel time is reported, not simulated within a match.
-- The ball's own surface (dimples, seams); its Magnus lift is a smooth-sphere fit (`liftScale`).
+- Holes in flight: Magnus lift and drag are a smooth-sphere fit (`liftScale`, `cd`); the holes
+  only act in the launcher.
 
 ## Adding another simulation
 
