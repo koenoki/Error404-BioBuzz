@@ -1,0 +1,42 @@
+# AGENTS.md — `viewer/`: browser UI and local server
+
+`bun sim view [--port 5173] [--host ...]` (or `make view` from the repo root) starts
+`server.ts`: a `Bun.serve` app. Pages are `.html` files imported into the server and bundled by
+Bun (each `.html` pulls its `.ts` and `.css`); no separate build step, no framework — plain TS + DOM
++ 2D canvas. Page scripts may import browser-safe modules from `../src/` (e.g. `src/field/spec.ts`,
+`src/field/hive.ts`, `src/replay/format.ts` types) — keep those free of Node/Bun APIs.
+
+## Pages
+
+| URL | Files | What |
+|---|---|---|
+| `/` | `home.*` | Cards for each simulation from `/api/sims` (`sims/registry.ts`). |
+| `/autos` | `autos.*` | Per bot: each auto's code versions, scores on `train`, Score / Details / run a version. |
+| `/match` | `index.html`, `app.ts`, `camera-view.ts`, `style.css` | Replay viewer (top/3D view, camera panel, telemetry, events, charts) + Bot → Auto → Past run / Simulate bar. `?replay=<file>&t=&cam=big&zoom=&at=`. |
+| `/dashboard` | `dashboard.*` | Optimization: progress, leaderboard with diffs, per-scenario runs. |
+| `/launcher` | `launchers.*` | Every launcher design with its latest reliability report. |
+| `/launcher/design?design=` | `launcher.*` | One launcher: studies (report, sweep, angles), saved runs, parts. |
+
+## APIs
+
+Route modules per simulation, merged in `server.ts`:
+
+- `server.ts` itself: `/api/sims`, `/api/tags` (tag36h11 images), `/api/sets`, `/api/leaderboard`,
+  `/api/progress`, `/api/variant/:name`, `/api/batch/:id/runs`, `/api/replays`, `/api/replays/*`.
+- `sims/match-api.ts`: `/api/match/options`, `POST /api/match/run` (runs a match in-process,
+  writes the replay to `runs/`, records `match_runs`).
+- `sims/autos-api.ts`: `/api/autos/*` (options, list, runs, diff, source, score jobs).
+- `sims/launcher-api.ts`: `/api/launcher/*` (designs, starts, runs, report/sweep/angles jobs).
+
+Long-running work (scoring a version, launcher studies) runs as in-memory **jobs**; pages poll
+`.../jobs`. Data comes from `runs/results.sqlite` (via `src/batch/*`) and files in `runs/`.
+Each route module's header comment lists its endpoints — keep it current.
+
+## Adding a page or simulation
+
+Write `<page>.html/.ts/.css`, import the HTML in `server.ts` and add its route; put its API in
+`sims/<id>-api.ts` and spread its routes into the server; add/extend the entry in
+`sims/registry.ts` so the home page links it. Document user-facing behaviour in `../README.md`.
+
+Tests: `tests/match-api.test.ts`, `tests/autos.test.ts`, `tests/camera-view.test.ts` (API/data
+level; there are no browser tests — check pages by running `bun sim view`).
