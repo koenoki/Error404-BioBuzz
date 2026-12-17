@@ -93,7 +93,9 @@ export function flowerAxis(i: number): { x: number; y: number } {
 export type ElementKind = "pollen" | "nectarRed" | "nectarBlue";
 
 export const ELEMENT: Record<ElementKind, { diaIn: number; massKg: number; color: string }> = {
-  // masses: AndyMark's BIOBUZZ scoring elements listing (POLLEN ~25 g, NECTAR ~41 g)
+  // Competition Manual 9.8: POLLEN ~2.8 in yellow, NECTAR ~3.6 in red/blue, Gopher ResisDent
+  // polyethylene balls with holes, "not perfectly spherical and may vary in size"; 40 POLLEN and
+  // 8 + 8 NECTAR per MATCH. Masses: AndyMark's BIOBUZZ scoring elements listing (0.055 / 0.091 lb).
   pollen: { diaIn: 2.8, massKg: 0.025, color: "#f2c200" },
   nectarRed: { diaIn: 3.6, massKg: 0.041, color: "#d42a2a" },
   nectarBlue: { diaIn: 3.6, massKg: 0.041, color: "#2a5bd4" },

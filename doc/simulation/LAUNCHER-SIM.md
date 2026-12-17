@@ -207,6 +207,13 @@ The simulation now models each cause. All three apply only to contacts with the 
 parts (wheels, the static launcher, the parts a servo moves). The HIVE and the match simulator
 see a plain ball, so their CELL physics is unchanged.
 
+**The balls' holes.** The Competition Manual (section 9.8) describes both elements as Gopher
+ResisDent polyethylene balls "with holes": POLLEN about 2.8 in, NECTAR about 3.6 in, neither
+perfectly round. It gives no hole count or size. AndyMark lists 0.055 lb and 0.091 lb, the masses
+the simulation uses. NECTAR gets the same (estimate) pattern as POLLEN, scaled to its size:
+26 × 15 mm (`balls.nectar.holes`), so NECTAR shots from the combined launcher depend on how the ball
+entered too.
+
 **POLLEN's holes** (`balls.pollen.holes: { count, diaMm, shellMm }`, default 26 × 12 mm with a 2 mm
 wall, *estimate*: count them, measure one, and measure the wall at a hole). The holes are spread evenly over the shell, and the ball's
 orientation is tracked from its spin. At every contact the patch (the area where the undeformed
@@ -262,7 +269,7 @@ stiffness tells you how much of the squeeze the frame takes away from the ball.
 (`pollen-v1`, 0.6 mm squeeze) and ±0.09 m/s (`pollen-roller-v1`, 2.5 mm), and the launch angle
 by ±0.15° and ±0.17°. The roller launcher dips the flywheel 15 % per ball against 8 %, and its
 direction spreads ±4° (the counter-rollers steer an off-centre ball). The frame of
-`pollen-nectar-v1` is left rigid until measured (a commented `frame:` block in its file): a
+`pollen-nectar-v1` (the team confirms it is the soft one; the other two are stiff) is left rigid until measured (a commented `frame:` block in its file): a
 uniformly soft frame there takes up its 2 mm squeeze and makes it *more* consistent, and a
 twist stiffness that is merely guessed moves its mean launch angle by degrees. Its skew most
 likely comes from the sliding back wall rocking on its rails (play, low twist stiffness), which
@@ -368,10 +375,12 @@ observations:
 2. **Materials** of each part, the print settings (infill, walls) of printed parts, and the
    **weighed mass** of every spinning part (wheel, hub, weights).
 3. **The balls:** the squish test (force at a known squish between two boards on a kitchen
-   scale), the drop test (rebound height from 1 m), for POLLEN and NECTAR; POLLEN's hole count
-   and hole diameter.
+   scale), the drop test (rebound height from 1 m), for POLLEN and NECTAR; the hole count, hole
+   diameter and wall thickness at a hole, for POLLEN and NECTAR.
 3b. **How rigid each launcher is** (`frame.stiffnessNPerMm`, section "Holes, compression and a
-   frame that gives"): the combined POLLEN/NECTAR launcher first.
+   frame that gives"). Team, 17 December 2026: the combined POLLEN/NECTAR launcher is not stiff,
+   the two POLLEN-only launchers are (they stay rigid). Measure the combined one: its stiffness,
+   its twist, and whether the back wall rocks on its rails.
 4. **Shots:** exit speed (slow-motion video beside a ruler, 240 fps is enough) or landing
    distances at 3 flywheel speeds; the hit rate from a known position; the flywheel's velocity log
    during a burst. These go in `observations.yaml`.

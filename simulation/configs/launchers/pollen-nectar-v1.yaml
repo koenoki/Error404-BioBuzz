@@ -101,7 +101,9 @@ variation:
   robotHeadingDeg: 0.75
 
 # Team (17 Dec 2026): less reliable than the POLLEN-only launchers; the structure isn't rigid
-# enough, so it skews a little differently as each ball goes through. Measure it and uncomment
+# enough, so it skews a little differently as each ball goes through. Confirmed: this one is not
+# stiff, the two POLLEN-only launchers are. NECTAR has holes too (Competition Manual 9.8), so a
+# NECTAR shot here also depends on how it entered (estimate pattern, src/physics/ball.ts). Measure it and uncomment
 # (doc/simulation/LAUNCHER-SIM.md, "Holes, compression and a frame that gives"). Not guessed:
 # the twist stiffness moves the mean launch angle by degrees, so a guess would mis-aim the report.
 # frame:

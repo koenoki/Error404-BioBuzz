@@ -68,10 +68,12 @@ export interface BallMeasurements {
 
 /** Default measurements (estimates) for the two elements. */
 export const BALL_DEFAULTS: Record<BallKind, Required<Pick<BallMeasurements, "squish" | "restitution" | "inertiaFactor" | "holes" | "hysteresis">>> = {
-  // POLLEN has holes in its shell (estimate: count and size until counted and measured); the team
-  // feels them as bumps turning the flywheel by hand with a POLLEN squeezed under it
+  // Both elements are perforated Gopher ResisDent polyethylene balls (Competition Manual 9.8:
+  // "a plastic ball with holes"; no count or size given). POLLEN: the team feels its holes as bumps
+  // turning the flywheel by hand with a POLLEN squeezed under it. Count and size are (estimate)
+  // until counted and measured; NECTAR's assumes the same pattern scaled to its 3.6 in (12 x 3.6/2.8).
   pollen: { squish: { forceN: 20, atMm: 10, exponent: 1.5 }, restitution: 0.55, inertiaFactor: 0.5, holes: { count: 26, diaMm: 12, shellMm: 2 }, hysteresis: 0.06 },
-  nectar: { squish: { forceN: 25, atMm: 10, exponent: 1.5 }, restitution: 0.5, inertiaFactor: 0.5, holes: { count: 0, diaMm: 0 }, hysteresis: 0.06 },
+  nectar: { squish: { forceN: 25, atMm: 10, exponent: 1.5 }, restitution: 0.5, inertiaFactor: 0.5, holes: { count: 26, diaMm: 15, shellMm: 2 }, hysteresis: 0.06 },
 };
 
 export function elementKindOf(kind: BallKind): ElementKind {

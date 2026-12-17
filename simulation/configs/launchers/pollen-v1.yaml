@@ -66,3 +66,5 @@ variation:
   frictionPct: 8
   robotPositionIn: 0.5
   robotHeadingDeg: 0.75
+
+# Team (17 Dec 2026): the structure is stiff, so no `frame:` block (rigid).
