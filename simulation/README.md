@@ -36,7 +36,7 @@ in `generated/`), and the match page lists TeamCode's autos each time it loads.
 
 `bun sim view` opens a home page listing the simulations: the **FTC match** (autos at `/autos`,
 replays at `/match`, optimization dashboard at `/dashboard`) and the **launcher design** simulator
-(`/launcher`).
+(launchers at `/launcher`, one launcher at `/launcher/design?design=<name>`).
 
 **Which version of an auto is best: the Autos page** (`/autos`, the FTC match card's first link).
 Pick a bot; each auto written for it (and each with no bot set) lists its code versions, current
@@ -262,6 +262,24 @@ bun sim launcher angles example-dual-turret --distance 60 --bearings=-60:60:15  
 bun sim launcher fit example-underhand observations.yaml
 ```
 
+**Which launcher performs best: the Launchers page** (`/launcher`, the Launcher design card's
+link). Each design in `configs/launchers/` with its latest reliability report: the recommended
+flywheel speed per element, the hit rate there (with its 95 % interval), the plateau, the rate at
+the code's current target speed and the squeeze. **Run report** reports a launcher that has none
+(all elements, from the report's position, else `red-hive`). Click a launcher for its page: the
+report, speed sweeps, angle studies, parts, and its saved runs (**Saved runs**, newest first).
+
+Every report, sweep and angle study (from the pages or `bun sim launcher`) is saved whole in
+`runs/launcher/` and recorded in `runs/results.sqlite` (`launcher_runs`) with the options it ran
+with, the **design version** (a hash of the design file, its CAD files and its robot config) and the
+**launcher simulator's version** (a hash of `src/launcher/` and every source it imports, and
+`configs/hive.yaml` and `starts.yaml`). The shots are seeded, so the same options on the same
+versions give the same result: the pages show the saved run instead of running it again (tick
+**run again even if saved** to run it anyway). A run whose design or simulator changed since is
+marked **out of date**. Runs saved before versions were recorded count as current if nothing they
+depend on changed (by git commit, or by modification time for uncommitted files) after they were
+written.
+
 ## Optimizing an autonomous
 
 ```sh
@@ -303,7 +321,7 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
   shared by both simulations: motors, materials, ball contact and flight)
 - `src/launcher/`, `src/cad/`, `configs/launchers/`: the launcher design simulator and CAD loaders
 - `src/sim/`: simulator, scenarios, match runner
-- `src/batch/`: scenario sets, parallel runner, results DB, metrics, variants (`src/cli/batch.ts` has the commands); `autos.ts`: the Autos page's data
+- `src/batch/`: scenario sets, parallel runner, results DB, metrics, variants (`src/cli/batch.ts` has the commands); `autos.ts`: the Autos page's data; `launcher-runs.ts`: the launcher run history (versions, reuse, the Launchers page's data)
 - `src/history/`: code versions and stored sources (`version.ts`), `bun sim check` (`check.ts`); not
   part of the simulator version, so editing them does not put scores out of date
 - `configs/scenarios/`: training and held-out scenario sets
@@ -316,7 +334,7 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
   (`apriltag/`) and stb_image (`stb_image/`, photo decoding). The `.wasm` files are committed, so
   only changing them needs zig
 - `viewer/`: browser viewer (served by `bun sim view`): home page, autos, match replays, dashboard,
-  launcher design; `viewer/sims/registry.ts` lists the simulations
+  launchers (`launchers.*`) and one launcher (`launcher.*`); `viewer/sims/registry.ts` lists the simulations
 - `src/libs/`: third-party Java libraries the simulator fetches and translates (Pedro Pathing)
 - `tests/`: tests (`bun test`); `tests/java/equiv/` holds the Java equivalence cases, `tests/java/pedro/`
   and `tests/java/vision/` example OpModes

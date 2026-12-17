@@ -35,7 +35,7 @@ export const SIMULATIONS: SimEntry[] = [
     id: "launcher",
     title: "Launcher design",
     summary: "Simulates a launcher from its CAD and materials: the ball squeezed by the flywheel, its flight, and the HIVE CELL. Success rate against flywheel speed, calibrated against the real launcher.",
-    pages: [{ label: "Launcher design", href: "/launcher" }],
-    cli: "bun sim launcher sweep <design>",
+    pages: [{ label: "Launchers", href: "/launcher" }],
+    cli: "bun sim launcher report <design>",
   },
 ];

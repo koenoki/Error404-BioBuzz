@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BIOBUZZ sim: launchers</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./dashboard.css" />
+    <link rel="stylesheet" href="./autos.css" />
+    <link rel="stylesheet" href="./launchers.css" />
+  </head>
+  <body class="dash">
+    <header>
+      <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
+      <span class="crumb">Launcher design · Launchers</span>
+      <span class="nav-group">
+        <a class="nav" href="/match">Match replays →</a>
+      </span>
+    </header>
+    <main class="dash-main">
+      <p class="hint intro">
+        Each launcher design in <code>configs/launchers</code> and how it performs, from its latest <strong>reliability report</strong>: the flywheel speed to run it at,
+        and the share of balls it scores into the HIVE at that speed, fired as the robot code fires. Reports are saved and reused: one is run again only when the design
+        (its file, CAD or robot config) or the launcher simulator changed since, and is marked <span class="badge warn">out of date</span> until then.
+        Click a launcher for its report, speed sweeps, angle studies and parts.
+      </p>
+      <p id="status" class="hint" role="status"></p>
+      <div class="table-wrap">
+        <table id="launchers" class="launchers">
+          <thead>
+            <tr>
+              <th class="l">Launcher</th>
+              <th class="l">Element</th>
+              <th title="Recommended flywheel speed (motor ticks/s): the best hit rate pooled over ±30 ticks/s">Run at</th>
+              <th class="l" title="Hit rate at the recommended speed, with its 95 % interval">Hit rate</th>
+              <th title="Speeds whose hit rate is within 10 points of the best">Plateau</th>
+              <th title="Hit rate at the robot code's current target speed (design control.targetTps)">At code's target</th>
+              <th title="How much the ball is squeezed between the flywheel and the back wall (from the CAD)">Squeeze</th>
+              <th class="l">Report</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </main>
+    <script type="module" src="./launchers.ts"></script>
+  </body>
+</html>

@@ -1,19 +1,24 @@
 /**
- * /api/launcher/...: launcher designs, saved sweeps, and sweeps started from the page.
+ * /api/launcher/...: launcher designs and how each performs, saved runs, and studies (reliability
+ * reports, sweeps, angle studies) started from the pages.
  *
- *   GET  /api/launcher/designs             [{ name, description, elements }]
+ *   GET  /api/launcher/designs             [LauncherEntry]: every design with its latest reliability report
  *   GET  /api/launcher/designs/:name       model summary + geometry (robot frame) for drawing
  *   GET  /api/launcher/starts              named start poses
- *   GET  /api/launcher/runs                saved sweeps (runs/launcher/*.json), newest first
- *   GET  /api/launcher/runs/:file          one saved sweep
- *   POST /api/launcher/sweep               { design, element, placement, speeds, n, burst?, firing?, seed } -> { job }
- *   POST /api/launcher/report              { design, element?, placement, quick?, seed } -> { job }
- *   POST /api/launcher/angles              { design, element, alliance, distanceIn, bearings, turnWith, speeds, n, seed } -> { job }
- *   GET  /api/launcher/jobs/:id            { done, total, file?, error? }
+ *   GET  /api/launcher/runs?design=        saved runs (run history, src/batch/launcher-runs.ts), newest first, each current or not
+ *   GET  /api/launcher/runs/:file          one saved run (runs/launcher/<file>)
+ *   POST /api/launcher/sweep               { design, element, placement, speeds, n, burst?, firing?, seed, force? } -> { job } | { file, reused }
+ *   POST /api/launcher/report              { design, element?, placement, quick?, seed, force? } -> { job } | { file, reused }
+ *   POST /api/launcher/angles              { design, element, alliance, distanceIn, bearings, turnWith, speeds, n, seed, force? } -> { job } | { file, reused }
+ *   GET  /api/launcher/jobs                [Job]: studies since the server started (one runs at a time)
+ *   GET  /api/launcher/jobs/:id            Job: { state, done, total, file?, error? }
+ *
+ * A study whose options, design and simulator are unchanged since a saved run is not run again:
+ * the saved run is answered ({ file, reused: true }) unless `force` is set.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { controlOf, listDesigns, loadDesign } from "../../src/launcher/design.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { controlOf, loadDesign } from "../../src/launcher/design.ts";
 import { buildModel, surfaceSpeed } from "../../src/launcher/model.ts";
 import { sweepParallel } from "../../src/launcher/parallel.ts";
 import { angles } from "../../src/launcher/angles.ts";
@@ -22,16 +27,27 @@ import { gapProfile } from "../../src/launcher/gap.ts";
 import { report } from "../../src/launcher/report.ts";
 import { loadStarts } from "../../src/sim/starts.ts";
 import type { Placement } from "../../src/launcher/shot.ts";
+import type { LoadedDesign } from "../../src/launcher/design.ts";
+import { anglesKey, findReusable, launcherRuns, listLaunchers, reportKey, saveLauncherRun, sweepKey, type LauncherKind, type LauncherResult } from "../../src/batch/launcher-runs.ts";
 
 interface Job {
+  id: string;
+  kind: LauncherKind;
+  design: string;
+  state: "queued" | "running" | "done" | "error";
   done: number;
   total: number;
   file?: string;
   error?: string;
+  started: string;
 }
 
 const jobs = new Map<string, Job>();
+/** Running or queued jobs by design and options: the same request joins the job already under way. */
+const pending = new Map<string, Job>();
 let jobSeq = 0;
+/** One study at a time: each already uses every core. */
+let queue: Promise<unknown> = Promise.resolve();
 const MAX_TRIS = 40000;
 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
@@ -88,32 +104,6 @@ function designGeometry(name: string) {
   };
 }
 
-function listRuns(dir: string) {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => f.endsWith(".json"))
-    .map((f) => {
-      const st = statSync(join(dir, f));
-      try {
-        const r = JSON.parse(readFileSync(join(dir, f), "utf8"));
-        if (r.kind === "report") {
-          const es = (r.elements ?? []).map((e: { element: string; recommended: { tps: number; rate: number } | null }) => `${e.element} ${e.recommended ? `${e.recommended.tps} (${Math.round(e.recommended.rate * 100)} %)` : "none"}`);
-          return { file: f, mtime: st.mtimeMs, kind: "report", design: r.design, element: (r.elements ?? []).map((e: { element: string }) => e.element).join("+"), placement: r.placement, n: 0, speeds: 0, best: null, summary: es.join(", ") };
-        }
-        if (r.kind === "angles") {
-          const ok = (r.rows ?? []).filter((x: { ok: boolean }) => x.ok);
-          const top = ok.reduce((b: { rate: number; tps: number } | null, x: { best: { rate: number; tps: number } | null }) => (x.best && (!b || x.best.rate > b.rate) ? x.best : b), null);
-          return { file: f, mtime: st.mtimeMs, kind: "angles", design: r.design, element: r.element, placement: { distanceIn: r.distanceIn }, n: r.n, speeds: r.speeds?.length ?? 0, bearings: new Set((r.rows ?? []).map((x: { bearingDeg: number }) => x.bearingDeg)).size, best: top };
-        }
-        return { file: f, mtime: st.mtimeMs, kind: "sweep", design: r.design, element: r.element, placement: r.placement, n: r.n, speeds: r.speeds?.length ?? 0, best: r.best };
-      } catch {
-        return null;
-      }
-    })
-    .filter((x) => x !== null)
-    .sort((a, b) => b!.mtime - a!.mtime);
-}
-
 function bad(msg: string, status = 400): Response {
   return Response.json({ error: msg }, { status });
 }
@@ -121,18 +111,46 @@ function bad(msg: string, status = 400): Response {
 export function launcherRoutes(runsDir: string) {
   const dir = join(runsDir, "launcher");
   const safe = (f: string) => /^[\w.-]+\.json$/.test(f);
+
+  /** Answers a saved run with these options, or queues the study (joining the same one already queued). */
+  function start(loaded: LoadedDesign, kind: LauncherKind, key: string, force: boolean | undefined, total: number, run: (onProgress: (done: number, total?: number) => void) => Promise<LauncherResult>): Response {
+    const design = loaded.design.name;
+    if (!force) {
+      const saved = findReusable(runsDir, design, kind, key);
+      if (saved) return Response.json({ file: saved.file, reused: true });
+    }
+    const pk = `${design}\0${key}`;
+    const same = pending.get(pk);
+    if (same) return Response.json({ job: same.id });
+    const job: Job = { id: String(++jobSeq), kind, design, state: "queued", done: 0, total, started: new Date().toISOString() };
+    jobs.set(job.id, job);
+    pending.set(pk, job);
+    const go = async () => {
+      job.state = "running";
+      try {
+        const r = await run((d, t) => ((job.done = d), t !== undefined && (job.total = t)));
+        job.file = basename(saveLauncherRun(runsDir, loaded, r, key));
+        job.done = job.total;
+        job.state = "done";
+      } catch (e) {
+        job.error = (e as Error).message;
+        job.state = "error";
+      } finally {
+        pending.delete(pk);
+      }
+    };
+    queue = queue.then(go, go);
+    return Response.json({ job: job.id });
+  }
+
   return {
-    "/api/launcher/designs": () =>
-      Response.json(
-        listDesigns().map((n) => {
-          try {
-            const d = loadDesign(n).design;
-            return { name: n, description: d.description ?? "", elements: d.elements };
-          } catch (e) {
-            return { name: n, description: "", elements: [], error: (e as Error).message };
-          }
-        }),
-      ),
+    "/api/launcher/designs": () => {
+      try {
+        return Response.json(listLaunchers(runsDir));
+      } catch (e) {
+        return bad((e as Error).message, 500);
+      }
+    },
     "/api/launcher/designs/:name": (req: Request & { params: { name: string } }) => {
       try {
         return Response.json(designGeometry(req.params.name));
@@ -141,7 +159,14 @@ export function launcherRoutes(runsDir: string) {
       }
     },
     "/api/launcher/starts": () => Response.json(Object.entries(loadStarts()).map(([name, s]) => ({ name, alliance: s.alliance, description: s.description ?? "" }))),
-    "/api/launcher/runs": () => Response.json(listRuns(dir)),
+    "/api/launcher/runs": (req: Request) => {
+      const design = new URL(req.url).searchParams.get("design") ?? undefined;
+      try {
+        return Response.json(launcherRuns(runsDir, { design }));
+      } catch (e) {
+        return bad((e as Error).message, 500);
+      }
+    },
     "/api/launcher/runs/:file": (req: Request & { params: { file: string } }) => {
       const f = req.params.file;
       if (!safe(f) || !existsSync(join(dir, f))) return bad("not found", 404);
@@ -149,7 +174,7 @@ export function launcherRoutes(runsDir: string) {
     },
     "/api/launcher/report": {
       POST: async (req: Request) => {
-        let body: { design?: string; element?: string; placement?: Placement; quick?: boolean; seed?: number };
+        let body: { design?: string; element?: string; placement?: Placement; quick?: boolean; seed?: number; force?: boolean };
         try {
           body = await req.json();
         } catch {
@@ -164,30 +189,16 @@ export function launcherRoutes(runsDir: string) {
         } catch (e) {
           return bad((e as Error).message);
         }
-        const id = String(++jobSeq);
-        const job: Job = { done: 0, total: 1 };
-        jobs.set(id, job);
-        report(loaded, {
-          elements: body.element ? [body.element] : undefined,
-          placement: body.placement,
-          noSensitivity: !!body.quick,
-          seed: body.seed ?? 1,
-          onProgress: (d, t) => ((job.done = d), (job.total = t)),
-        })
-          .then((r) => {
-            mkdirSync(dir, { recursive: true });
-            const file = `${r.design}-report-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`;
-            writeFileSync(join(dir, file), JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
-            job.file = file;
-            job.done = job.total;
-          })
-          .catch((e) => (job.error = (e as Error).message));
-        return Response.json({ job: id });
+        if (body.element && !loaded.design.elements.includes(body.element as "pollen")) return bad(`${loaded.design.name} does not fire ${body.element}`);
+        const elements = body.element ? [body.element as "pollen" | "nectar"] : undefined;
+        const seed = body.seed ?? 1;
+        const key = reportKey(loaded, { elements, placement: body.placement, quick: !!body.quick, seed });
+        return start(loaded, "report", key, body.force, 1, (onProgress) => report(loaded, { elements, placement: body.placement!, noSensitivity: !!body.quick, seed, onProgress }));
       },
     },
     "/api/launcher/sweep": {
       POST: async (req: Request) => {
-        let body: { design?: string; element?: string; placement?: Placement; speeds?: number[]; n?: number; burst?: number; firing?: string; seed?: number };
+        let body: { design?: string; element?: string; placement?: Placement; speeds?: number[]; n?: number; burst?: number; firing?: string; seed?: number; force?: boolean };
         try {
           body = await req.json();
         } catch {
@@ -206,24 +217,18 @@ export function launcherRoutes(runsDir: string) {
         } catch (e) {
           return bad((e as Error).message);
         }
-        const id = String(++jobSeq);
-        const job: Job = { done: 0, total: speeds.length * n };
-        jobs.set(id, job);
-        sweepParallel(loaded, { element: body.element, placement: body.placement, speeds, n, burst: body.burst ? Math.max(1, Math.round(body.burst)) : undefined, firing: body.firing === "steady" || body.firing === "gate" ? body.firing : undefined, seed: body.seed ?? 1, onProgress: (d) => (job.done = d) })
-          .then((r) => {
-            mkdirSync(dir, { recursive: true });
-            const file = `${r.design}-${r.element}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`;
-            writeFileSync(join(dir, file), JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
-            job.file = file;
-            job.done = job.total;
-          })
-          .catch((e) => (job.error = (e as Error).message));
-        return Response.json({ job: id });
+        const element = body.element;
+        const placement = body.placement;
+        const burst = body.burst ? Math.max(1, Math.round(body.burst)) : undefined;
+        const firing = body.firing === "steady" || body.firing === "gate" ? body.firing : undefined;
+        const seed = body.seed ?? 1;
+        const key = sweepKey({ element, placement, speeds, n, burst, firing, seed });
+        return start(loaded, "sweep", key, body.force, speeds.length * n, (onProgress) => sweepParallel(loaded, { element, placement, speeds, n, burst, firing, seed, onProgress: (d) => onProgress(d) }));
       },
     },
     "/api/launcher/angles": {
       POST: async (req: Request) => {
-        let body: { design?: string; element?: string; alliance?: string; distanceIn?: number; bearings?: number[]; turnWith?: string[]; speeds?: number[]; n?: number; seed?: number };
+        let body: { design?: string; element?: string; alliance?: string; distanceIn?: number; bearings?: number[]; turnWith?: string[]; speeds?: number[]; n?: number; seed?: number; force?: boolean };
         try {
           body = await req.json();
         } catch {
@@ -247,21 +252,17 @@ export function launcherRoutes(runsDir: string) {
           return bad((e as Error).message);
         }
         if (turnWith.includes("turret") && !loaded.design.turret) return bad(`${loaded.design.name} has no turret`);
-        const id = String(++jobSeq);
-        const job: Job = { done: 0, total: speeds.length * n * bearings.length * turnWith.length };
-        jobs.set(id, job);
-        angles(loaded, { element: body.element, alliance: body.alliance === "blue" ? "blue" : "red", distanceIn: body.distanceIn!, bearings, turnWith: turnWith as ("robot" | "turret")[], speeds, n, seed: body.seed ?? 1, onProgress: (d) => (job.done = d) })
-          .then((r) => {
-            mkdirSync(dir, { recursive: true });
-            const file = `${r.design}-angles-${r.element}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`;
-            writeFileSync(join(dir, file), JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
-            job.file = file;
-            job.done = job.total;
-          })
-          .catch((e) => (job.error = (e as Error).message));
-        return Response.json({ job: id });
+        const element = body.element;
+        const alliance = body.alliance === "blue" ? "blue" : "red";
+        const distanceIn = body.distanceIn!;
+        const seed = body.seed ?? 1;
+        const key = anglesKey({ element, alliance, distanceIn, bearings, turnWith, speeds, n, seed });
+        return start(loaded, "angles", key, body.force, speeds.length * n * bearings.length * turnWith.length, (onProgress) =>
+          angles(loaded, { element, alliance, distanceIn, bearings, turnWith: turnWith as ("robot" | "turret")[], speeds, n, seed, onProgress: (d) => onProgress(d) }),
+        );
       },
     },
+    "/api/launcher/jobs": () => Response.json([...jobs.values()].reverse()),
     "/api/launcher/jobs/:id": (req: Request & { params: { id: string } }) => {
       const j = jobs.get(req.params.id);
       return j ? Response.json(j) : bad("no such job", 404);

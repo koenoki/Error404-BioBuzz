@@ -7,7 +7,8 @@
  *   GET /autos                 FTC match: each auto's code versions and their scores (API: viewer/sims/autos-api.ts)
  *   GET /match                 FTC match replay viewer (?replay=<name> opens one)
  *   GET /dashboard             optimization dashboard
- *   GET /launcher              launcher design simulator (API: viewer/sims/launcher-api.ts)
+ *   GET /launcher              launchers: every launcher design and how it performs (API: viewer/sims/launcher-api.ts)
+ *   GET /launcher/design       one launcher (?design=<name>&run=<file>): its report, sweeps, angle studies, parts
  *   GET /api/match/options     bots, autonomous OpModes and starts to run (API: viewer/sims/match-api.ts)
  *   POST /api/match/run        run one OpMode on one bot; the page then shows its replay
  *   GET /api/replays           [{ name, size, mtime, meta, result }] newest first
@@ -24,6 +25,7 @@ import home from "./home.html";
 import index from "./index.html";
 import autos from "./autos.html";
 import dashboard from "./dashboard.html";
+import launchers from "./launchers.html";
 import launcher from "./launcher.html";
 import { SIMULATIONS } from "./sims/registry.ts";
 import { launcherRoutes } from "./sims/launcher-api.ts";
@@ -125,7 +127,8 @@ export function startViewer(opts: ViewerOptions) {
       "/match": index,
       "/autos": autos,
       "/dashboard": dashboard,
-      "/launcher": launcher,
+      "/launcher": launchers,
+      "/launcher/design": launcher,
       "/api/sims": () => Response.json(SIMULATIONS),
       ...launcherRoutes(opts.runsDir),
       ...matchRoutes(opts.runsDir),

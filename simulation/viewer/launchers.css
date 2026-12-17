@@ -1,0 +1,16 @@
+/* Launchers list: builds on dashboard.css and autos.css (badges, intro, nav group). */
+.launchers tbody tr.click { cursor: pointer; }
+.launchers tbody tr.first td { border-top: 1px solid var(--border); }
+.launchers tbody tr.group-hover { background: var(--surface-1); }
+.launchers td { vertical-align: top; }
+.launchers td.name a { color: var(--text-primary); font-weight: 600; text-decoration: none; }
+.launchers td.name .desc { color: var(--text-secondary); white-space: normal; max-width: 360px; margin-top: 2px; }
+.launchers td.rate { min-width: 170px; }
+.launchers td.rec { font-weight: 600; }
+.launchers td.stale, .launchers tr.stale td.m { color: var(--text-secondary); }
+.launchers td.report { white-space: normal; min-width: 180px; }
+.launchers td.actions { text-align: right; }
+.launchers .error { color: var(--critical); white-space: normal; }
+.meter { display: inline-block; width: 70px; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; vertical-align: 1px; margin-right: 8px; position: relative; }
+.meter i { position: absolute; inset: 0 auto 0 0; background: var(--series-1); border-radius: 4px; }
+.meter b { position: absolute; top: 0; bottom: 0; background: var(--text-primary); opacity: 0.18; }

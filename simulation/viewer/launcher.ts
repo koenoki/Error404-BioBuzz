@@ -1,5 +1,7 @@
 /**
- * Launcher design page: set up and run a sweep (or open a saved one), then the hit rate against
+ * Launcher page (/launcher/design?design=<name>&run=<file>), opened from the launchers list
+ * (/launcher, viewer/launchers.ts): set up and run a study of this launcher (or open one of its
+ * saved runs), then the hit rate against
  * flywheel speed, where the misses go, example shots inside the launcher and in flight, and the
  * per-speed numbers. An angle study (around the HIVE, aiming by turning the robot or the turret)
  * shows the best rate and the spin at the CELL against bearing. A reliability report recommends the
@@ -9,6 +11,7 @@ import type { SpeedResult, SweepResult } from "../src/launcher/sweep.ts";
 import type { AngleRow, AnglesResult } from "../src/launcher/angles.ts";
 import type { ElementReport, LauncherReport } from "../src/launcher/report.ts";
 import type { Outcome } from "../src/launcher/shot.ts";
+import type { LauncherEntry, LauncherRunEntry, RunSummary } from "../src/batch/launcher-runs.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -48,7 +51,8 @@ const GROUPS: { key: string; label: string; color: string; of: Outcome[] }[] = [
 const MISSES: Outcome[] = ["bounced-out", "rim-out", "low", "high", "short", "wide", "hive", "jam", "dropped"];
 const groupOf = (o: Outcome) => GROUPS.find((g) => g.of.includes(o))!;
 
-let designs: { name: string; description: string; elements: string[]; error?: string }[] = [];
+let designs: LauncherEntry[] = [];
+let runs: LauncherRunEntry[] = [];
 let info: DesignInfo | null = null;
 let result: SweepResult | null = null;
 let anglesResult: AnglesResult | null = null;
@@ -137,6 +141,8 @@ async function runSweep(ev: Event): Promise<void> {
       : study === "report"
         ? { design, element: $<HTMLInputElement>("r-all").checked ? undefined : element, placement, quick: $<HTMLInputElement>("r-quick").checked, seed: num("seed") }
         : { design, element, placement, speeds, n: num("n"), burst, firing, seed: num("seed") };
+  (body as { force?: boolean }).force = $<HTMLInputElement>("force").checked;
+  $("reused").hidden = true;
   const url = { angles: "/api/launcher/angles", report: "/api/launcher/report", sweep: "/api/launcher/sweep" }[study];
   const btn = $<HTMLButtonElement>("run");
   btn.disabled = true;
@@ -146,15 +152,21 @@ async function runSweep(ev: Event): Promise<void> {
     const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error);
+    if (j.reused) {
+      $("reused").textContent = "Saved run shown: the same options on the same design and simulator were run before (tick \"run again\" to run it anyway).";
+      $("reused").hidden = false;
+      await loadRuns(j.file);
+      return;
+    }
     const t0 = performance.now();
     for (;;) {
       await new Promise((res) => setTimeout(res, 400));
-      const s = await getJson<{ done: number; total: number; file?: string; error?: string }>(`/api/launcher/jobs/${j.job}`);
+      const s = await getJson<{ state: string; done: number; total: number; file?: string; error?: string }>(`/api/launcher/jobs/${j.job}`);
       if (s.error) throw new Error(s.error);
       const frac = s.total ? s.done / s.total : 0;
       (bar.firstElementChild as HTMLElement).style.width = `${frac * 100}%`;
       const el = (performance.now() - t0) / 1000;
-      bar.querySelector("span")!.textContent = `${s.done} / ${s.total} shots${frac > 0.05 && frac < 1 ? ` · ~${Math.round((el / frac) * (1 - frac))} s left` : ""}`;
+      bar.querySelector("span")!.textContent = s.state === "queued" ? "queued behind another study" : `${s.done} / ${s.total} shots${frac > 0.05 && frac < 1 ? ` · ~${Math.round((el / frac) * (1 - frac))} s left` : ""}`;
       if (s.file) {
         await loadRuns(s.file);
         break;
@@ -188,37 +200,64 @@ function studyChanged(): void {
   $<HTMLInputElement>("burst").disabled = angles;
 }
 
+const STALE: Record<string, string> = {
+  "design changed": "the design (its file, CAD or robot config) changed since",
+  "simulator changed": "the launcher simulator changed since",
+  "version unknown": "saved before versions were recorded, and the design or simulator changed since",
+};
+
+function runLabel(r: LauncherRunEntry): string {
+  const p = r.placement as { start?: string; distanceIn?: number };
+  const where = p?.start ?? `${p?.distanceIn} in`;
+  const s = r.summary as RunSummary;
+  const time = new Date(r.created).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const old = r.status === "current" ? "" : " · out of date";
+  if (r.kind === "report") {
+    const rec = (s.elements ?? []).map((e) => `${e.element} ${e.recommended ? `${e.recommended.tps} (${Math.round(e.recommended.rate * 100)} %)` : "none"}`).join(", ");
+    return `report · ${where} · ${rec} · ${time}${old}`;
+  }
+  const best = s.best ? `best ${s.best.tps} (${Math.round(s.best.rate * 100)} %)` : "no hits";
+  const what = r.kind === "angles" ? `angles · ${s.bearings} bearings × ${s.speeds}×${s.n}` : `sweep · ${s.speeds}×${s.n}`;
+  return `${what} · ${r.elements.join("+")} · ${where} · ${best} · ${time}${old}`;
+}
+
+/** This launcher's saved runs; opens `open`, else the ?run= one, else its latest report (a current one first), else its latest run. */
 async function loadRuns(open?: string): Promise<void> {
-  const runs = await getJson<{ file: string; kind?: string; design: string; element: string; n: number; speeds: number; bearings?: number; summary?: string; best: { tps: number; rate: number } | null; placement: { start?: string; distanceIn?: number } }[]>("/api/launcher/runs");
+  const design = $<HTMLSelectElement>("design").value;
+  runs = await getJson<LauncherRunEntry[]>(`/api/launcher/runs?design=${encodeURIComponent(design)}`);
   const sel = $<HTMLSelectElement>("runs");
-  sel.innerHTML =
-    `<option value="">–</option>` +
-    runs
-      .map((r) => {
-        const where = r.placement?.start ?? `${r.placement?.distanceIn} in`;
-        const best = r.best ? `best ${r.best.tps} (${Math.round(r.best.rate * 100)} %)` : "no hits";
-        if (r.kind === "report") return `<option value="${esc(r.file)}">${esc(r.design)} · report · ${esc(String(where))} · recommended ${esc(r.summary ?? "")} · ${esc(r.file.slice(-24, -5))}</option>`;
-        const what = r.kind === "angles" ? `angles · ${r.bearings} bearings × ${r.speeds}×${r.n}` : `${r.speeds}×${r.n}`;
-        return `<option value="${esc(r.file)}">${esc(r.design)} · ${r.element} · ${esc(String(where))} · ${what} · ${best} · ${esc(r.file.slice(-24, -5))}</option>`;
-      })
-      .join("");
-  const want = open ?? new URLSearchParams(location.search).get("run") ?? runs[0]?.file;
+  sel.innerHTML = runs.length ? runs.map((r) => `<option value="${esc(r.file)}">${esc(runLabel(r))}</option>`).join("") : `<option value="">none yet</option>`;
+  const asked = open ?? new URLSearchParams(location.search).get("run");
+  const reports = runs.filter((r) => r.kind === "report");
+  const want = (asked && runs.some((r) => r.file === asked) ? asked : null) ?? (reports.find((r) => r.status === "current") ?? reports[0] ?? runs[0])?.file;
   if (want) {
     sel.value = want;
     await openRun(want);
+  } else {
+    result = null;
+    anglesResult = null;
+    reportResult = null;
+    runStatus(null);
+    render();
   }
+}
+
+function runStatus(r: LauncherRunEntry | null): void {
+  $("run-status").innerHTML = !r
+    ? ""
+    : r.status === "current"
+      ? `<span class="badge current" title="The design and the simulator are unchanged since this run: running the same options again gives the same result">current</span>`
+      : `<span class="badge warn" title="Out of date: ${esc(STALE[r.status] ?? r.status)}. Run it again for a current result.">out of date</span>`;
 }
 
 async function openRun(file: string): Promise<void> {
   if (!file) return;
   const got = await getJson<SweepResult | AnglesResult | LauncherReport>(`/api/launcher/runs/${encodeURIComponent(file)}`);
   const q = new URLSearchParams(location.search);
+  q.set("design", $<HTMLSelectElement>("design").value);
   q.set("run", file);
   history.replaceState(null, "", `?${q}`);
-  if (got.design !== info?.name && designs.some((d) => d.name === got.design)) {
-    $<HTMLSelectElement>("design").value = got.design;
-    await loadDesign(got.design);
-  }
+  runStatus(runs.find((r) => r.file === file) ?? null);
   if ("kind" in got && got.kind === "report") {
     reportResult = got;
     anglesResult = null;
@@ -755,14 +794,24 @@ async function main(): Promise<void> {
   const starts = await getJson<{ name: string; description: string }[]>("/api/launcher/starts");
   $<HTMLSelectElement>("start").innerHTML = starts.map((s) => `<option value="${esc(s.name)}" title="${esc(s.description)}">${esc(s.name)}</option>`).join("");
   $<HTMLSelectElement>("start").value = "red-hive";
-  $("design").addEventListener("change", () => loadDesign($<HTMLSelectElement>("design").value));
+  const asked = new URLSearchParams(location.search).get("design");
+  const name = designs.some((d) => d.name === asked) ? asked! : designs[0]?.name;
+  if (!name) {
+    showError("No launcher designs in configs/launchers.");
+    return;
+  }
+  $<HTMLSelectElement>("design").value = name;
+  $("crumb-design").textContent = name;
+  document.title = `BIOBUZZ sim: ${name}`;
+  // another launcher is another page (its own saved runs)
+  $("design").addEventListener("change", () => (location.href = `/launcher/design?design=${encodeURIComponent($<HTMLSelectElement>("design").value)}`));
   for (const id of ["from", "to"]) $(id).addEventListener("input", speedHint);
   $("setup").addEventListener("submit", runSweep);
   for (const el of document.querySelectorAll('input[name="study"]')) el.addEventListener("change", studyChanged);
   $("runs").addEventListener("change", () => openRun($<HTMLSelectElement>("runs").value));
   window.addEventListener("resize", render);
   studyChanged();
-  if (designs[0]) await loadDesign(designs[0].name);
+  await loadDesign(name);
   await loadRuns();
 }
 
