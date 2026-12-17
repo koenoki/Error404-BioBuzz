@@ -60,7 +60,7 @@ control:
 # Ball size and stiffness: configs/hive.yaml `balls` (shared by every design and the match simulator).
 
 variation:
-  ballDiameterPct: 0.7               # (estimate) +-0.5 mm ball to ball: with a 0.6 mm squeeze, this matters
+  ballDiameterPct: 0                  # every ball exactly nominal size (was 0.7 % estimate, ~+-0.5 mm)
   feedPositionMm: 1.5
   squishPct: 10
   frictionPct: 8
