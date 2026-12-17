@@ -49,3 +49,10 @@ variation:
   frictionPct: 8
   robotPositionIn: 0.5
   robotHeadingDeg: 0.75
+
+# The generated examples squeeze the ball 11 mm, sized for a soft foam ball: they keep that ball
+# (the simulator's original estimate). The real BIOBUZZ balls are stiff hollow plastic
+# (configs/hive.yaml `balls`): see pollen-v1, pollen-roller-v1 and pollen-nectar-v1.
+balls:
+  pollen: { diaIn: 2.8, squish: { forceN: 20, atMm: 10, exponent: 1.5 } }
+  nectar: { diaIn: 3.6, squish: { forceN: 25, atMm: 10, exponent: 1.5 } }

@@ -13,7 +13,7 @@ import { to3mf } from "../src/cad/threemf.ts";
 import { cylinder } from "../src/launcher/parametric.ts";
 import { loadDesign, globMatch } from "../src/launcher/design.ts";
 import { buildModel } from "../src/launcher/model.ts";
-import { cloneDrive, makeBattery, makeDrive, NO_VARIATION, resolvePlacement, simulateShot, spinUp } from "../src/launcher/shot.ts";
+import { cloneDrive, makeBattery, makeDrives, NO_VARIATION, resolvePlacement, simulateShot, spinUp } from "../src/launcher/shot.ts";
 import { parseSpeeds, sweep, wilson } from "../src/launcher/sweep.ts";
 import { sweepParallel } from "../src/launcher/parallel.ts";
 import { compare, fit, type ObservationFile } from "../src/launcher/calibrate.ts";
@@ -140,7 +140,7 @@ describe("one shot", () => {
   const shot = (design: string, tps: number, solver?: object) => {
     const mdl = buildModel(design);
     const battery = makeBattery(mdl);
-    const drives = mdl.wheels.map((w) => makeDrive(w, tps));
+    const drives = makeDrives(mdl, tps);
     spinUp(drives, battery);
     const pose = resolvePlacement(mdl, { start: "red-hive" });
     return { mdl, r: simulateShot(mdl, { element: "pollen", pose, drives: drives.map(cloneDrive), battery, variation: NO_VARIATION, solver, recoverS: 1.5 }) };

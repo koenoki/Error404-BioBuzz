@@ -16,7 +16,7 @@ import type { V3 } from "../field/geometry.ts";
 import { globMatch, loadDesign, turretLimits, type Axis, type LauncherDesign, type LoadedDesign, type PartRule } from "./design.ts";
 import { servoSpec, type ServoSpec } from "../physics/servo.ts";
 import type { BallKind } from "../physics/ball.ts";
-import { generate } from "./parametric.ts";
+import { cylinder, generate } from "./parametric.ts";
 
 const IN = 0.0254;
 
@@ -49,12 +49,21 @@ export interface ModelWheel {
   center: V3;
   /** Inertia about the axis at the wheel (kg m^2), CAD + extraInertia (motor rotor not included). */
   inertia: number;
-  motor: MotorSpec;
-  /** Wheel speed / motor speed. */
+  /** Its motor, or null for a group geared to another (`link`). */
+  motor: MotorSpec | null;
+  /** Wheel speed / motor speed (1 for a linked group). */
   ratio: number;
   /** +1/-1: wheel omega about `axis` = sign x ratio x motor omega (positive motor = launching). */
   sign: 1 | -1;
   pidf?: { p: number; i: number; d: number; f: number };
+  /** Geared to another group: omega about this axis = k x that group's omega about its axis. */
+  link: { to: string; k: number } | null;
+}
+
+/** The motor of a motor-driven group (throws for a linked one). */
+export function motorOf(w: ModelWheel): MotorSpec {
+  if (!w.motor) throw new Error(`wheel group "${w.name}" has no motor (it is linked to "${w.link?.to}")`);
+  return w.motor;
 }
 
 /** A servo that moves parts (robot frame, turret at centre). */
@@ -132,6 +141,10 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
   } else {
     const files = d.cad.files ?? [d.cad.file!];
     cadParts = files.flatMap((f) => loadCad(join(loaded.dir, f), d.cad.units ?? "mm"));
+  }
+  for (const x of d.cad.extraParts ?? []) {
+    if (cadParts.some((p) => p.name === x.name)) throw new Error(`${d.name}: cad.extraParts "${x.name}": the CAD already has a part with that name`);
+    cadParts.push(extraCylinder(x.name, x.cylinder));
   }
 
   // ---- CAD -> launcher -> robot
@@ -226,9 +239,10 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
   const feedPos = feeds[d.elements[0]!]!.pos;
   const feedVel = feeds[d.elements[0]!]!.vel;
 
-  // ---- wheels
+  // ---- wheels: motor-driven groups first, then the groups geared to them
   const wheels: ModelWheel[] = [];
-  for (const [name, g] of Object.entries(d.wheels)) {
+  const groups = Object.entries(d.wheels).sort(([, a], [, b]) => Number(!!a.linkedTo) - Number(!!b.linkedTo));
+  for (const [name, g] of groups) {
     const members = parts.filter((p) => p.wheel === name);
     if (!members.length) {
       warnings.push(`wheel "${name}": no CAD part is assigned to it`);
@@ -238,7 +252,8 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
     const fits = contactParts.map((p) => ({ ...fitWheel(p.mesh, axisHints.get(p.name)), part: p.name, material: p.material }));
     const ref = fits[0] ?? fitWheel(members[0]!.mesh, axisHints.get(members[0]!.name));
     for (const f of fits) if (f.roundness > 0.05) warnings.push(`${f.part}: not round about its fitted axis (roundness ${f.roundness.toFixed(2)}); give axis in its part rule`);
-    // one axis for the group: the reference cylinder's (others are made parallel and on it)
+    // one axis direction for the group (the reference cylinder's); wheels on parallel shafts that
+    // turn together (geared 1:1) keep their own centres
     const axis = norm(ref.axis);
     const center: V3 = { x: ref.center[0], y: ref.center[1], z: ref.center[2] };
     for (const f of fits) {
@@ -251,10 +266,36 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
       const mp = massProperties(p.mesh);
       if (p.massFrom === "open mesh") continue;
       const density = mp.volume > 0 ? p.mass / mp.volume : 0;
-      inertia += density * inertiaAbout(mp, [center.x, center.y, center.z], axis);
+      const own = fits.find((f) => f.part === p.name)?.center ?? ref.center;
+      inertia += density * inertiaAbout(mp, own, axis);
     }
     if (inertia <= 0) warnings.push(`wheel "${name}": zero inertia (give massG or extraInertia)`);
-    const motor = motorSpec(g.motor);
+    if (g.linkedTo) {
+      const to = wheels.find((w) => w.name === g.linkedTo);
+      if (!to) {
+        warnings.push(`wheel "${name}": linked to "${g.linkedTo}", which has no parts`);
+        continue;
+      }
+      // auto: where the two face each other across the ball, both surfaces move the same way
+      const mine = fits[0] ?? { center: ref.center, radius: ref.radius };
+      const theirs = to.cylinders[0]!;
+      const toward = (a: [number, number, number], b: [number, number, number], ax: [number, number, number]): V3 => {
+        const q = { x: b[0] - a[0], y: b[1] - a[1], z: b[2] - a[2] };
+        const s = q.x * ax[0] + q.y * ax[1] + q.z * ax[2];
+        const r = { x: q.x - s * ax[0], y: q.y - s * ax[1], z: q.z - s * ax[2] };
+        const l = Math.hypot(r.x, r.y, r.z) || 1;
+        return { x: r.x / l, y: r.y / l, z: r.z / l };
+      };
+      const sv = (ax: V3, rad: V3): V3 => ({ x: ax.y * rad.z - ax.z * rad.y, y: ax.z * rad.x - ax.x * rad.z, z: ax.x * rad.y - ax.y * rad.x });
+      const axV = { x: axis[0], y: axis[1], z: axis[2] };
+      const mySurf = sv(axV, toward(mine.center, theirs.center, axis)); // + omega, at my point facing them
+      const theirSurf = sv(to.axis, toward(theirs.center, mine.center, [to.axis.x, to.axis.y, to.axis.z])); // + their omega, facing me
+      let k = (g.ratio ?? 1) * (mySurf.x * theirSurf.x + mySurf.y * theirSurf.y + mySurf.z * theirSurf.z >= 0 ? 1 : -1);
+      if (g.direction === "reverse") k = -k;
+      wheels.push({ name, cylinders: fits, axis: axV, center, inertia, motor: null, ratio: 1, sign: 1, pidf: undefined, link: { to: g.linkedTo, k } });
+      continue;
+    }
+    const motor = motorSpec(g.motor!);
     // direction: positive motor speed pulls the fed ball in (surface velocity along the feed velocity)
     const ref0 = fits[0] ?? { center: ref.center, radius: ref.radius };
     const q = { x: feedPos.x - ref0.center[0], y: feedPos.y - ref0.center[1], z: feedPos.z - ref0.center[2] };
@@ -264,7 +305,7 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
     const sv = { x: axis[1] * rad.z - axis[2] * rad.y, y: axis[2] * rad.x - axis[0] * rad.z, z: axis[0] * rad.y - axis[1] * rad.x };
     let sign: 1 | -1 = sv.x * feedVel.x + sv.y * feedVel.y + sv.z * feedVel.z >= 0 ? 1 : -1;
     if (g.direction === "reverse") sign = sign === 1 ? -1 : 1;
-    wheels.push({ name, cylinders: fits, axis: { x: axis[0], y: axis[1], z: axis[2] }, center, inertia, motor, ratio: g.ratio ?? 1, sign, pidf: g.pidf });
+    wheels.push({ name, cylinders: fits, axis: { x: axis[0], y: axis[1], z: axis[2] }, center, inertia, motor, ratio: g.ratio ?? 1, sign, pidf: g.pidf, link: null });
   }
 
   // ---- servos (launcher frame -> robot frame)
@@ -308,6 +349,35 @@ export function buildModel(spec: string | LoadedDesign): LauncherModel {
   return { loaded, design: d, parts, staticMesh, staticMaterials, wheels, feed: { pos: feedPos, vel: feedVel }, feeds, servos, turret, toRobot, warnings, unmatched };
 }
 
+/** A closed cylinder (metres, CAD axes) for a part the CAD leaves out. */
+function extraCylinder(name: string, c: { centerMm: [number, number, number]; axis: [number, number, number]; diaMm: number; widthMm: number }): PartMesh {
+  const m = cylinder(name, c.diaMm / 2000, c.widthMm / 1000, 72); // along y, centred on the origin
+  const a = norm(c.axis);
+  // rotate y onto a (Rodrigues about y x a), then move to the centre
+  const y: [number, number, number] = [0, 1, 0];
+  const v = [y[1] * a[2] - y[2] * a[1], y[2] * a[0] - y[0] * a[2], y[0] * a[1] - y[1] * a[0]];
+  const cs = a[1];
+  const R =
+    1 + cs < 1e-9
+      ? [
+          [1, 0, 0],
+          [0, -1, 0],
+          [0, 0, -1],
+        ]
+      : (() => {
+          const k = 1 / (1 + cs);
+          const vx = [
+            [0, -v[2]!, v[1]!],
+            [v[2]!, 0, -v[0]!],
+            [-v[1]!, v[0]!, 0],
+          ];
+          return [0, 1, 2].map((i) => [0, 1, 2].map((j) => (i === j ? 1 : 0) + vx[i]![j]! + k * [0, 1, 2].reduce((s, l) => s + vx[i]![l]! * vx[l]![j]!, 0)));
+        })();
+  const t = c.centerMm.map((x) => x / 1000);
+  const M: Mat4 = [R[0]![0]!, R[1]![0]!, R[2]![0]!, 0, R[0]![1]!, R[1]![1]!, R[2]![1]!, 0, R[0]![2]!, R[1]![2]!, R[2]![2]!, 0, t[0]!, t[1]!, t[2]!, 1];
+  return { name, positions: transformPositions(m.positions, M), indices: m.indices };
+}
+
 function norm(a: [number, number, number]): [number, number, number] {
   const l = Math.hypot(a[0], a[1], a[2]);
   return [a[0] / l, a[1] / l, a[2] / l];
@@ -323,7 +393,7 @@ function switchTimeText(mdl: LauncherModel, sv: ModelServo): string {
 
 /** Wheel surface speed (m/s) of a group at a motor speed in ticks/s. */
 export function surfaceSpeed(w: ModelWheel, tps: number): number {
-  const motorRad = (tps / w.motor.ticksPerRev) * 2 * Math.PI;
+  const motorRad = (tps / motorOf(w).ticksPerRev) * 2 * Math.PI;
   const r = Math.max(...w.cylinders.map((c) => c.radius), 0);
   return Math.abs(motorRad * w.ratio) * r;
 }
@@ -340,7 +410,14 @@ export function describeModel(mdl: LauncherModel): string {
   L.push("  wheels:");
   for (const w of mdl.wheels) {
     for (const c of w.cylinders) L.push(`    ${w.name}/${c.part}: dia ${(c.radius * 2000).toFixed(1)} mm, width ${(c.width * 1000).toFixed(1)} mm, ${c.material.name}`);
-    L.push(`    ${w.name}: inertia ${(w.inertia * 1e6).toFixed(0)} kg mm^2 at the wheel (+ motor rotor ${((w.motor.reflectedInertia / (w.ratio * w.ratio)) * 1e6).toFixed(0)}), ${w.motor.name}, ratio ${w.ratio}, axis (${[w.axis.x, w.axis.y, w.axis.z].map((v) => v.toFixed(2)).join(", ")}), direction ${w.sign > 0 ? "+" : "-"}`);
+    const ax = `axis (${[w.axis.x, w.axis.y, w.axis.z].map((v) => v.toFixed(2)).join(", ")})`;
+    if (w.link) {
+      const to = mdl.wheels.find((x) => x.name === w.link!.to)!;
+      const rs = Math.max(...w.cylinders.map((c) => c.radius), 0) / Math.max(...to.cylinders.map((c) => c.radius), 1e-9);
+      L.push(`    ${w.name}: inertia ${(w.inertia * 1e6).toFixed(0)} kg mm^2, geared to "${w.link.to}" at ${Math.abs(w.link.k)} x its speed (${w.link.k < 0 ? "turning the other way" : "same sense"} about its own axis), surface speed ${(Math.abs(w.link.k) * rs).toFixed(2)} x ${w.link.to}'s, ${ax}`);
+      continue;
+    }
+    L.push(`    ${w.name}: inertia ${(w.inertia * 1e6).toFixed(0)} kg mm^2 at the wheel (+ motor rotor ${((motorOf(w).reflectedInertia / (w.ratio * w.ratio)) * 1e6).toFixed(0)}), ${motorOf(w).name}, ratio ${w.ratio}, ${ax}, direction ${w.sign > 0 ? "+" : "-"}`);
   }
   for (const [e, f] of Object.entries(mdl.feeds)) L.push(`  feed (${e}): ball at (${[f.pos.x, f.pos.y, f.pos.z].map((v) => (v / IN).toFixed(2)).join(", ")}) in (robot frame), ${Math.hypot(f.vel.x, f.vel.y, f.vel.z).toFixed(2)} m/s`);
   for (const sv of mdl.servos) {

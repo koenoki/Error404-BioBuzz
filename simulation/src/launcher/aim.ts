@@ -14,7 +14,7 @@ import { upCellOf } from "../field/hiveMesh.ts";
 import { m } from "../field/spec.ts";
 import type { BallKind } from "../physics/ball.ts";
 import type { LauncherModel } from "./model.ts";
-import { cloneDrive, makeBattery, makeDrive, NO_VARIATION, resolvePlacement, simulateShot, spinUp, type Placement, type Pose } from "./shot.ts";
+import { cloneDrive, makeBattery, makeDrives, NO_VARIATION, resolvePlacement, simulateShot, spinUp, type Placement, type Pose } from "./shot.ts";
 
 const DEG = Math.PI / 180;
 
@@ -35,7 +35,7 @@ export function exitLine(mdl: LauncherModel, element: BallKind, tps: number, tur
   const hit = cache.get(key);
   if (hit) return hit;
   const battery = makeBattery(mdl);
-  const drives = mdl.wheels.map((w) => makeDrive(w, tps));
+  const drives = makeDrives(mdl, tps);
   spinUp(drives, battery);
   const r = simulateShot(mdl, { element, pose: { x: 0, y: 0, h: 0, alliance: "red", turretDeg }, drives: drives.map(cloneDrive), battery, variation: NO_VARIATION, noHive: true });
   if (!r.exit) throw new Error(`${mdl.design.name}: a ${element} at ${tps} ticks/s does not leave the launcher (${r.outcome}), so it cannot be aimed`);

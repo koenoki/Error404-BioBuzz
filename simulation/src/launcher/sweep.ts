@@ -11,8 +11,10 @@ import type { BallKind } from "../physics/ball.ts";
 import { cellFrame, restTilt } from "../field/hive.ts";
 import { cellMesh, openingProfileM, upCellOf } from "../field/hiveMesh.ts";
 import { resolvePose } from "./aim.ts";
-import { OUTCOMES, robotFor, type Pose, cloneDrive, makeBattery, makeDrive, sampleShotVariation, simulateShot, spinUp, stepDrive, type Outcome, type Placement, type ShotResult } from "./shot.ts";
-import { surfaceSpeed, type LauncherModel } from "./model.ts";
+import { OUTCOMES, robotFor, type Pose, cloneDrive, makeBattery, makeDrives, sampleShotVariation, simulateShot, spinUp, stepDrive, tpsOf, type Outcome, type Placement, type ShotResult, type WheelDrive } from "./shot.ts";
+import { controlOf } from "./design.ts";
+import type { Battery } from "../physics/motor.ts";
+import { motorOf, surfaceSpeed, type LauncherModel } from "./model.ts";
 
 export interface SweepOptions {
   element: BallKind;
@@ -22,8 +24,14 @@ export interface SweepOptions {
   /** Shots per speed. */
   n: number;
   seed?: number;
-  /** Balls per burst (1 = single shots from a steady flywheel). */
+  /** Balls per burst (1 = single shots). Default 1, or the design's control.burst when firing by the gate. */
   burst?: number;
+  /**
+   * steady: every burst starts from a flywheel settled at speed. gate: as the team's code fires
+   * (design `control`): from rest, the gate opens once the flywheel reaches a fraction of the
+   * target, and the balls follow at the feed interval. Default: gate if the design has `control`.
+   */
+  firing?: "steady" | "gate";
   /** Recorded example paths per speed (for the viewer). */
   examples?: number;
   /** Balls already resting in the target CELL (of the element shot, or a given kind). */
@@ -76,6 +84,14 @@ export interface SpeedResult {
   timeInLauncherMs: Stat;
   /** Shot-number-in-burst hit rates (bursts only). */
   byBallInBurst?: number[];
+  /** Flywheel speed (ticks/s) as each ball in a burst arrived, mean (bursts only). */
+  byBallInBurstTps?: number[];
+  /** Exit speed (m/s) of each ball in a burst, mean (bursts only). */
+  byBallInBurstExit?: number[];
+  /** Gate firing: seconds from commanding the flywheel to the gate opening, mean. */
+  gateOpenS?: number;
+  /** Bounced back out of the CELL: share of the shots that went in. */
+  bounceOutShare: number;
   examples: { outcome: Outcome; path: number[]; wheelTrace: number[] }[];
 }
 
@@ -87,6 +103,7 @@ export interface SweepResult {
   n: number;
   seed: number;
   burst: number;
+  firing: "steady" | "gate";
   speeds: SpeedResult[];
   /** Best speed and the range within 5 points of its rate. */
   best: { tps: number; rate: number; band: [number, number] } | null;
@@ -120,47 +137,79 @@ function stat(xs: number[]): Stat {
   return { mean, sd };
 }
 
+/** How a sweep fires: steady or by the gate, and the burst size. */
+export function firingOf(mdl: LauncherModel, o: Pick<SweepOptions, "firing" | "burst">): { firing: "steady" | "gate"; burst: number } {
+  const firing = o.firing ?? (mdl.design.control ? "gate" : "steady");
+  return { firing, burst: Math.max(1, Math.round(o.burst ?? (firing === "gate" ? controlOf(mdl.design).burst : 1))) };
+}
+
+/** Advances drives with no ball for `s` seconds. */
+function coast(drives: WheelDrive[], battery: Battery, s: number): void {
+  const dt = 1e-3;
+  for (let t = 0; t < s - 1e-12; t += dt) {
+    let current = 0;
+    for (const d of drives) {
+      stepDrive(d, 0, battery, dt);
+      current += d.motor.batteryCurrent;
+    }
+    battery.update(current, dt);
+  }
+}
+
+/**
+ * As the team's code: the flywheel from rest, commanded to `tps`; the gate opens once the first
+ * drive's measured velocity reaches gateAtFraction of it (or after 5 s). Returns seconds to that.
+ */
+export function spinToGate(drives: WheelDrive[], battery: Battery, tps: number, gateAtFraction: number): number {
+  const dt = 1e-3;
+  const main = drives[0]!;
+  let t = 0;
+  for (; t < 5 && Math.abs(tpsOf(main)) < gateAtFraction * tps; t += dt) coast(drives, battery, dt);
+  return t;
+}
+
 /** Runs n shots at one speed. */
-export function shotsAtSpeed(mdl: LauncherModel, o: SweepOptions, tps: number, seed: number, done: () => void): { shots: ShotResult[]; ballInBurst: number[] } {
+export function shotsAtSpeed(mdl: LauncherModel, o: SweepOptions, tps: number, seed: number, done: () => void): { shots: ShotResult[]; ballInBurst: number[]; gateS: number[] } {
   const pose = resolvePose(mdl, o.placement, o.element, aimTps(o));
   const battery = makeBattery(mdl);
-  const steady = mdl.wheels.map((w) => makeDrive(w, tps));
+  const steady = makeDrives(mdl, tps);
   spinUp(steady, battery);
   const steadyVolts = battery.voltage;
   const rng = new Rng(seed);
-  const burst = Math.max(1, o.burst ?? 1);
+  const { firing, burst } = firingOf(mdl, o);
+  const ctl = controlOf(mdl.design);
   const interval = mdl.design.feed?.intervalS ?? 0.3;
   const shots: ShotResult[] = [];
   const ballInBurst: number[] = [];
+  const gateS: number[] = [];
   const examples = o.examples ?? 3;
   for (let i = 0; i < o.n; ) {
-    const drives = steady.map(cloneDrive);
-    battery.voltage = steadyVolts;
+    let drives: WheelDrive[];
+    let bat = battery;
+    if (firing === "gate") {
+      bat = makeBattery(mdl);
+      drives = makeDrives(mdl, tps);
+      gateS.push(spinToGate(drives, bat, tps, ctl.gateAtFraction));
+      coast(drives, bat, ctl.gateDelayS);
+    } else {
+      drives = steady.map(cloneDrive);
+      battery.voltage = steadyVolts;
+    }
     for (let k = 0; k < burst && i < o.n; k++, i++) {
       const variation = sampleShotVariation(mdl, rng.fork(`shot${i}`), o.element);
-      const r = simulateShot(mdl, { element: o.element, pose, drives, battery, variation, record: i < examples, recoverS: 0, cellBalls: o.cellBalls, servoPositions: o.servoPositions });
+      const r = simulateShot(mdl, { element: o.element, pose, drives, battery: bat, variation, record: i < examples, recoverS: 0, cellBalls: o.cellBalls, servoPositions: o.servoPositions });
       shots.push(r);
       ballInBurst.push(k);
       done();
       // the next ball arrives `interval` after this one did
       const wait = interval - r.timeInLauncherS;
-      if (k + 1 < burst && wait > 0) {
-        const dt = 1e-3;
-        for (let t = 0; t < wait; t += dt) {
-          let current = 0;
-          for (const d of drives) {
-            stepDrive(d, 0, battery, dt);
-            current += d.motor.batteryCurrent;
-          }
-          battery.update(current, dt);
-        }
-      }
+      if (k + 1 < burst && wait > 0) coast(drives, bat, wait);
     }
   }
-  return { shots, ballInBurst };
+  return { shots, ballInBurst, gateS };
 }
 
-export function summarize(mdl: LauncherModel, tps: number, shots: ShotResult[], ballInBurst: number[], burst: number): SpeedResult {
+export function summarize(mdl: LauncherModel, tps: number, shots: ShotResult[], ballInBurst: number[], burst: number, gateS: number[] = []): SpeedResult {
   const w = mdl.wheels[0]!;
   const surface = surfaceSpeed(w, tps);
   const outcomes = Object.fromEntries(OUTCOMES.map((k) => [k, 0])) as Record<Outcome, number>;
@@ -169,16 +218,23 @@ export function summarize(mdl: LauncherModel, tps: number, shots: ShotResult[], 
   const exited = shots.filter((s) => s.exit);
   const es = stat(exited.map((s) => s.exit!.speed));
   let byBallInBurst: number[] | undefined;
+  let byBallInBurstTps: number[] | undefined;
+  let byBallInBurstExit: number[] | undefined;
   if (burst > 1) {
     byBallInBurst = [];
+    byBallInBurstTps = [];
+    byBallInBurstExit = [];
     for (let k = 0; k < burst; k++) {
       const of = shots.filter((_, i) => ballInBurst[i] === k);
       byBallInBurst.push(of.length ? of.filter((s) => s.outcome === "scored").length / of.length : NaN);
+      byBallInBurstTps.push(stat(of.map((s) => s.wheel.atFeedTps)).mean);
+      byBallInBurstExit.push(stat(of.filter((s) => s.exit).map((s) => s.exit!.speed)).mean);
     }
   }
+  const wentIn = outcomes.scored + outcomes["bounced-out"];
   return {
     tps,
-    wheelRpm: ((tps / w.motor.ticksPerRev) * 60 * w.ratio),
+    wheelRpm: ((tps / motorOf(w).ticksPerRev) * 60 * w.ratio),
     surfaceMs: surface,
     n: shots.length,
     hits,
@@ -204,6 +260,10 @@ export function summarize(mdl: LauncherModel, tps: number, shots: ShotResult[], 
     peakSqueezeN: stat(shots.map((s) => s.peakSqueezeN)),
     timeInLauncherMs: stat(shots.map((s) => s.timeInLauncherS * 1000)),
     byBallInBurst,
+    byBallInBurstTps,
+    byBallInBurstExit,
+    ...(gateS.length ? { gateOpenS: stat(gateS).mean } : {}),
+    bounceOutShare: wentIn ? outcomes["bounced-out"] / wentIn : 0,
     examples: shots.filter((s) => s.path).map((s) => ({ outcome: s.outcome, path: s.path!, wheelTrace: s.wheelTrace! })),
   };
 }
@@ -215,8 +275,8 @@ export function sweep(mdl: LauncherModel, o: SweepOptions): SweepResult {
   let done = 0;
   const tick = () => o.onProgress?.(++done, total);
   const speeds = o.speeds.map((tps) => {
-    const { shots, ballInBurst } = shotsAtSpeed(mdl, o, tps, (seed * 7919 + Math.round(tps)) >>> 0, tick); // = speedSeed (parallel.ts)
-    return summarize(mdl, tps, shots, ballInBurst, o.burst ?? 1);
+    const { shots, ballInBurst, gateS } = shotsAtSpeed(mdl, o, tps, (seed * 7919 + Math.round(tps)) >>> 0, tick); // = speedSeed (parallel.ts)
+    return summarize(mdl, tps, shots, ballInBurst, firingOf(mdl, o).burst, gateS);
   });
   return finish(mdl, o, speeds, (performance.now() - t0) / 1000);
 }
@@ -254,7 +314,8 @@ export function finish(mdl: LauncherModel, o: SweepOptions, speeds: SpeedResult[
     pose: { xIn: round(pose.x / 0.0254, 2), yIn: round(pose.y / 0.0254, 2), headingDeg: round((pose.h * 180) / Math.PI, 2), alliance: pose.alliance, turretDeg: round(pose.turretDeg ?? 0, 2) },
     n: o.n,
     seed: o.seed ?? 1,
-    burst: o.burst ?? 1,
+    burst: firingOf(mdl, o).burst,
+    firing: firingOf(mdl, o).firing,
     speeds,
     best,
     profile,

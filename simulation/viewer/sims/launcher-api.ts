@@ -57,8 +57,9 @@ function designGeometry(name: string) {
     parts: mdl.parts.map((p) => ({ name: p.name, material: p.material.name, massG: Math.round(p.mass * 10000) / 10, massFrom: p.massFrom, wheel: p.wheel, contact: p.contact })),
     wheels: mdl.wheels.map((w) => ({
       name: w.name,
-      motor: w.motor.name,
-      ticksPerRev: w.motor.ticksPerRev,
+      motor: w.motor ? w.motor.name : `geared to ${w.link!.to} (x${Math.abs(w.link!.k)})`,
+      ticksPerRev: w.motor?.ticksPerRev ?? null,
+      link: w.link,
       ratio: w.ratio,
       inertiaKgMm2: Math.round(w.inertia * 1e6),
       axis: w.axis,

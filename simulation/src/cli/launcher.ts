@@ -24,8 +24,8 @@ import { parseArgs } from "node:util";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { listDesigns, loadDesign } from "../launcher/design.ts";
-import { buildModel, describeModel, surfaceSpeed } from "../launcher/model.ts";
-import { cloneDrive, makeBattery, makeDrive, sampleShotVariation, simulateShot, spinUp, NO_VARIATION, type Placement } from "../launcher/shot.ts";
+import { buildModel, describeModel, motorOf, surfaceSpeed } from "../launcher/model.ts";
+import { cloneDrive, makeBattery, makeDrives, sampleShotVariation, simulateShot, spinUp, NO_VARIATION, type Placement } from "../launcher/shot.ts";
 import { parseSpeeds, type SweepOptions, type SweepResult } from "../launcher/sweep.ts";
 import { resolvePose } from "../launcher/aim.ts";
 import { angles, type AnglesResult } from "../launcher/angles.ts";
@@ -165,13 +165,13 @@ async function shoot(args: string[]): Promise<void> {
   const placement = placementFrom(values);
   const pose = resolvePose(mdl, placement, element, tps);
   const battery = makeBattery(mdl);
-  const drives = mdl.wheels.map((w) => makeDrive(w, tps));
+  const drives = makeDrives(mdl, tps);
   const spin = spinUp(drives, battery);
   const variation = values["no-variation"] ? NO_VARIATION : sampleShotVariation(mdl, new Rng(Number(values.seed ?? 1)), element);
   const t0 = performance.now();
   const r = simulateShot(mdl, { element, pose, drives: drives.map(cloneDrive), battery, variation, recoverS: 1.5, servoPositions: servoOverrides(values.servo) });
   const w = mdl.wheels[0]!;
-  console.log(`${mdl.design.name}: ${element} at ${tps} ticks/s (wheel ${((tps / w.motor.ticksPerRev) * 60 * w.ratio).toFixed(0)} rpm, surface ${surfaceSpeed(w, tps).toFixed(2)} m/s), from ${placementLabel(placement)}`);
+  console.log(`${mdl.design.name}: ${element} at ${tps} ticks/s (wheel ${((tps / motorOf(w).ticksPerRev) * 60 * w.ratio).toFixed(0)} rpm, surface ${surfaceSpeed(w, tps).toFixed(2)} m/s), from ${placementLabel(placement)}`);
   console.log(`  robot at (${(pose.x / 0.0254).toFixed(1)}, ${(pose.y / 0.0254).toFixed(1)}) in, heading ${((pose.h * 180) / Math.PI).toFixed(1)} deg${mdl.turret ? `, turret ${(pose.turretDeg ?? 0).toFixed(1)} deg (this shot ${r.turretDeg.toFixed(1)})` : ""}`);
   console.log(`  spin-up ${spin.toFixed(2)} s; outcome: ${r.outcome.toUpperCase()}`);
   if (r.exit) {

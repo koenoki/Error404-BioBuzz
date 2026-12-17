@@ -7,7 +7,7 @@
  * Shots are simulated in the robot frame (the robot stands still); the HIVE CELLs are moved into it.
  */
 import { BallWorld, type StaticBody, type Wheel } from "../physics/ballworld.ts";
-import { ballSpec, type BallKind, type BallSpec } from "../physics/ball.ts";
+import { ballSpec, type BallKind, type BallMeasurements, type BallSpec } from "../physics/ball.ts";
 import { Battery, MotorUnit } from "../physics/motor.ts";
 import { newHub, newMotorPort } from "../sdk/ports.ts";
 import { cellFrame, restTilt } from "../field/hive.ts";
@@ -22,7 +22,7 @@ import { loadStarts } from "../sim/starts.ts";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { variationOf } from "./design.ts";
-import type { LauncherModel, ModelWheel } from "./model.ts";
+import { motorOf, type LauncherModel, type ModelWheel } from "./model.ts";
 import { feedFor, fixedBody, servoBodies, servoTorque, turretFrame } from "./actuators.ts";
 
 const IN = 0.0254;
@@ -75,8 +75,9 @@ export interface ShotResult {
    * (+ lifts it), sidespin (about vertical, + = counter-clockwise from above), rifle (about the path).
    */
   exit: { t: number; speed: number; elevationDeg: number; yawDeg: number; spinRpm: number; backspinRpm: number; sidespinRpm: number; rifleRpm: number; pos: V3 } | null;
-  /** Wheel speed (ticks/s at the motor) when the ball arrived, lowest during the shot, and the drop (%). */
+  /** Wheel speed (ticks/s at the motor) when the ball arrived, lowest during the shot, the drop (%), and seconds to get back within 2 % of the speed it had. */
   wheel: { atFeedTps: number; minTps: number; dropPct: number; recoverS: number | null };
+  /** Largest force squeezing the ball in the launcher (N), until it left. */
   peakSqueezeN: number;
   timeInLauncherS: number;
   /** The ball's radius (m) in this shot (it varies from ball to ball). */
@@ -191,29 +192,41 @@ export interface WheelDrive {
   motor: MotorUnit;
   /** Motor shaft speed (rad/s, hardware frame). */
   omega: number;
+  /** Groups geared to this one: their omega about their own axis = k x this wheel's omega. */
+  linked: { w: ModelWheel; k: number }[];
 }
 
 /** A motor-driven wheel group commanded to `tps` (ticks/s at the motor), at rest. */
-export function makeDrive(w: ModelWheel, tps: number): WheelDrive {
-  const port = newMotorPort(w.name, newHub("control", 1.3), 0, w.motor.ticksPerRev, w.motor.freeRpm);
+export function makeDrive(w: ModelWheel, tps: number, linked: WheelDrive["linked"] = []): WheelDrive {
+  const spec = motorOf(w);
+  const port = newMotorPort(w.name, newHub("control", 1.3), 0, spec.ticksPerRev, spec.freeRpm);
   port.mode = "RUN_USING_ENCODER";
   port.velocityCommand = true;
   port.velocityTarget = tps;
   if (w.pidf) port.velocityPidf = { ...w.pidf };
-  return { w, motor: new MotorUnit(port, w.motor), omega: 0 };
+  return { w, motor: new MotorUnit(port, spec), omega: 0, linked };
 }
 
-/** Inertia at the motor shaft (kg m^2): wheel through the ratio, plus the motor's rotor. */
-function shaftInertia(w: ModelWheel): number {
-  return w.inertia * w.ratio * w.ratio + w.motor.reflectedInertia;
+/** Every motor-driven group of a model commanded to `tps`, with the groups geared to each. */
+export function makeDrives(mdl: LauncherModel, tps: number): WheelDrive[] {
+  return mdl.wheels.filter((w) => !w.link).map((w) => makeDrive(w, tps, mdl.wheels.filter((l) => l.link?.to === w.name).map((l) => ({ w: l, k: l.link!.k }))));
 }
 
-/** Advances a drive by dt with `wheelTorque` (N m about the wheel axis) from the ball. */
+/** Inertia at the motor shaft (kg m^2): wheel and the groups geared to it, through the ratios, plus the motor's rotor. */
+function shaftInertia(d: WheelDrive): number {
+  const atWheel = d.w.inertia + d.linked.reduce((s, l) => s + l.k * l.k * l.w.inertia, 0);
+  return atWheel * d.w.ratio * d.w.ratio + motorOf(d.w).reflectedInertia;
+}
+
+/**
+ * Advances a drive by dt with `wheelTorque` (N m about the wheel axis) from the ball, including
+ * what the ball puts on the groups geared to it, already brought to the wheel (k x their torque).
+ */
 export function stepDrive(d: WheelDrive, wheelTorque: number, battery: Battery, dt: number): void {
   const tauMotor = d.motor.torque(d.omega, battery.voltage, dt);
   // wheel omega = sign x ratio x motor omega, so the ball's torque at the motor is sign x ratio x tau
   const tau = tauMotor + d.w.sign * d.w.ratio * wheelTorque;
-  d.omega += (tau / shaftInertia(d.w)) * dt;
+  d.omega += (tau / shaftInertia(d)) * dt;
   d.motor.integrate(d.omega, dt);
 }
 
@@ -225,20 +238,41 @@ export function tpsOf(d: WheelDrive): number {
   return d.motor.port.velocityTps;
 }
 
-/** Spins every drive up until steady (within 1 % for 0.3 s) or `maxS`. */
+/**
+ * Spins every drive up until steady or `maxS`: within 1 % of the target for 0.3 s, or, for a hub
+ * PIDF that settles off the target (the team's 40/0/0/12.5, with no I term, settles about 2 % above
+ * it), flat to 0.3 % of the target for a whole second. Real shots start from there too.
+ */
 export function spinUp(drives: WheelDrive[], battery: Battery, maxS = 5): number {
   const dt = 1e-3;
-  let steady = 0;
+  const near = Math.round(0.3 / dt);
+  const flat = Math.round(1 / dt);
+  const hist: number[][] = drives.map(() => []);
   let t = 0;
-  for (; t < maxS && steady < 0.3; t += dt) {
+  for (; t < maxS; t += dt) {
     let current = 0;
     for (const d of drives) {
       stepDrive(d, 0, battery, dt);
       current += d.motor.batteryCurrent;
     }
     battery.update(current, dt);
-    const ok = drives.every((d) => Math.abs(d.omega * d.motor.ticksPerRad - d.motor.port.velocityTarget) <= Math.max(10, 0.01 * Math.abs(d.motor.port.velocityTarget)));
-    steady = ok ? steady + dt : 0;
+    const ok = drives.every((d, i) => {
+      const v = d.omega * d.motor.ticksPerRad;
+      const target = Math.abs(d.motor.port.velocityTarget);
+      const h = hist[i]!;
+      h.push(v);
+      if (h.length > flat) h.shift();
+      if (target === 0) return true;
+      const tol = Math.max(10, 0.01 * target);
+      let nearFor = 0;
+      for (let k = h.length - 1; k >= 0 && Math.abs(Math.abs(h[k]!) - target) <= tol; k--) nearFor++;
+      if (nearFor >= near) return true;
+      if (h.length < flat) return false;
+      let lo = Infinity, hi = -Infinity;
+      for (const x of h) (lo = Math.min(lo, x)), (hi = Math.max(hi, x));
+      return hi - lo <= 0.003 * target;
+    });
+    if (ok) break;
   }
   return t;
 }
@@ -247,7 +281,7 @@ export function spinUp(drives: WheelDrive[], battery: Battery, maxS = 5): number
 export function cloneDrive(d: WheelDrive): WheelDrive {
   const port = { ...d.motor.port, velocityPidf: { ...d.motor.port.velocityPidf }, positionPidf: { ...d.motor.port.positionPidf } };
   const motor = Object.assign(Object.create(MotorUnit.prototype), d.motor, { port }) as MotorUnit;
-  return { w: d.w, motor, omega: d.omega };
+  return { w: d.w, motor, omega: d.omega, linked: d.linked };
 }
 
 // ------------------------------------------------------------------ one shot
@@ -288,7 +322,7 @@ function launcherBounds(mdl: LauncherModel, pad: number, extra: StaticBody[] = [
 
 export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
   const v = o.variation ?? NO_VARIATION;
-  const base = ballSpec(o.element, mdl.design.balls?.[o.element]);
+  const base = ballSpec(o.element, launcherBall(mdl, o.element));
   const spec: BallSpec = { ...base, radius: base.radius * v.diaScale, mass: base.mass * v.massScale, squishK: base.squishK * v.squishScale };
   const cal = mdl.design.calibration ?? {};
 
@@ -332,11 +366,15 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
 
   const wheels: Wheel[] = [];
   const wheelOwner: number[] = [];
+  /** Each cylinder's omega / its drive's wheel omega (1, or a geared group's k). */
+  const wheelK: number[] = [];
   o.drives.forEach((d, di) => {
-    for (const c of d.w.cylinders) {
-      wheels.push({ name: `${d.w.name}/${c.part}`, center: { x: c.center[0], y: c.center[1], z: c.center[2] }, axis: d.w.axis, radius: c.radius, halfWidth: c.width / 2, material: c.material, omega: wheelOmega(d) });
-      wheelOwner.push(di);
-    }
+    for (const g of [{ w: d.w, k: 1 }, ...d.linked])
+      for (const c of g.w.cylinders) {
+        wheels.push({ name: `${g.w.name}/${c.part}`, center: { x: c.center[0], y: c.center[1], z: c.center[2] }, axis: g.w.axis, radius: c.radius, halfWidth: c.width / 2, material: c.material, omega: g.k * wheelOmega(d) });
+        wheelOwner.push(di);
+        wheelK.push(g.k);
+      }
   });
 
   const feed = feedFor(mdl, o.element, turretDeg);
@@ -370,14 +408,14 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
   const perDrive = new Float64Array(o.drives.length);
   world.driveWheels = (torques, dt) => {
     perDrive.fill(0);
-    for (let i = 0; i < torques.length; i++) perDrive[wheelOwner[i]!]! += torques[i]!;
+    for (let i = 0; i < torques.length; i++) perDrive[wheelOwner[i]!]! += wheelK[i]! * torques[i]!;
     let current = 0;
     o.drives.forEach((d, di) => {
       stepDrive(d, perDrive[di]!, o.battery, dt);
       current += d.motor.batteryCurrent;
     });
     o.battery.update(current, dt);
-    for (let i = 0; i < wheels.length; i++) wheels[i]!.omega = wheelOmega(o.drives[wheelOwner[i]!]!);
+    for (let i = 0; i < wheels.length; i++) wheels[i]!.omega = wheelK[i]! * wheelOmega(o.drives[wheelOwner[i]!]!);
   };
 
   const lb = launcherBounds(mdl, spec.radius + 0.002, servoSet.map((sb) => sb.body));
@@ -390,6 +428,8 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
   const trace: number[] = [];
   let lastRec = -1;
   let exit: ShotResult["exit"] = null;
+  /** Largest normal force while in the launcher (the squeeze), not counting the HIVE. */
+  let squeezeN = 0;
   let outcome: Outcome | null = null;
   let landing: V3 | null = null;
   /** Where the ball crossed the opening's plane (inward), in opening coordinates (m), if it did. */
@@ -419,6 +459,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
         const horiz = Math.hypot(b.vel.x, b.vel.y);
         const fsp = flightSpin(b.vel, b.spin); // about the ball's own path: the same in any frame turned about z
         const rv = tf.toRobotVec(b.vel);
+        squeezeN = world.peakNormal;
         exit = {
           t: world.t,
           speed: sp,
@@ -458,7 +499,8 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
   // flywheel recovery after the ball leaves
   let recoverS: number | null = null;
   if (main && o.recoverS) {
-    const target = main.motor.port.velocityTarget;
+    // back to where it was before the ball (a PIDF may settle a little off its target)
+    const target = atFeedTps || main.motor.port.velocityTarget;
     const dt = 1e-3;
     for (let t = 0; t < o.recoverS; t += dt) {
       let current = 0;
@@ -476,7 +518,7 @@ export function simulateShot(mdl: LauncherModel, o: ShotOptions): ShotResult {
     outcome: outcome!,
     exit,
     wheel: { atFeedTps, minTps, dropPct: atFeedTps ? (100 * (atFeedTps - minTps)) / atFeedTps : 0, recoverS },
-    peakSqueezeN: world.peakNormal,
+    peakSqueezeN: exit ? squeezeN : world.peakNormal,
     timeInLauncherS: exit ? exit.t : world.t,
     radius: spec.radius,
     flightS: exit ? world.t - exit.t : 0,
@@ -533,6 +575,14 @@ function planeCrossing(f: ReturnType<typeof cellFrame>, p0: V3, p1: V3): { r: nu
 function round(v: number, d: number): number {
   const k = 10 ** d;
   return Math.round(v * k) / k;
+}
+
+/** The ball a design shoots: configs/hive.yaml `balls` (shared by both simulators), then the design's own `balls`. */
+export function launcherBall(mdl: LauncherModel, kind: BallKind): BallMeasurements {
+  const shared = loadHiveContact().balls?.[kind] ?? {};
+  const own = mdl.design.balls?.[kind] ?? {};
+  const squish = shared.squish || own.squish ? ({ ...shared.squish, ...own.squish } as BallMeasurements["squish"]) : undefined;
+  return { ...shared, ...own, ...(squish ? { squish } : {}) };
 }
 
 /** Battery for a design. */

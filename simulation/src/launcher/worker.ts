@@ -3,7 +3,7 @@
  * Progress is posted every shot.
  */
 import { buildModel, type LauncherModel } from "./model.ts";
-import { shotsAtSpeed, summarize, type SpeedResult, type SweepOptions } from "./sweep.ts";
+import { firingOf, shotsAtSpeed, summarize, type SpeedResult, type SweepOptions } from "./sweep.ts";
 import type { LoadedDesign } from "./design.ts";
 
 declare var self: Worker;
@@ -24,8 +24,8 @@ self.onmessage = (e: MessageEvent<SpeedJob>) => {
   try {
     const key = JSON.stringify(job.loaded);
     if (!cache || cache.key !== key) cache = { key, mdl: buildModel(job.loaded) };
-    const { shots, ballInBurst } = shotsAtSpeed(cache.mdl, job.opts, job.tps, job.seed, () => self.postMessage({ kind: "progress" } satisfies WorkerMsg));
-    self.postMessage({ kind: "done", result: summarize(cache.mdl, job.tps, shots, ballInBurst, job.opts.burst ?? 1) } satisfies WorkerMsg);
+    const { shots, ballInBurst, gateS } = shotsAtSpeed(cache.mdl, job.opts, job.tps, job.seed, () => self.postMessage({ kind: "progress" } satisfies WorkerMsg));
+    self.postMessage({ kind: "done", result: summarize(cache.mdl, job.tps, shots, ballInBurst, firingOf(cache.mdl, job.opts).burst, gateS) } satisfies WorkerMsg);
   } catch (err) {
     self.postMessage({ kind: "error", error: (err as Error).stack ?? String(err) } satisfies WorkerMsg);
   }
