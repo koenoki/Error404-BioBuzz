@@ -39,6 +39,8 @@
  *   bun sim launcher shoot <design> [--tps 1300] [--from red-hive | --distance 40]
  *   bun sim launcher sweep <design> [--speeds 1000:1600:50] [--n 100] [--element pollen] [--burst 3]
  *                                        success rate against flywheel speed
+ *   bun sim launcher report <design> [--element pollen] [--from red-hive]
+ *                                        recommended flywheel speed and how reliable it is
  *   bun sim launcher compare|fit <design> <observations.yaml>
  *                                        calibrate against measurements of the real launcher
  *

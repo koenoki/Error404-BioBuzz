@@ -64,9 +64,10 @@ servos:
     # only the two settings matter, so this is its mean rate: 30.3 mm over 180 deg of crank.
     translate: { direction: [-1, 0, 0], mmPerServoDeg: 0.168 }
     cadPosition: 0
-    # (estimate) NECTAR (nominal 91.4 mm) squeezed as much as POLLEN (2.0 mm): the wall 19.4 mm
-    # further out = 19.4 / (0.168 x 300) = 0.385 of the servo's travel
-    positions: { pollen: 0, nectar: 0.385 }
+    # (estimate) NECTAR (nominal 91.4 mm) squeezed about as much as POLLEN (2 mm): the wall slides
+    # 20.5 mm (0.407 x 300 deg x 0.168), which opens the pinch by 19.5 mm where it is narrowest
+    # (72 deg from up: the slide is horizontal). `bun sim launcher info` prints the gaps.
+    positions: { pollen: 0, nectar: 0.407 }
 
 feed:
   # team: pushed up from below by a ramp, through the turret ring. (estimate) Straight up at 1.5 m/s,
