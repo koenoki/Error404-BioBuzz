@@ -36,7 +36,7 @@ import { loadRobotConfig } from "../robot/config.ts";
 import { join } from "node:path";
 import { buildModel, type LauncherModel } from "./model.ts";
 import type { LoadedDesign } from "./design.ts";
-import { cloneDrive, makeBattery, makeDrive, resolvePlacement, sampleShotVariation, simulateShot, spinUp, type Placement, type ShotResult } from "./shot.ts";
+import { cloneDrive, makeBattery, makeDrives, resolvePlacement, sampleShotVariation, simulateShot, spinUp, type Placement, type ShotResult } from "./shot.ts";
 
 export interface Observation {
   name?: string;
@@ -98,7 +98,7 @@ function simulateFor(mdl: LauncherModel, o: Observation, n: number, seed: number
   const noHive = o.exitSpeedMs !== undefined || o.landingIn !== undefined || o.wheelDropPct !== undefined;
   const pose = noHive ? { x: 0, y: 0, h: 0, alliance: "red" as const } : resolvePlacement(mdl, placementOf(o));
   const battery = makeBattery(mdl);
-  const steady = mdl.wheels.map((w) => makeDrive(w, o.tps));
+  const steady = makeDrives(mdl, o.tps);
   spinUp(steady, battery);
   const v0 = battery.voltage;
   const rng = new Rng(seed);

@@ -38,9 +38,17 @@ export interface PartRule {
 }
 
 export interface WheelGroupSpec {
-  /** Motor model name (src/physics/motor.ts MOTORS). */
-  motor: string;
-  /** Wheel speed / motor speed (2 = geared up 2:1). Default 1. */
+  /** Motor model name (src/physics/motor.ts MOTORS). Not with `linkedTo`. */
+  motor?: string;
+  /**
+   * Driven through gears or a belt by another wheel group instead of a motor (a counter-roller
+   * geared to the flywheel): its angular speed is `ratio` x that group's.
+   */
+  linkedTo?: string;
+  /**
+   * With a motor: wheel speed / motor speed (2 = geared up 2:1). With `linkedTo`: this group's
+   * angular speed / that group's (0.5 = half as fast). Default 1.
+   */
   ratio?: number;
   /** Hub velocity PIDF (REV units). Default: the SDK default for the motor. */
   pidf?: { p: number; i: number; d: number; f: number };
@@ -48,9 +56,27 @@ export interface WheelGroupSpec {
   extraInertia?: number;
   /**
    * Which way positive motor velocity spins the wheel: "auto" (default) picks the direction that
-   * pulls a fed ball in; "reverse" flips that.
+   * pulls a fed ball in; "reverse" flips that. For a linked group, "auto" makes its surface move
+   * the same way as the other group's where the two face each other across the ball (a
+   * counter-roller: both push the ball the same way); "reverse" against it.
    */
   direction?: "auto" | "reverse";
+}
+
+/**
+ * A part that is not in the CAD (a roller left out of the export), as a cylinder. CAD axes, mm,
+ * whatever the CAD's units. It then takes part rules (material, wheel...) by its name like any part.
+ */
+export interface ExtraPart {
+  name: string;
+  cylinder: {
+    /** Centre of the cylinder (CAD axes, mm). */
+    centerMm: [number, number, number];
+    /** Its axis (CAD axes). */
+    axis: [number, number, number];
+    diaMm: number;
+    widthMm: number;
+  };
 }
 
 /** Generated geometry, until the real CAD is available (src/launcher/parametric.ts). */
@@ -120,18 +146,20 @@ export interface LauncherDesign {
   /** Elements this launcher fires. */
   elements: BallKind[];
   cad: {
-    /** CAD file relative to the design file: .glb/.gltf (preferred) or .stl; or `generate`. */
+    /** CAD file relative to the design file: .glb/.gltf, .3mf (Onshape Export > 3MF) or .stl; or `generate`. */
     file?: string;
     /** Several STL files, one per part. */
     files?: string[];
     generate?: GenerateSpec;
-    /** STL units (glTF is always metres). Default mm. */
+    /** STL units (glTF is always metres; 3MF names its own). Default mm. */
     units?: "mm" | "cm" | "m" | "in";
     /** Which CAD axis points forward (the robot's +x) and which up. Default +x, +z. */
     forward?: Axis;
     up?: Axis;
-    /** CAD point (CAD units) that goes to `mount`. Default [0,0,0]. */
+    /** CAD point that goes to `mount`, in CAD units: STL `units`, metres for glTF, mm for 3MF. Default [0,0,0]. */
     origin?: [number, number, number];
+    /** Parts the CAD leaves out, added as simple shapes (a roller). */
+    extraParts?: ExtraPart[];
   };
   mount: { xIn: number; yIn: number; zIn: number; yawDeg?: number };
   parts: PartRule[];
@@ -161,6 +189,30 @@ export interface LauncherDesign {
    */
   calibration?: Calibration & CellCalibration;
   battery?: { volts?: number; internalOhm?: number };
+  /** How the robot's code fires this launcher (the team's software). */
+  control?: ControlSpec;
+}
+
+/**
+ * The firing code, as the team's OpModes do it (AutonomousUseThisCode): command the flywheel to the
+ * target, open the gate once it reaches a fraction of the target and keep it open; balls then arrive
+ * `feed.intervalS` apart while the flywheel dips and recovers under its hub PIDF.
+ */
+export interface ControlSpec {
+  /** Flywheel target the code uses (ticks/s), for reports; studies sweep or recommend their own. */
+  targetTps?: number;
+  /** The gate opens once the measured velocity reaches this fraction of the target (team: 0.9). */
+  gateAtFraction?: number;
+  /** From the gate opening to the first ball reaching the flywheel (servo travel, ball rolling), s. */
+  gateDelayS?: number;
+  /** Balls fired per burst (the hopper's load). */
+  burst?: number;
+}
+
+export const DEFAULT_CONTROL: Required<ControlSpec> = { targetTps: 1300, gateAtFraction: 0.9, gateDelayS: 0.15, burst: 3 };
+
+export function controlOf(d: LauncherDesign): Required<ControlSpec> {
+  return { ...DEFAULT_CONTROL, ...d.control };
 }
 
 export interface Variation {
@@ -234,6 +286,34 @@ export function validate(d: LauncherDesign, path: string): void {
     if (r.wheel && !d.wheels?.[r.wheel]) fail(path, `part rule "${r.match}": wheel "${r.wheel}" is not under wheels`);
   }
   if (!d.wheels || !Object.keys(d.wheels).length) fail(path, "wheels: at least one wheel group");
+  for (const [name, g] of Object.entries(d.wheels)) {
+    const w = `wheels.${name}`;
+    if (!!g.motor === !!g.linkedTo) fail(path, `${w}: give motor (driven by a motor) or linkedTo (geared to another wheel group)`);
+    if (g.ratio !== undefined && !(g.ratio > 0)) fail(path, `${w}.ratio: > 0`);
+    if (g.linkedTo) {
+      const to = d.wheels[g.linkedTo];
+      if (!to) fail(path, `${w}.linkedTo: no wheel group "${g.linkedTo}"`);
+      if (!to.motor) fail(path, `${w}.linkedTo: "${g.linkedTo}" must be driven by a motor (no chains of links)`);
+      if (g.pidf) fail(path, `${w}.pidf: a linked group has no motor of its own`);
+    }
+  }
+  if (!Object.values(d.wheels).some((g) => g.motor)) fail(path, "wheels: at least one group needs a motor");
+  const c = d.control;
+  if (c) {
+    if (c.gateAtFraction !== undefined && !(c.gateAtFraction > 0 && c.gateAtFraction <= 1.2)) fail(path, "control.gateAtFraction: a fraction of the target, e.g. 0.9");
+    if (c.gateDelayS !== undefined && !(c.gateDelayS >= 0 && c.gateDelayS < 5)) fail(path, "control.gateDelayS: seconds, >= 0");
+    if (c.burst !== undefined && !(Number.isInteger(c.burst) && c.burst >= 1 && c.burst <= 12)) fail(path, "control.burst: balls per burst, 1-12");
+    if (c.targetTps !== undefined && !(c.targetTps > 0)) fail(path, "control.targetTps: ticks/s, > 0");
+  }
+  const extraNames = new Set<string>();
+  for (const x of d.cad.extraParts ?? []) {
+    const c = x.cylinder;
+    if (!x.name) fail(path, "cad.extraParts: every part needs a name");
+    if (extraNames.has(x.name)) fail(path, `cad.extraParts: "${x.name}" twice`);
+    extraNames.add(x.name);
+    if (!c || !Array.isArray(c.centerMm) || c.centerMm.length !== 3 || !Array.isArray(c.axis) || c.axis.length !== 3 || Math.hypot(...c.axis) === 0 || !(c.diaMm > 0) || !(c.widthMm > 0))
+      fail(path, `cad.extraParts "${x.name}": cylinder { centerMm: [x, y, z], axis: [x, y, z], diaMm, widthMm }`);
+  }
   if (!d.cad.generate && (!d.feed?.atMm || !d.feed?.velocityMs)) fail(path, "feed: atMm and velocityMs are required");
   for (const k of Object.keys(d.feed?.byElement ?? {})) if (!d.elements.includes(k as BallKind)) fail(path, `feed.byElement.${k}: not one of this launcher's elements`);
   const servo = (where: string, r: ServoRef) => {

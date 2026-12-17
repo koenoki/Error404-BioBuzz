@@ -2,10 +2,12 @@
  * Launcher design page: set up and run a sweep (or open a saved one), then the hit rate against
  * flywheel speed, where the misses go, example shots inside the launcher and in flight, and the
  * per-speed numbers. An angle study (around the HIVE, aiming by turning the robot or the turret)
- * shows the best rate and the spin at the CELL against bearing.
+ * shows the best rate and the spin at the CELL against bearing. A reliability report recommends the
+ * flywheel speed per element, fired as the robot code fires, and shows what the estimates change.
  */
 import type { SpeedResult, SweepResult } from "../src/launcher/sweep.ts";
 import type { AngleRow, AnglesResult } from "../src/launcher/angles.ts";
+import type { ElementReport, LauncherReport } from "../src/launcher/report.ts";
 import type { Outcome } from "../src/launcher/shot.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,12 +21,14 @@ interface DesignInfo {
   elements: string[];
   source: string;
   parts: { name: string; material: string; massG: number; massFrom: string; wheel: string | null; contact: boolean }[];
-  wheels: { name: string; motor: string; ticksPerRev: number; ratio: number; inertiaKgMm2: number; axis: { x: number; y: number; z: number }; cylinders: { part: string; center: number[]; radius: number; width: number; material: string }[] }[];
+  wheels: { name: string; motor: string; ticksPerRev: number | null; link: { to: string; k: number } | null; ratio: number; inertiaKgMm2: number; axis: { x: number; y: number; z: number }; cylinders: { part: string; center: number[]; radius: number; width: number; material: string }[] }[];
   feed: { pos: { x: number; y: number; z: number } };
   servos: { name: string; servo: string; stallNm: number; motion: string; positions: Record<string, number>; cadPosition: number; parts: string[] }[];
   switchS: number | null;
   turret: { servo: string; ratio: number; limitsDeg: [number, number]; feedTurns: boolean; backlashDeg: number } | null;
   mount: { yawDeg?: number };
+  control: { targetTps: number; gateAtFraction: number; gateDelayS: number; burst: number } | null;
+  gaps: { element: string; ballDiaMm: number; minGapMm: number | null; squeezeMm: number | null; rollerSqueezeMm: number | null; pinchDeg: [number, number] | null }[];
   calibration: Record<string, number>;
   warnings: string[];
   surfacePerTps: number;
@@ -48,6 +52,8 @@ let designs: { name: string; description: string; elements: string[]; error?: st
 let info: DesignInfo | null = null;
 let result: SweepResult | null = null;
 let anglesResult: AnglesResult | null = null;
+let reportResult: LauncherReport | null = null;
+let reportShown: ElementReport | null = null;
 let selected = 0;
 
 // ------------------------------------------------------------------ setup form
@@ -79,9 +85,14 @@ async function loadDesign(name: string): Promise<void> {
     .map((sv) => `<p>servo ${esc(sv.name)}: ${esc(sv.servo)} (stall ${sv.stallNm.toFixed(2)} N·m), ${sv.motion}s ${esc(sv.parts.join(", "))}; ${Object.entries(sv.positions).map(([e, v]) => `${esc(e)} ${v}`).join(", ")}</p>`)
     .join("");
   const sw = info.switchS !== null && info.servos.length ? `<p>switching elements: ${info.switchS.toFixed(2)} s</p>` : "";
+  const gaps = info.gaps
+    .map((g) => `<p>gap (${esc(g.element)}, ${g.ballDiaMm.toFixed(1)} mm ball): ${g.minGapMm === null ? "nothing faces the wheel" : `${g.minGapMm.toFixed(1)} mm → squeeze ${g.squeezeMm!.toFixed(1)} mm${g.rollerSqueezeMm !== null ? `, ${g.rollerSqueezeMm.toFixed(1)} mm at the rollers` : ""}${g.pinchDeg ? `, from ${g.pinchDeg[0]}° to ${g.pinchDeg[1]}° from up` : ", not squeezed anywhere"}`}</p>`)
+    .join("");
+  const c = info.control;
+  const control = c ? `<p>robot code: target ${c.targetTps} ticks/s, gate at ${Math.round(c.gateAtFraction * 100)} %, ${c.burst} balls back to back</p>` : "";
   const t = info.turret;
   const turret = t ? `<p>turret: ${esc(t.servo)} × ${t.ratio}, ${t.limitsDeg[0]}° to ${t.limitsDeg[1]}°, feed ${t.feedTurns ? "turns with it" : "fixed"}, backlash ${t.backlashDeg}°</p>` : "";
-  $("design-info").innerHTML = `<table><tbody>${parts}</tbody></table>${wheels}${servos}${sw}${turret}${cal}${info.warnings.map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join("")}`;
+  $("design-info").innerHTML = `<table><tbody>${parts}</tbody></table>${wheels}${gaps}${control}${servos}${sw}${turret}${cal}${info.warnings.map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join("")}`;
   const tw = $<HTMLInputElement>("tw-turret");
   tw.disabled = !t;
   if (!t) tw.checked = false;
@@ -91,10 +102,10 @@ async function loadDesign(name: string): Promise<void> {
 
 function speedHint(): void {
   if (!info) return;
-  const w = info.wheels[0];
-  if (!w) return;
+  const w = info.wheels.find((x) => x.ticksPerRev !== null);
+  if (!w || !w.ticksPerRev) return;
   const f = Number($<HTMLInputElement>("from").value), t = Number($<HTMLInputElement>("to").value);
-  const rpm = (tps: number) => ((tps / w.ticksPerRev) * 60 * w.ratio).toFixed(0);
+  const rpm = (tps: number) => ((tps / w.ticksPerRev!) * 60 * w.ratio).toFixed(0);
   $("speed-hint").textContent = `wheel ${rpm(f)}–${rpm(t)} rpm, surface ${(f * info.surfacePerTps).toFixed(1)}–${(t * info.surfacePerTps).toFixed(1)} m/s`;
 }
 
@@ -116,16 +127,23 @@ async function runSweep(ev: Event): Promise<void> {
   for (let b = num("b-from"); b <= num("b-to") + 1e-9 && bearings.length < 26; b += Math.max(1, num("b-step"))) bearings.push(b);
   const turnWith = [...($<HTMLInputElement>("tw-robot").checked ? ["robot"] : []), ...($<HTMLInputElement>("tw-turret").checked ? ["turret"] : [])];
   if (study === "angles" && !turnWith.length) return showError("Pick at least one way to aim (robot or turret).");
+  const design = $<HTMLSelectElement>("design").value;
+  const element = $<HTMLSelectElement>("element").value;
+  const burst = $<HTMLInputElement>("burst").value ? num("burst") : undefined;
+  const firing = $<HTMLSelectElement>("firing").value || undefined;
   const body =
     study === "angles"
-      ? { design: $<HTMLSelectElement>("design").value, element: $<HTMLSelectElement>("element").value, alliance: "red", distanceIn: num("distance"), bearings, turnWith, speeds, n: num("n"), seed: num("seed") }
-      : { design: $<HTMLSelectElement>("design").value, element: $<HTMLSelectElement>("element").value, placement, speeds, n: num("n"), burst: num("burst"), seed: num("seed") };
+      ? { design, element, alliance: "red", distanceIn: num("distance"), bearings, turnWith, speeds, n: num("n"), seed: num("seed") }
+      : study === "report"
+        ? { design, element: $<HTMLInputElement>("r-all").checked ? undefined : element, placement, quick: $<HTMLInputElement>("r-quick").checked, seed: num("seed") }
+        : { design, element, placement, speeds, n: num("n"), burst, firing, seed: num("seed") };
+  const url = { angles: "/api/launcher/angles", report: "/api/launcher/report", sweep: "/api/launcher/sweep" }[study];
   const btn = $<HTMLButtonElement>("run");
   btn.disabled = true;
   const bar = $("progress");
   bar.hidden = false;
   try {
-    const r = await fetch(study === "angles" ? "/api/launcher/angles" : "/api/launcher/sweep", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error);
     const t0 = performance.now();
@@ -150,21 +168,28 @@ async function runSweep(ev: Event): Promise<void> {
   }
 }
 
-function studyKind(): "sweep" | "angles" {
-  return (document.querySelector('input[name="study"]:checked') as HTMLInputElement).value === "angles" ? "angles" : "sweep";
+function studyKind(): "sweep" | "angles" | "report" {
+  const v = (document.querySelector('input[name="study"]:checked') as HTMLInputElement).value;
+  return v === "angles" || v === "report" ? v : "sweep";
 }
 
 function studyChanged(): void {
-  const angles = studyKind() === "angles";
+  const study = studyKind();
+  const angles = study === "angles";
+  const report = study === "report";
   $("angles-setup").hidden = !angles;
-  $<HTMLButtonElement>("run").textContent = angles ? "Run angle study" : "Run sweep";
+  $("report-setup").hidden = !report;
+  $("speeds-setup").hidden = report;
+  $("n-row").hidden = report;
+  $("firing-row").hidden = report || angles;
+  $<HTMLButtonElement>("run").textContent = angles ? "Run angle study" : report ? "Run report" : "Run sweep";
   // an angle study stands at the distance: the start pose does not apply
   if (angles) (document.querySelector('input[name="place"][value="distance"]') as HTMLInputElement).checked = true;
   $<HTMLInputElement>("burst").disabled = angles;
 }
 
 async function loadRuns(open?: string): Promise<void> {
-  const runs = await getJson<{ file: string; kind?: string; design: string; element: string; n: number; speeds: number; bearings?: number; best: { tps: number; rate: number } | null; placement: { start?: string; distanceIn?: number } }[]>("/api/launcher/runs");
+  const runs = await getJson<{ file: string; kind?: string; design: string; element: string; n: number; speeds: number; bearings?: number; summary?: string; best: { tps: number; rate: number } | null; placement: { start?: string; distanceIn?: number } }[]>("/api/launcher/runs");
   const sel = $<HTMLSelectElement>("runs");
   sel.innerHTML =
     `<option value="">–</option>` +
@@ -172,6 +197,7 @@ async function loadRuns(open?: string): Promise<void> {
       .map((r) => {
         const where = r.placement?.start ?? `${r.placement?.distanceIn} in`;
         const best = r.best ? `best ${r.best.tps} (${Math.round(r.best.rate * 100)} %)` : "no hits";
+        if (r.kind === "report") return `<option value="${esc(r.file)}">${esc(r.design)} · report · ${esc(String(where))} · recommended ${esc(r.summary ?? "")} · ${esc(r.file.slice(-24, -5))}</option>`;
         const what = r.kind === "angles" ? `angles · ${r.bearings} bearings × ${r.speeds}×${r.n}` : `${r.speeds}×${r.n}`;
         return `<option value="${esc(r.file)}">${esc(r.design)} · ${r.element} · ${esc(String(where))} · ${what} · ${best} · ${esc(r.file.slice(-24, -5))}</option>`;
       })
@@ -185,7 +211,7 @@ async function loadRuns(open?: string): Promise<void> {
 
 async function openRun(file: string): Promise<void> {
   if (!file) return;
-  const got = await getJson<SweepResult | AnglesResult>(`/api/launcher/runs/${encodeURIComponent(file)}`);
+  const got = await getJson<SweepResult | AnglesResult | LauncherReport>(`/api/launcher/runs/${encodeURIComponent(file)}`);
   const q = new URLSearchParams(location.search);
   q.set("run", file);
   history.replaceState(null, "", `?${q}`);
@@ -193,6 +219,13 @@ async function openRun(file: string): Promise<void> {
     $<HTMLSelectElement>("design").value = got.design;
     await loadDesign(got.design);
   }
+  if ("kind" in got && got.kind === "report") {
+    reportResult = got;
+    anglesResult = null;
+    showReportElement(got.elements[0]);
+    return;
+  }
+  reportResult = null;
   if ("kind" in got && got.kind === "angles") {
     anglesResult = got;
     result = null;
@@ -523,11 +556,63 @@ function table(r: SweepResult): void {
   );
 }
 
+/** Shows an element of a report: its speeds (coarse and fine together) in the sweep charts below the summary. */
+function showReportElement(e: ElementReport | undefined): void {
+  reportShown = e ?? null;
+  if (e) {
+    const rec = e.recommended;
+    result = { ...e.fine, speeds: e.speeds, n: e.fine.n, best: rec ? { tps: rec.tps, rate: rec.rate, band: rec.band } : null } as SweepResult;
+    const i = rec ? e.speeds.findIndex((s) => s.tps === rec.tps) : -1;
+    selected = i >= 0 ? i : Math.floor(e.speeds.length / 2);
+  } else result = null;
+  render();
+}
+
+const pct = (x: number) => `${Math.round(x * 100)} %`;
+
+function renderReport(r: LauncherReport): void {
+  const where = "start" in r.placement ? r.placement.start : `${r.placement.distanceIn} in from the ${r.placement.alliance} CELL`;
+  $("report-info").textContent = `${r.design} · from ${where} · fired ${r.firing === "gate" ? `as the code does, ${r.burst} balls back to back` : `from a steady flywheel, bursts of ${r.burst}`} · seed ${r.seed} · ${r.elapsedS} s`;
+  const cards = r.elements.map((e, idx) => {
+    const g = e.gap;
+    const rec = e.recommended;
+    const s = e.atRecommended;
+    const gap = g.minGapMm !== null ? `gap ${g.minGapMm.toFixed(1)} mm for a ${g.ballDiaMm.toFixed(1)} mm ball: squeeze <b>${g.squeezeMm!.toFixed(1)} mm</b>${g.rollerSqueezeMm !== null ? ` (${g.rollerSqueezeMm.toFixed(1)} mm at the rollers)` : ""}` : "nothing faces the wheel";
+    if (!rec || !s) return `<div class="rcard"><h3>${e.element.toUpperCase()}</h3><p>${gap}</p><p class="warn">No speed scored: check the feed and the geometry (Speed sweep, example shots).</p></div>`;
+    const misses = Object.entries(s.outcomes).filter(([k, v]) => k !== "scored" && v > 0).map(([k, v]) => `${esc(k)} ${v}`).join(", ") || "none";
+    const byBall = s.byBallInBurst ? `<tr><th>ball by ball</th><td>hit ${s.byBallInBurst.map(pct).join(" / ")} · flywheel ${s.byBallInBurstTps!.map((x) => x.toFixed(0)).join(" / ")} ticks/s as each arrives</td></tr>` : "";
+    const sens = e.sensitivity.length
+      ? `<table class="sens"><thead><tr><th class="l">if the estimates are off</th><th>hit rate at ${rec.tps}</th><th>change</th></tr></thead><tbody>${e.sensitivity
+          .map((k) => `<tr title="${esc(k.change)}"><td class="l">${esc(k.label)}</td><td>${pct(k.rate)}</td><td class="${k.deltaPts <= -15 ? "neg" : k.deltaPts >= 15 ? "pos" : ""}">${k.label === "as designed" ? "" : `${k.deltaPts >= 0 ? "+" : ""}${k.deltaPts.toFixed(0)} pts`}</td></tr>`)
+          .join("")}</tbody></table>`
+      : "";
+    const at = e.atTarget ? `<tr><th>at the code's ${r.targetTps}</th><td>${pct(e.atTarget.rate)}${e.atTarget.tps !== r.targetTps ? ` (nearest tried ${e.atTarget.tps})` : ""}</td></tr>` : "";
+    return `<div class="rcard${reportShown === e ? " sel" : ""}">
+      <h3>${e.element.toUpperCase()}: run at <b>${rec.tps} ticks/s</b> · ${pct(rec.rate)} <span class="hint">(95 % ${pct(rec.ci[0])}–${pct(rec.ci[1])})</span></h3>
+      <table class="kv"><tbody>
+        <tr><th>squeeze</th><td>${gap}</td></tr>
+        <tr><th>plateau</th><td>within 10 points from ${rec.band[0]} to ${rec.band[1]} ticks/s · ${pct(rec.robustRate)} averaged over ±30</td></tr>
+        ${at}
+        <tr><th>the shot</th><td>exit ${s.exitSpeed.mean.toFixed(2)} m/s at ${s.elevationDeg.mean.toFixed(1)}°, backspin ${s.backspinRpm.mean.toFixed(0)} rpm (${s.arrivalBackspinRpm.mean.toFixed(0)} at the CELL)</td></tr>
+        <tr><th>misses</th><td>${misses} · ${pct(s.bounceOutShare)} of the balls that went in bounced back out</td></tr>
+        ${byBall}
+        <tr><th>flywheel</th><td>dips ${s.wheelDropPct.mean.toFixed(1)} % per ball${s.gateOpenS !== undefined ? ` · gate opens ${s.gateOpenS.toFixed(2)} s after the command` : ""}</td></tr>
+      </tbody></table>
+      ${sens}
+      <button type="button" class="show" data-i="${idx}">Show the speed sweep below</button>
+    </div>`;
+  });
+  $("report-body").innerHTML = cards.join("") + r.warnings.map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join("");
+  $("report-body").querySelectorAll("button.show").forEach((b) => b.addEventListener("click", () => showReportElement(r.elements[Number((b as HTMLElement).dataset.i)])));
+}
+
 function render(): void {
   const r = result;
-  $("empty").hidden = !!r || !!anglesResult;
+  $("empty").hidden = !!r || !!anglesResult || !!reportResult;
   $("result").hidden = !r;
   $("angles").hidden = !anglesResult;
+  $("report").hidden = !reportResult;
+  if (reportResult) renderReport(reportResult);
   if (anglesResult) renderAngles(anglesResult);
   if (!r) return;
   const where = "start" in r.placement ? r.placement.start : `${r.placement.distanceIn} in from the ${r.placement.alliance} CELL`;
@@ -676,6 +761,7 @@ async function main(): Promise<void> {
   for (const el of document.querySelectorAll('input[name="study"]')) el.addEventListener("change", studyChanged);
   $("runs").addEventListener("change", () => openRun($<HTMLSelectElement>("runs").value));
   window.addEventListener("resize", render);
+  studyChanged();
   if (designs[0]) await loadDesign(designs[0].name);
   await loadRuns();
 }

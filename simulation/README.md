@@ -255,6 +255,7 @@ or POLLEN, a turret) are described in the design file. Plan, file format and wha
 [doc/simulation/LAUNCHER-SIM.md](../doc/simulation/LAUNCHER-SIM.md).
 
 ```sh
+bun sim launcher report pollen-v1              # recommended flywheel speed and reliability (team's launchers: pollen-v1, pollen-roller-v1, pollen-nectar-v1)
 bun sim launcher info example-underhand
 bun sim launcher sweep example-underhand --speeds 1150:1450:25 --n 100 --from red-hive
 bun sim launcher angles example-dual-turret --distance 60 --bearings=-60:60:15   # turning the robot vs the turret

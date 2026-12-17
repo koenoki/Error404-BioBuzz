@@ -8,9 +8,13 @@
  *                  [--bearing 30 [--turn-with robot|turret] [--heading deg]] [--servo name=0.6]
  *                                                  one shot, in detail
  *   launcher sweep <design> [--speeds 1000:1600:50] [--n 100] [--element pollen]
- *                  [--from red-hive | --distance 40 [--lateral 0]] [--burst 1] [--cell-balls N[:kind]]
+ *                  [--from red-hive | --distance 40 [--lateral 0]] [--burst N] [--firing steady|gate] [--cell-balls N[:kind]]
  *                  [--workers K] [--seed 1]
  *                                                  success rate against flywheel speed -> runs/launcher/*.json
+ *   launcher report <design> [--element pollen] [--from red-hive | --distance 40] [--quick]
+ *                                                  the reliability report: gap and squeeze, hit rate
+ *                                                  against speed fired as the code fires, the
+ *                                                  recommended speed, and what the estimates change
  *   launcher angles <design> [--distance 60] [--bearings=-60:60:15] [--turn-with robot,turret]
  *                  [--speeds 1000:1600:50] [--n 60] [--element pollen] [--cell-balls N[:kind]]
  *                                                  success rate and spin from around the HIVE, aiming
@@ -24,10 +28,12 @@ import { parseArgs } from "node:util";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { listDesigns, loadDesign } from "../launcher/design.ts";
-import { buildModel, describeModel, surfaceSpeed } from "../launcher/model.ts";
-import { cloneDrive, makeBattery, makeDrive, sampleShotVariation, simulateShot, spinUp, NO_VARIATION, type Placement } from "../launcher/shot.ts";
+import { buildModel, describeModel, motorOf, surfaceSpeed } from "../launcher/model.ts";
+import { cloneDrive, makeBattery, makeDrives, sampleShotVariation, simulateShot, spinUp, NO_VARIATION, type Placement } from "../launcher/shot.ts";
 import { parseSpeeds, type SweepOptions, type SweepResult } from "../launcher/sweep.ts";
 import { resolvePose } from "../launcher/aim.ts";
+import { describeGaps } from "../launcher/gap.ts";
+import { describeReport, report } from "../launcher/report.ts";
 import { angles, type AnglesResult } from "../launcher/angles.ts";
 import { sweepParallel } from "../launcher/parallel.ts";
 import { compare, fit, loadObservations, FIT_PARAMS, type Comparison, type FitParam } from "../launcher/calibrate.ts";
@@ -121,13 +127,17 @@ export async function cmdLauncher(args: string[]): Promise<void> {
         return;
       case "info": {
         if (!rest[0]) die("usage: bun sim launcher info <design>");
-        console.log(describeModel(buildModel(rest[0])));
+        const mdl = buildModel(rest[0]);
+        console.log(describeModel(mdl));
+        for (const line of describeGaps(mdl)) console.log(line);
         return;
       }
       case "shoot":
         return await shoot(rest);
       case "sweep":
         return await sweepCmd(rest);
+      case "report":
+        return await reportCmd(rest);
       case "angles":
         return await anglesCmd(rest);
       case "compare":
@@ -165,13 +175,13 @@ async function shoot(args: string[]): Promise<void> {
   const placement = placementFrom(values);
   const pose = resolvePose(mdl, placement, element, tps);
   const battery = makeBattery(mdl);
-  const drives = mdl.wheels.map((w) => makeDrive(w, tps));
+  const drives = makeDrives(mdl, tps);
   const spin = spinUp(drives, battery);
   const variation = values["no-variation"] ? NO_VARIATION : sampleShotVariation(mdl, new Rng(Number(values.seed ?? 1)), element);
   const t0 = performance.now();
   const r = simulateShot(mdl, { element, pose, drives: drives.map(cloneDrive), battery, variation, recoverS: 1.5, servoPositions: servoOverrides(values.servo) });
   const w = mdl.wheels[0]!;
-  console.log(`${mdl.design.name}: ${element} at ${tps} ticks/s (wheel ${((tps / w.motor.ticksPerRev) * 60 * w.ratio).toFixed(0)} rpm, surface ${surfaceSpeed(w, tps).toFixed(2)} m/s), from ${placementLabel(placement)}`);
+  console.log(`${mdl.design.name}: ${element} at ${tps} ticks/s (wheel ${((tps / motorOf(w).ticksPerRev) * 60 * w.ratio).toFixed(0)} rpm, surface ${surfaceSpeed(w, tps).toFixed(2)} m/s), from ${placementLabel(placement)}`);
   console.log(`  robot at (${(pose.x / 0.0254).toFixed(1)}, ${(pose.y / 0.0254).toFixed(1)}) in, heading ${((pose.h * 180) / Math.PI).toFixed(1)} deg${mdl.turret ? `, turret ${(pose.turretDeg ?? 0).toFixed(1)} deg (this shot ${r.turretDeg.toFixed(1)})` : ""}`);
   console.log(`  spin-up ${spin.toFixed(2)} s; outcome: ${r.outcome.toUpperCase()}`);
   if (r.exit) {
@@ -301,7 +311,7 @@ async function sweepCmd(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { speeds: { type: "string", default: "1000:1600:50" }, n: { type: "string", default: "100" }, element: { type: "string" }, burst: { type: "string", default: "1" }, "cell-balls": { type: "string" }, workers: { type: "string" }, seed: { type: "string", default: "1" }, out: { type: "string" }, ...placementOptions },
+    options: { speeds: { type: "string", default: "1000:1600:50" }, n: { type: "string", default: "100" }, element: { type: "string" }, burst: { type: "string" }, firing: { type: "string" }, "cell-balls": { type: "string" }, workers: { type: "string" }, seed: { type: "string", default: "1" }, out: { type: "string" }, ...placementOptions },
   });
   if (!positionals[0]) die("usage: bun sim launcher sweep <design> [--speeds 1000:1600:50] [--n 100] [--from red-hive | --distance 40] [--cell-balls 3:nectar]");
   const loaded = loadDesign(positionals[0]);
@@ -318,7 +328,8 @@ async function sweepCmd(args: string[]): Promise<void> {
       speeds,
       n,
       seed: Number(values.seed),
-      burst: Number(values.burst),
+      burst: values.burst !== undefined ? Number(values.burst) : undefined,
+      firing: firingFrom(values.firing),
       cellBalls: parseCellBalls(values["cell-balls"]),
       servoPositions: servoOverrides(values.servo),
       onProgress: (d, t) => {
@@ -335,6 +346,54 @@ async function sweepCmd(args: string[]): Promise<void> {
   printSweep(r);
   mkdirSync(LAUNCHER_RUNS, { recursive: true });
   const out = values.out ?? join(LAUNCHER_RUNS, `${r.design}-${element}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`);
+  writeFileSync(out, JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
+  console.log(`  saved ${relative(process.cwd(), out)}   (bun sim view -> Launcher design)`);
+}
+
+function firingFrom(v: string | undefined): "steady" | "gate" | undefined {
+  if (v === undefined) return undefined;
+  if (v !== "steady" && v !== "gate") die("--firing: steady (every burst from a settled flywheel) or gate (as the code fires: from rest, gate at 90 %)");
+  return v;
+}
+
+async function reportCmd(args: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { element: { type: "string" }, coarse: { type: "string" }, n: { type: "string" }, "fine-n": { type: "string" }, "sens-n": { type: "string" }, quick: { type: "boolean" }, seed: { type: "string", default: "1" }, out: { type: "string" }, ...placementOptions },
+  });
+  if (!positionals[0]) die("usage: bun sim launcher report <design> [--element pollen] [--from red-hive | --distance 40] [--coarse 900:1700:50] [--n 24] [--fine-n 60] [--sens-n 60] [--quick]");
+  const loaded = loadDesign(positionals[0]);
+  const elements = values.element ? [values.element as "pollen" | "nectar"] : undefined;
+  if (elements && !loaded.design.elements.includes(elements[0]!)) die(`${loaded.design.name} does not fire ${elements[0]}`);
+  let coarse: [number, number, number] | undefined;
+  if (values.coarse) {
+    const [a, b, c] = values.coarse.split(":").map(Number);
+    if (![a, b, c].every((x) => Number.isFinite(x)) || !(c! > 0) || b! < a!) die("--coarse: from:to:step in ticks/s");
+    coarse = [a!, b!, c!];
+  }
+  let last = 0;
+  const r = await report(loaded, {
+    elements,
+    placement: placementFrom(values),
+    coarse,
+    n: values.n ? Number(values.n) : undefined,
+    fineN: values["fine-n"] ? Number(values["fine-n"]) : undefined,
+    sensN: values["sens-n"] ? Number(values["sens-n"]) : undefined,
+    noSensitivity: values.quick,
+    seed: Number(values.seed),
+    onProgress: (d, t) => {
+      const pct = Math.floor((100 * d) / t);
+      if (pct >= last + 5 && process.stderr.isTTY) {
+        last = pct;
+        process.stderr.write(`\r  ${pct} %`);
+      }
+    },
+  });
+  if (process.stderr.isTTY) process.stderr.write("\r");
+  console.log(describeReport(r));
+  mkdirSync(LAUNCHER_RUNS, { recursive: true });
+  const out = values.out ?? join(LAUNCHER_RUNS, `${r.design}-report-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`);
   writeFileSync(out, JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
   console.log(`  saved ${relative(process.cwd(), out)}   (bun sim view -> Launcher design)`);
 }

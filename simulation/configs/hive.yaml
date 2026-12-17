@@ -38,7 +38,12 @@ settle:
   forS: 0.15
   maxS: 4
 
-# Measured ball properties, for both simulators (launcher designs can override per launcher).
-# balls:
-#   pollen: { squish: { forceN: 20, atMm: 10 }, restitution: 0.55 }
-#   nectar: { squish: { forceN: 25, atMm: 10 }, restitution: 0.50 }
+# Ball properties, for both simulators (launcher designs can override per launcher).
+# Team (2026-12-16): the balls are hollow plastic with holes all over (like a wiffle ball), stiff,
+# "barely any compression when squished"; a real POLLEN is about 72 mm (AndyMark lists 2.8 in).
+# A thin plastic shell is about linear at small squish (exponent 1) and tens of N per mm, far
+# stiffer than the soft-foam defaults (src/physics/ball.ts). The stiffness is (estimate) until the
+# squish test (doc/simulation/LAUNCHER-SIM.md): it decides how hard a launcher grips the ball.
+balls:
+  pollen: { diaIn: 2.835, squish: { forceN: 60, atMm: 2, exponent: 1 }, restitution: 0.55 }
+  nectar: { squish: { forceN: 60, atMm: 2, exponent: 1 }, restitution: 0.50 }   # (estimate) assumed the same build

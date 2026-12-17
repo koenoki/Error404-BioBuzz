@@ -1,0 +1,68 @@
+# ERROR404 PollenLauncherV1 (Onshape, December 2026): POLLEN only. The ball is fed in below the
+# flywheel and carried up between the wheel and a curved PETG back wall, which sets the launch angle.
+# No roller; slightly less compression than RollerV1. Team: hits the target about 80 % of the time
+# (from red-hive, flywheel at 1300 ticks/s), backspin not measured.
+#
+# Geometry read from the CAD (cad/PollenLauncherV1.3mf, units metres; here in mm):
+#   flywheel 96 mm x 32 mm on an axle along y at (0, 0, 56)
+#   back wall: an arc about the flywheel axis, radius 119.4 mm, from 65 to 120 deg from straight up
+#   -> 71.4 mm gap: a 72 mm POLLEN is squeezed 0.6 mm
+#   side walls 100 mm apart; the ball leaves over the wheel toward CAD +x (forward)
+#
+# Every number marked (estimate) is a placeholder until measured.
+name: pollen-v1
+description: PollenLauncherV1 — POLLEN, curved back wall, no roller, 0.6 mm squeeze (72 mm ball)
+robot: starter-bot
+elements: [pollen]
+
+cad:
+  file: cad/PollenLauncherV1.3mf
+  forward: +x
+  up: +z
+  origin: [0, 0, 0]                  # mm: the middle of the launcher's base, under the flywheel axis
+
+# (estimate) on the starter bot: base 6.5 in above the floor (top of the side walls at the robot's
+# 12.2 in top), the front of the launcher at the robot's front edge, on its centre line.
+mount: { xIn: 7.0, yIn: 0, zIn: 6.5, yawDeg: 0 }
+
+parts:
+  - match: Flywheel
+    material: Compliant35A           # (estimate) a standard FTC 96 mm wheel: silicone tread ~30A on a plastic core
+    massG: 105                       # (estimate) goBILDA 96 mm Gecko wheel's listed weight: weigh yours
+    wheel: main
+  - match: "*"
+    material: PETG
+    print: { infill: 0.25, wallsMm: 1.2 }
+
+wheels:
+  main:
+    motor: goBILDA 5203 6000rpm      # (estimate) as the starter bot's launchers
+    ratio: 1
+    pidf: { p: 40, i: 0, d: 0, f: 12.5 }   # the team code's launcher PIDF (AutonomousUseThisCode)
+    extraInertia: 0.000008           # (estimate) 8 mm shaft, hub and bearings, not in the CAD
+
+feed:
+  # team: a ramp pushes the ball up from below. (estimate) It arrives along the arc just past the
+  # wall's lower end (130 deg from straight up, centre 84 mm from the axle) at 1 m/s.
+  atMm: [-64.3, 0, 2.0]
+  velocityMs: [-0.643, 0, 0.766]
+  intervalS: 0.4                     # team: the real starter bot fires about 0.4 s apart
+
+# The team's firing code (AutonomousUseThisCode, used to test the launchers): RUN_USING_ENCODER with
+# the PIDF above, setVelocity(target), open the gate once getVelocity() >= 0.9 x target and keep it
+# open: balls follow one another without waiting for the flywheel to recover.
+control:
+  targetTps: 1300                    # team: assume 1300 for now
+  gateAtFraction: 0.9
+  gateDelayS: 0.15                   # (estimate) gate servo 0.0 -> 0.3 (~0.13 s) plus the ball reaching the wheel
+  burst: 3                           # (estimate) balls per volley
+
+# Ball size and stiffness: configs/hive.yaml `balls` (shared by every design and the match simulator).
+
+variation:
+  ballDiameterPct: 0.7               # (estimate) +-0.5 mm ball to ball: with a 0.6 mm squeeze, this matters
+  feedPositionMm: 1.5
+  squishPct: 10
+  frictionPct: 8
+  robotPositionIn: 0.5
+  robotHeadingDeg: 0.75

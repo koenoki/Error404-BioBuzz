@@ -79,11 +79,12 @@ from its simulated exit distribution.
 
 ```sh
 bun sim launcher list                          # designs in configs/launchers
-bun sim launcher info example-underhand        # parts, materials, masses, wheel inertia, warnings
+bun sim launcher report pollen-v1              # recommended flywheel speed and how reliable it is
+bun sim launcher info example-underhand        # parts, materials, masses, wheel inertia, gaps, warnings
 bun sim launcher materials                     # the material library
 bun sim launcher shoot example-underhand --tps 1325            # one shot in detail
 bun sim launcher sweep example-underhand --speeds 1150:1450:25 --n 100 --from red-hive
-bun sim launcher sweep example-underhand --distance 40 --lateral 0 --burst 3
+bun sim launcher sweep example-underhand --distance 40 --lateral 0 --burst 3 --firing steady
 bun sim launcher sweep example-dual-turret --element nectar --cell-balls 3:nectar   # NECTAR, into a CELL holding 3
 bun sim launcher shoot example-dual-turret --bearing 30 --turn-with turret --distance 60
 bun sim launcher angles example-dual-turret --distance 60 --bearings=-60:60:15 --n 40   # robot vs turret aim
@@ -94,6 +95,30 @@ bun sim view                                   # http://127.0.0.1:5173/ -> Launc
 
 Speeds are the motor's encoder ticks/s, as the team's code sets them (`setVelocity`). Sweeps run on
 all cores and are saved in `runs/launcher/`; the page opens them, or runs new ones.
+
+### The reliability report
+
+`launcher report <design>` (or **reliability report** on the page) answers: at what flywheel speed
+should this launcher run, and how often will it score? For each element it fires:
+
+- the **gap** the ball is squeezed through, measured from the CAD (`src/launcher/gap.ts`): the
+  narrowest distance from the flywheel's surface to the back wall (or rollers), against the ball's
+  diameter. The squeeze decides how hard the wheel grips the ball, so it matters more than anything else;
+- a sweep of 900–1700 ticks/s, then a fine one around the best, **fired as the robot code fires**
+  (design `control`: flywheel from rest, the gate opens once it reaches 90 % of the target, the
+  balls go back to back, so the first ball meets a slower wheel than the rest);
+- the **recommended speed**: the best hit rate pooled over ±30 ticks/s, so a speed in the middle of a
+  wide plateau beats a lucky peak; the plateau (within 10 points); the rate at the code's target;
+  each ball of the burst; exit speed, angle, backspin at the CELL and the bounce-out share;
+- **what if the estimates are off**: the same shots with the ball 0.5 mm smaller or bigger, half
+  or twice as stiff, less wheel grip, the launcher 1 in lower or higher, the ball fed half as fast.
+  A large change means that number should be measured before the recommendation can be trusted.
+
+To check a new launcher: export it from Onshape as 3MF, copy one of the team's designs
+(`configs/launchers/pollen-v1.yaml`), set the file, the part rules, the mount and the feed (where the
+ball enters, from `bun sim launcher info` and the side view), then run the report.
+
+### The page
 
 The page (`/launcher`): the setup on the left (design, element, robot position, speeds, shots,
 burst); the hit rate against speed with its 95 % band and the best range shaded; where the shots go
@@ -109,7 +134,7 @@ description: ERROR404 POLLEN shooter, rev B
 robot: two-shooter-bot                  # for placing the robot on the field
 elements: [pollen]
 cad:
-  file: pollen-shooter.glb      # Onshape > Export > GLTF (single file). Metres, keeps part names.
+  file: pollen-shooter.3mf      # Onshape > Export > 3MF (or GLTF, or STL in mm). Keeps part names.
   forward: +x                   # which CAD axis points where the robot faces
   up: +z
   origin: [0, 0, 0]             # CAD point (CAD units) placed at `mount`
@@ -134,12 +159,23 @@ wheels:
     ratio: 1                    # wheel speed / motor speed
     pidf: { p: 10, i: 3, d: 0, f: 11.7 }   # the hub PIDF the code sets (default: SDK's)
     extraInertia: 0             # kg m^2 not in the CAD
+  counter:                      # a counter-roller geared to the flywheel (no motor of its own)
+    linkedTo: main
+    ratio: 0.5                  # roller rpm / flywheel rpm; it turns so the facing surfaces move together
+                                # (reverse: true for the other way)
+  # extra parts the CAD leaves out, e.g. rollers drawn as holes: cad.extraParts:
+  #   - { name: Roller 1, cylinder: { centerMm: [-127.7, 0, 72.0], axis: [0, 1, 0], diaMm: 22.4, widthMm: 30 } }
+control:                        # how the robot code fires (AutonomousUseThisCode)
+  targetTps: 1300               # setVelocity
+  gateAtFraction: 0.9           # gate opens once getVelocity() >= 0.9 x target, and stays open
+  gateDelayS: 0.15              # gate servo travel
+  burst: 3                      # balls back to back
 feed:
   atMm: [-60, 0, -40]           # ball centre where the gate releases it (launcher frame, mm)
   velocityMs: [0.4, 0, -0.2]
   intervalS: 0.28
-balls:                          # measured ball properties (defaults are estimates)
-  pollen: { squish: { forceN: 20, atMm: 10 }, restitution: 0.55 }
+balls:                          # only to override configs/hive.yaml `balls` (shared by every design)
+  pollen: { diaIn: 2.835, squish: { forceN: 60, atMm: 2 }, restitution: 0.55 }
 variation: { feedPositionMm: 1.5, squishPct: 10, frictionPct: 8, robotPositionIn: 0.5, robotHeadingDeg: 0.75 }
 calibration: { stiffness: 1.0, wheelFriction: 1.0 }   # written by `launcher fit`
 ```
@@ -253,6 +289,34 @@ observations:
    counts (`bouncedOut:` in observations, fitted by `launcher fit` as `cellRestitution` and
    `cellFriction`). The defaults reproduce what the team saw: shots without much spin stay,
    heavy backspin comes back out.
+
+## The team's launchers
+
+`configs/launchers/pollen-v1.yaml`, `pollen-roller-v1.yaml` and `pollen-nectar-v1.yaml`, from the
+Onshape exports in `configs/launchers/cad/`. The geometry is read from the CAD (comments in each file).
+Everything marked *(estimate)* there is a placeholder: the ball's size and stiffness (hive.yaml), the
+mount on the starter bot, the feed, the flywheel's mass, the roller ratio and the gate delay.
+
+| design | squeeze (72 mm POLLEN) | what the team saw |
+|---|---|---|
+| PollenLauncherV1 | 0.6 mm | about 80 % at 1300 |
+| PollenLauncherRollerV1 | 2.0 mm + 0.5 mm at two geared rollers | almost no backspin, but rarely scored |
+| PollenNectarLauncherV1 | 2.0 mm, the wall slides 20.5 mm out for NECTAR | fairly reliable; backspin, balls bounced out of the CELL |
+
+What decides each prediction, and so what to measure first:
+
+- **V1's squeeze is tiny** (0.6 mm), so its speed depends steeply on the ball's real diameter:
+  0.5 mm bigger or smaller moves the hit rate by ±40 points. Measure several balls with calipers.
+- **The rollers**: at a 2:1 gear ratio (roller rpm half the flywheel's) their surface moves at
+  about 0.12× the flywheel's, which takes only ~20 % off the backspin in the simulation. The team
+  saw backspin almost eliminated, which the simulation gives at a ratio of 2 or more, and then the
+  ball leaves 30–50 % faster and flies over the HIVE at 1300. Check the roller gearing; the speed
+  for that launcher should then come from the report with the real ratio.
+- **PollenNectarLauncherV1** depends strongly on how fast the ball is fed up into the pinch and on
+  the ball's stiffness. Bounce-outs appear in the simulation at higher speeds (1300+), but less
+  often than the team saw; calibrate the CELL's bounce (`bouncedOut:` observations).
+- Calibrate with `launcher fit` from hit counts at known speeds (e.g. V1: 20 shots at 1300 from
+  red-hive), then rerun the reports.
 
 ## What it does not model yet
 

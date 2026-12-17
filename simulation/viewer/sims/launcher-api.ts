@@ -6,17 +6,20 @@
  *   GET  /api/launcher/starts              named start poses
  *   GET  /api/launcher/runs                saved sweeps (runs/launcher/*.json), newest first
  *   GET  /api/launcher/runs/:file          one saved sweep
- *   POST /api/launcher/sweep               { design, element, placement, speeds, n, burst, seed } -> { job }
+ *   POST /api/launcher/sweep               { design, element, placement, speeds, n, burst?, firing?, seed } -> { job }
+ *   POST /api/launcher/report              { design, element?, placement, quick?, seed } -> { job }
  *   POST /api/launcher/angles              { design, element, alliance, distanceIn, bearings, turnWith, speeds, n, seed } -> { job }
  *   GET  /api/launcher/jobs/:id            { done, total, file?, error? }
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { listDesigns, loadDesign } from "../../src/launcher/design.ts";
+import { controlOf, listDesigns, loadDesign } from "../../src/launcher/design.ts";
 import { buildModel, surfaceSpeed } from "../../src/launcher/model.ts";
 import { sweepParallel } from "../../src/launcher/parallel.ts";
 import { angles } from "../../src/launcher/angles.ts";
 import { switchTimeS } from "../../src/launcher/actuators.ts";
+import { gapProfile } from "../../src/launcher/gap.ts";
+import { report } from "../../src/launcher/report.ts";
 import { loadStarts } from "../../src/sim/starts.ts";
 import type { Placement } from "../../src/launcher/shot.ts";
 
@@ -57,8 +60,9 @@ function designGeometry(name: string) {
     parts: mdl.parts.map((p) => ({ name: p.name, material: p.material.name, massG: Math.round(p.mass * 10000) / 10, massFrom: p.massFrom, wheel: p.wheel, contact: p.contact })),
     wheels: mdl.wheels.map((w) => ({
       name: w.name,
-      motor: w.motor.name,
-      ticksPerRev: w.motor.ticksPerRev,
+      motor: w.motor ? w.motor.name : `geared to ${w.link!.to} (x${Math.abs(w.link!.k)})`,
+      ticksPerRev: w.motor?.ticksPerRev ?? null,
+      link: w.link,
       ratio: w.ratio,
       inertiaKgMm2: Math.round(w.inertia * 1e6),
       axis: w.axis,
@@ -70,6 +74,11 @@ function designGeometry(name: string) {
     switchS: mdl.design.elements.length > 1 ? switchTimeS(mdl, mdl.design.elements[0]!, mdl.design.elements[1]!) : null,
     turret: mdl.turret ? { servo: mdl.turret.spec.name, ratio: mdl.turret.ratio, limitsDeg: mdl.turret.limitsDeg, feedTurns: mdl.turret.feedTurns, backlashDeg: mdl.turret.backlashDeg } : null,
     mount: mdl.design.mount,
+    control: mdl.design.control ? controlOf(mdl.design) : null,
+    gaps: mdl.design.elements.map((e) => {
+      const g = gapProfile(mdl, e);
+      return { element: e, ballDiaMm: g.ballDiaMm, minGapMm: g.minGapMm, squeezeMm: g.squeezeMm, rollerSqueezeMm: g.rollerSqueezeMm, pinchDeg: g.pinchDeg };
+    }),
     calibration: mdl.design.calibration ?? {},
     warnings: mdl.warnings,
     surfacePerTps: w0 ? surfaceSpeed(w0, 1) : 0,
@@ -87,6 +96,10 @@ function listRuns(dir: string) {
       const st = statSync(join(dir, f));
       try {
         const r = JSON.parse(readFileSync(join(dir, f), "utf8"));
+        if (r.kind === "report") {
+          const es = (r.elements ?? []).map((e: { element: string; recommended: { tps: number; rate: number } | null }) => `${e.element} ${e.recommended ? `${e.recommended.tps} (${Math.round(e.recommended.rate * 100)} %)` : "none"}`);
+          return { file: f, mtime: st.mtimeMs, kind: "report", design: r.design, element: (r.elements ?? []).map((e: { element: string }) => e.element).join("+"), placement: r.placement, n: 0, speeds: 0, best: null, summary: es.join(", ") };
+        }
         if (r.kind === "angles") {
           const ok = (r.rows ?? []).filter((x: { ok: boolean }) => x.ok);
           const top = ok.reduce((b: { rate: number; tps: number } | null, x: { best: { rate: number; tps: number } | null }) => (x.best && (!b || x.best.rate > b.rate) ? x.best : b), null);
@@ -134,9 +147,47 @@ export function launcherRoutes(runsDir: string) {
       if (!safe(f) || !existsSync(join(dir, f))) return bad("not found", 404);
       return new Response(readFileSync(join(dir, f)), { headers: { "content-type": "application/json", "cache-control": "no-cache" } });
     },
+    "/api/launcher/report": {
+      POST: async (req: Request) => {
+        let body: { design?: string; element?: string; placement?: Placement; quick?: boolean; seed?: number };
+        try {
+          body = await req.json();
+        } catch {
+          return bad("JSON body expected");
+        }
+        if (!body.design) return bad("design is required");
+        if (!body.placement) return bad("placement is required");
+        if (body.element !== undefined && body.element !== "pollen" && body.element !== "nectar") return bad("element: pollen or nectar");
+        let loaded;
+        try {
+          loaded = loadDesign(body.design);
+        } catch (e) {
+          return bad((e as Error).message);
+        }
+        const id = String(++jobSeq);
+        const job: Job = { done: 0, total: 1 };
+        jobs.set(id, job);
+        report(loaded, {
+          elements: body.element ? [body.element] : undefined,
+          placement: body.placement,
+          noSensitivity: !!body.quick,
+          seed: body.seed ?? 1,
+          onProgress: (d, t) => ((job.done = d), (job.total = t)),
+        })
+          .then((r) => {
+            mkdirSync(dir, { recursive: true });
+            const file = `${r.design}-report-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`;
+            writeFileSync(join(dir, file), JSON.stringify({ ...r, createdAt: new Date().toISOString() }));
+            job.file = file;
+            job.done = job.total;
+          })
+          .catch((e) => (job.error = (e as Error).message));
+        return Response.json({ job: id });
+      },
+    },
     "/api/launcher/sweep": {
       POST: async (req: Request) => {
-        let body: { design?: string; element?: string; placement?: Placement; speeds?: number[]; n?: number; burst?: number; seed?: number };
+        let body: { design?: string; element?: string; placement?: Placement; speeds?: number[]; n?: number; burst?: number; firing?: string; seed?: number };
         try {
           body = await req.json();
         } catch {
@@ -158,7 +209,7 @@ export function launcherRoutes(runsDir: string) {
         const id = String(++jobSeq);
         const job: Job = { done: 0, total: speeds.length * n };
         jobs.set(id, job);
-        sweepParallel(loaded, { element: body.element, placement: body.placement, speeds, n, burst: Math.max(1, Math.round(body.burst ?? 1)), seed: body.seed ?? 1, onProgress: (d) => (job.done = d) })
+        sweepParallel(loaded, { element: body.element, placement: body.placement, speeds, n, burst: body.burst ? Math.max(1, Math.round(body.burst)) : undefined, firing: body.firing === "steady" || body.firing === "gate" ? body.firing : undefined, seed: body.seed ?? 1, onProgress: (d) => (job.done = d) })
           .then((r) => {
             mkdirSync(dir, { recursive: true });
             const file = `${r.design}-${r.element}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`;

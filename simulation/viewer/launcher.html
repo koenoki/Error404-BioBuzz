@@ -23,7 +23,8 @@
         <label>Element <select id="element"></select></label>
         <fieldset>
           <legend>Study</legend>
-          <label class="row"><input type="radio" name="study" value="sweep" checked /> speed sweep from one spot</label>
+          <label class="row"><input type="radio" name="study" value="report" checked /> reliability report: recommended speed</label>
+          <label class="row"><input type="radio" name="study" value="sweep" /> speed sweep from one spot</label>
           <label class="row"><input type="radio" name="study" value="angles" /> angles: around the HIVE at a distance</label>
         </fieldset>
         <fieldset id="angles-setup" hidden>
@@ -43,7 +44,13 @@
           <label class="row"><input type="radio" name="place" value="distance" /> <input id="distance" type="number" value="40" min="5" max="120" step="1" aria-label="Distance (in)" /> in from the CELL opening</label>
           <label class="row sub">sideways <input id="lateral" type="number" value="0" step="1" aria-label="Sideways offset (in)" /> in</label>
         </fieldset>
-        <fieldset>
+        <fieldset id="report-setup">
+          <legend>Report</legend>
+          <label class="row"><input type="checkbox" id="r-all" checked /> every element the design fires</label>
+          <label class="row"><input type="checkbox" id="r-quick" /> quick: skip "what if the estimates are off"</label>
+          <p class="hint">Sweeps 900–1700 ticks/s, then finely around the best, fired as the robot code fires (design <code>control</code>). Takes ~10–40 s per element.</p>
+        </fieldset>
+        <fieldset id="speeds-setup">
           <legend>Flywheel speeds (motor ticks/s)</legend>
           <div class="row3">
             <label>from <input id="from" type="number" value="1100" step="25" /></label>
@@ -52,21 +59,29 @@
           </div>
           <p id="speed-hint" class="hint"></p>
         </fieldset>
-        <div class="row3">
+        <label id="firing-row" title="gate: as the robot code fires (from rest, the gate opens at 90 % of the target, balls back to back). steady: every burst from a settled flywheel.">firing <select id="firing"><option value="">design default</option><option value="gate">gate (as the code fires)</option><option value="steady">steady flywheel</option></select></label>
+        <div class="row3" id="n-row">
           <label>shots/speed <input id="n" type="number" value="40" min="1" max="2000" /></label>
-          <label title="Balls fired back to back at the feed interval: the flywheel dips and recovers between them">burst <input id="burst" type="number" value="1" min="1" max="8" /></label>
+          <label title="Balls fired back to back at the feed interval: the flywheel dips and recovers between them">burst <input id="burst" type="number" value="" placeholder="design" min="1" max="8" /></label>
           <label>seed <input id="seed" type="number" value="1" min="1" /></label>
         </div>
-        <button id="run" type="submit">Run sweep</button>
+        <button id="run" type="submit">Run report</button>
         <div id="progress" class="progress" hidden><div></div><span></span></div>
         <p id="error" class="error" role="alert" hidden></p>
         <details id="design-details">
-          <summary>Parts, materials, wheels, servos</summary>
+          <summary>Parts, materials, wheels, servos, gaps</summary>
           <div id="design-info"></div>
         </details>
       </form>
       <main class="dash-main lz-main">
-        <p id="empty" class="hint">Run a sweep, or pick a saved one.</p>
+        <p id="empty" class="hint">Run a report or a sweep, or pick a saved one.</p>
+        <section id="report" hidden>
+          <div class="section-head">
+            <h2>Reliability report</h2>
+            <span id="report-info" class="hint"></span>
+          </div>
+          <div id="report-body"></div>
+        </section>
         <section id="angles" hidden>
           <div class="section-head">
             <h2>Best hit rate around the HIVE (bearing, deg)</h2>

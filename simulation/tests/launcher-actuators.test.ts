@@ -10,7 +10,7 @@ import { buildModel, type LauncherModel } from "../src/launcher/model.ts";
 import { servoBodies, servoPosition, switchTimeS, turretFrame } from "../src/launcher/actuators.ts";
 import { bearingSpot, exitLine, resolvePose } from "../src/launcher/aim.ts";
 import { angles } from "../src/launcher/angles.ts";
-import { cloneDrive, makeBattery, makeDrive, NO_VARIATION, simulateShot, spinUp, type ShotResult } from "../src/launcher/shot.ts";
+import { cloneDrive, makeBattery, makeDrives, NO_VARIATION, simulateShot, spinUp, type ShotResult } from "../src/launcher/shot.ts";
 import type { BallKind } from "../src/physics/ball.ts";
 
 const DUAL = "example-dual-turret";
@@ -23,7 +23,7 @@ const variant = (edit: (d: LoadedDesign["design"]) => void): LoadedDesign => {
 };
 const shot = (mdl: LauncherModel, element: BallKind, turretDeg = 0, tps = 1300): ShotResult => {
   const b = makeBattery(mdl);
-  const d = mdl.wheels.map((w) => makeDrive(w, tps));
+  const d = makeDrives(mdl, tps);
   spinUp(d, b);
   return simulateShot(mdl, { element, pose: { x: 0, y: 0, h: 0, alliance: "red", turretDeg }, drives: d.map(cloneDrive), battery: b, variation: NO_VARIATION, noHive: true });
 };
@@ -80,7 +80,7 @@ describe("servos", () => {
     }
     // NECTAR with the wall left at the POLLEN setting is squeezed much harder
     const b = makeBattery(mdl);
-    const d = mdl.wheels.map((w) => makeDrive(w, 1300));
+    const d = makeDrives(mdl, 1300);
     spinUp(d, b);
     const tight = simulateShot(mdl, { element: "nectar", pose: { x: 0, y: 0, h: 0, alliance: "red" }, drives: d.map(cloneDrive), battery: b, variation: NO_VARIATION, noHive: true, servoPositions: { backwall: 0.3 } });
     expect(tight.peakSqueezeN).toBeGreaterThan(shot(mdl, "nectar").peakSqueezeN * 1.3);
