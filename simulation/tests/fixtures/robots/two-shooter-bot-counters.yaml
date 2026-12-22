@@ -1,0 +1,10 @@
+# two-shooter-bot with the ball-count sensors it does not have yet: one REV 2m Distance Sensor at
+# the top of each sorter slope, looking down it at the balls waiting there (I2C). Code counts the
+# balls on a slope as round((emptyIn - reading) / pitchIn) (tests/java/sorter/BallCounter.java).
+# Used by tests/two-shooter-bot.test.ts; move it back into configs/robots/two-shooter-bot.yaml once
+# the sensors are on the robot.
+extends: ../../../configs/robots/two-shooter-bot.yaml
+name: two-shooter-bot-counters
+queueSensors:
+  - { name: pollen_count, hub: expansion, port: 1, watches: pollen, emptyIn: 14.0, pitchIn: 2.8, noiseIn: 0.15 }   # (estimate)
+  - { name: nectar_count, hub: control,   port: 2, watches: nectar, emptyIn: 17.0, pitchIn: 3.6, noiseIn: 0.15 }   # (estimate)

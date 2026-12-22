@@ -39,7 +39,6 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
-import org.firstinspires.ftc.teamcode.mechanisms.BallCounter;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /**
@@ -56,8 +55,6 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     private Servo pollenGate = null;
     private DcMotor leftIntake = null;
     private DcMotor rightIntake = null;
-    // two-shooter-bot: counts the balls on the sorter's slopes, so the intake stops at 4 (G407)
-    private final BallCounter balls = new BallCounter();
     private boolean intakeOn = false;
 
     private Follower follower;
@@ -118,7 +115,6 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         rightIntake = hardwareMap.get(DcMotor.class, "right_intake");
         leftIntake.setDirection(DcMotor.Direction.FORWARD);
         rightIntake.setDirection(DcMotor.Direction.REVERSE);
-        balls.build(hardwareMap);
 
         pollenLauncher.setDirection(DcMotor.Direction.FORWARD);
         pollenLauncher.setZeroPowerBehavior(BRAKE);
@@ -256,23 +252,15 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     }
 
     /**
-     * While collecting: runs the intake only while the slopes hold fewer than 4 balls. A ball
-     * already on its way when the 4th was counted shows up as a 5th: drop it out of the POLLEN
-     * shooter at once (the flywheel is off, so it rolls out in front), a MOMENTARY 5th only.
+     * While collecting: runs the intake. Nothing counts the balls (the robot has no ball-count
+     * sensors yet), so G407 (at most 4 CONTROLLED) rests on the route and the sorter: the GARDEN
+     * holds only POLLEN, and the POLLEN slope takes 4 (a 5th stays on the floor). Do not run the
+     * intake where NECTAR lies: those would go to the NECTAR slope on top of the 4.
      */
     private void serviceIntake() {
         if (!intakeOn) return;
-        balls.update();
-        double power = balls.roomForMore() ? 1.0 : 0.0;
-        leftIntake.setPower(power);
-        rightIntake.setPower(power);
-        if (balls.overLimit() && balls.pollen() > 0) {
-            pollenGate.setPosition(POLLEN_GATE_OPEN);
-            ElapsedTime drop = new ElapsedTime();
-            while (opModeIsActive() && drop.seconds() < 0.4) follower.update();
-            pollenGate.setPosition(POLLEN_GATE_CLOSED);
-        }
-        telemetry.addData("Balls", "POLLEN %d, NECTAR %d", balls.pollen(), balls.nectar());
+        leftIntake.setPower(1.0);
+        rightIntake.setPower(1.0);
     }
 
     /**
