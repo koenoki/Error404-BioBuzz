@@ -32,8 +32,9 @@ drivetrain:
 # with the Pinpoint tuner and copy the result here and into Constants.java.
 pinpoint: { name: pinpoint, hub: control, port: 1, xPodOffsetIn: -3.0, yPodOffsetIn: -6.5 }
 
-# 4 per slope: up to 8 held. More than 4 is a G407 violation; the code has to stop at 4.
-capacity: 8
+# About 6 per slope (estimate, the team's guess): up to 12 held. More than 4 is G407: the simulator
+# scores a STRATEGIC one (6+ at once, or repeated/long 5s) as a MAJOR FOUL, 20 points to the opponent.
+capacity: 12
 
 launchers:
   - name: pollen
@@ -60,7 +61,7 @@ intake:
   # at the back, the full width between the shooters' corners
   zone: { xMinIn: -12.75, xMaxIn: -8.25, yMinIn: -7.5, yMaxIn: 7.5 }
   routes: { pollen: pollen, nectar: nectar }
-  routeCapacity: { pollen: 4, nectar: 4 }
+  routeCapacity: { pollen: 6, nectar: 6 }   # (estimate)
   sortDelayS: 0.5
 
 # No ball-count sensors yet: nothing on the robot sees the balls on the slopes. The planned REV 2m

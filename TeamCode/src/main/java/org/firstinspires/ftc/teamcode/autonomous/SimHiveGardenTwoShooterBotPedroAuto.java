@@ -253,9 +253,10 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
 
     /**
      * While collecting: runs the intake. Nothing counts the balls (the robot has no ball-count
-     * sensors yet), so G407 (at most 4 CONTROLLED) rests on the route and the sorter: the GARDEN
-     * holds only POLLEN, and the POLLEN slope takes 4 (a 5th stays on the floor). Do not run the
-     * intake where NECTAR lies: those would go to the NECTAR slope on top of the 4.
+     * sensors yet) and each slope holds about 6, so G407 (at most 4 CONTROLLED) rests on the route:
+     * the volley before fires the preload until empty, and the GARDEN holds only 4 POLLEN. Taking
+     * more than 4 by accident is a warning; 6+ (or repeated 5s) is a MAJOR FOUL, 20 points to the
+     * opponent. Do not run the intake where other balls lie.
      */
     private void serviceIntake() {
         if (!intakeOn) return;
