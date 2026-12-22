@@ -87,15 +87,20 @@ describe("two-shooter-bot", () => {
     expect(counted(s, "nectar_count")).toBe(1);
   });
 
-  test("a full POLLEN slope takes no 5th POLLEN: it stays on the floor", async () => {
+  test("the POLLEN slope takes 6 (4 preloaded + 2), a 7th stays on the floor: G407 STRATEGIC, -20", async () => {
     const s = await make();
     s.waitForStart();
-    s.testInsert("pollen", 1, { field: { xIn: -40 - 10.5, yIn: -30 } });
     intake(s, 1);
-    s.sleep(2);
+    for (let k = 0; k < 3; k++) {
+      s.testInsert("pollen", 1, { field: { xIn: -40 - 10.5, yIn: -30 } });
+      s.sleep(1.5);
+    }
+    s.finishMatch();
     const r = s.result();
-    expect(r.maxHeld).toBe(4);
-    expect(r.g407.instances).toBe(0);
+    expect(r.maxHeld).toBe(6);
+    expect(r.g407.strategic).toBe(true);
+    expect(r.foulPoints).toBe(FOULS.major);
+    expect(r.score).toBe(r.autoPoints - 20);
   });
 
   test("the starter bot has no slope sensors and no sorter delay", () => {

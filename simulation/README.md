@@ -165,11 +165,13 @@ Launchers carry `spin.backspinRatio` in the robot config; backspin also lifts th
 |---|---|
 | `starter-bot` | goBILDA's FTC StarterBot with Mecanum Wheels (BIOBUZZ), 17.8 x 17.8 x 12.2 in, with the team's hardware map: POLLEN and NECTAR launcher, dual intake, 4 elements |
 | `starter-bot-vision` | the starter bot plus a goBILDA Pinpoint, for the vision autonomous |
-| `two-shooter-bot` | ERROR404's robot (with a goBILDA Pinpoint for Pedro Pathing): an 18 in cube, intake at the back, two underhand shooters in the front corners (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, 4 each, 0.5 s from intake to slope) |
+| `two-shooter-bot` | ERROR404's robot (with a goBILDA Pinpoint for Pedro Pathing): an 18 in cube, intake at the back, two underhand shooters in the front corners (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, about 6 each, 0.5 s from intake to slope) |
 
-`two-shooter-bot` can physically hold 8, so its code has to stop at 4. It has no ball-count sensors
-yet, so its autos count nothing: they run the intake only along the GARDEN, which holds only POLLEN,
-and the POLLEN slope takes 4 (a 5th stays on the floor). The planned sensors (a REV 2m Distance
+`two-shooter-bot` can physically hold about 12 (6 per slope), so taking more than 4 is possible:
+G407 then costs a VERBAL WARNING, and a MAJOR FOUL (20 points to the opponent, scored as -20) when
+STRATEGIC (6+ at once, 2+ instances of 5+ for over 3 s, or 3+ instances). It has no ball-count sensors
+yet, so its autos count nothing: they run the intake only along the GARDEN (4 POLLEN) after firing
+the preload until empty. The planned sensors (a REV 2m Distance
 Sensor looking down each slope, `queueSensors`: `pollen_count`, `nectar_count`; every ball waiting on
 a slope shortens the reading by one diameter) are modelled in
 `tests/fixtures/robots/two-shooter-bot-counters.yaml`, with `tests/java/sorter/BallCounter.java`
