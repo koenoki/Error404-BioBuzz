@@ -63,11 +63,8 @@ intake:
   routeCapacity: { pollen: 4, nectar: 4 }
   sortDelayS: 0.5
 
-# One REV 2m Distance Sensor at the top of each slope, looking down it at the balls waiting there
-# (I2C). Code counts the balls on a slope as round((emptyIn - reading) / pitchIn).
-queueSensors:
-  - { name: pollen_count, hub: expansion, port: 1, watches: pollen, emptyIn: 14.0, pitchIn: 2.8, noiseIn: 0.15 }
-  - { name: nectar_count, hub: control,   port: 2, watches: nectar, emptyIn: 17.0, pitchIn: 3.6, noiseIn: 0.15 }
+# No ball-count sensors yet: nothing on the robot sees the balls on the slopes. The planned REV 2m
+# Distance Sensors (pollen_count, nectar_count) are in tests/fixtures/robots/two-shooter-bot-counters.yaml.
 
 visual:
   color: "#3d4a5c"

@@ -6,7 +6,6 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
-import org.firstinspires.ftc.teamcode.mechanisms.BallCounter;
 
 /**
  * two-shooter-bot drill: fire POLLEN until 2 are left (counted by the slope sensor), then back slowly over

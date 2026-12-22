@@ -1,6 +1,6 @@
 /**
  * two-shooter-bot (configs/robots/two-shooter-bot.yaml): the sorter (0.5 s to a slope, 4 per slope), the slope
- * distance sensors the code counts with, and G407's penalty (Competition Manual TU13: VERBAL
+ * distance sensors it does not have yet (tests/fixtures/robots/two-shooter-bot-counters.yaml), and G407's penalty (Competition Manual TU13: VERBAL
  * WARNING; MAJOR FOUL + YELLOW CARD per MATCH if STRATEGIC).
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -15,6 +15,7 @@ import type { DistancePort, MotorPort } from "../src/sdk/ports.ts";
 import { FOULS, ZONES } from "../src/field/spec.ts";
 
 const twoShooterBot = loadRobotConfig(join(import.meta.dir, "../configs/robots/two-shooter-bot.yaml"));
+const withCounters = loadRobotConfig(join(import.meta.dir, "fixtures/robots/two-shooter-bot-counters.yaml"));
 const starter = loadRobotConfig(join(import.meta.dir, "../configs/robots/starter-bot.yaml"));
 let sim: Simulation | null = null;
 afterEach(() => {
@@ -40,7 +41,7 @@ function intake(s: Simulation, power: number) {
 
 /** Balls the code would count on a slope from its sensor, as BallCounter does. */
 function counted(s: Simulation, sensor: "pollen_count" | "nectar_count"): number {
-  const q = twoShooterBot.queueSensors!.find((x) => x.name === sensor)!;
+  const q = withCounters.queueSensors!.find((x) => x.name === sensor)!;
   const inches = (s.device(sensor) as DistancePort).distanceMm / 25.4;
   return Math.max(0, Math.min(4, Math.round((q.emptyIn - inches) / q.pitchIn)));
 }
@@ -55,8 +56,13 @@ describe("two-shooter-bot", () => {
     expect(twoShooterBot.intake!.zone.xMaxIn).toBeLessThan(0);
   });
 
-  test("the slope sensors count the 4 preloaded POLLEN and an empty NECTAR slope", async () => {
-    const s = await make();
+  test("has no ball-count sensors (not on the robot yet)", () => {
+    expect(twoShooterBot.queueSensors).toBeUndefined();
+    expect(withCounters.queueSensors!.map((q) => q.name)).toEqual(["pollen_count", "nectar_count"]);
+  });
+
+  test("the slope sensors (fixture) count the 4 preloaded POLLEN and an empty NECTAR slope", async () => {
+    const s = await make(withCounters);
     s.waitForStart();
     s.sleep(0.1);
     expect(counted(s, "pollen_count")).toBe(4);
@@ -64,7 +70,7 @@ describe("two-shooter-bot", () => {
   });
 
   test("a ball taken in is CONTROLLED at once but reaches its slope (and the sensor) 0.5 s later", async () => {
-    const s = await make();
+    const s = await make(withCounters);
     s.waitForStart();
     // a NECTAR just behind the robot, in the intake's reach
     s.testInsert("nectarRed", 1, { field: { xIn: -40 - 10.5, yIn: -30 } });
@@ -153,7 +159,7 @@ describe("G407 penalty", () => {
   });
 });
 
-describe("BallCounter (TeamCode) in a match", () => {
+describe("BallCounter (fixture, sensors not on the robot yet) in a match", () => {
   // 2 POLLEN kept, then 4 NECTAR in a row behind the robot: 6 would be in reach
   const drill = (): Scenario => ({
     ...defaultScenario(OPEN, 1),
@@ -163,7 +169,7 @@ describe("BallCounter (TeamCode) in a match", () => {
 
   test("with the guard it stops at 4; a 5th already in the sorter is dropped at once: a warning, no foul", async () => {
     const op = await compileOpMode("sorter.IntakeDrill", [join(import.meta.dir, "java"), TEAMCODE_ROOT]);
-    const r = await runMatch(op, twoShooterBot, drill(), { record: true });
+    const r = await runMatch(op, withCounters, drill(), { record: true });
     expect(r.result.crashed).toBeNull();
     const final = r.replay!.telemetry.flatMap((f) => f.lines).filter((l) => l.startsWith("final")).pop();
     expect(final).toBe("final : 1 POLLEN 3 NECTAR");
@@ -174,7 +180,7 @@ describe("BallCounter (TeamCode) in a match", () => {
 
   test("without it the robot takes 6: G407 STRATEGIC, a MAJOR FOUL", async () => {
     const op = await compileOpMode("sorter.IntakeDrillNoGuard", [join(import.meta.dir, "java"), TEAMCODE_ROOT]);
-    const r = await runMatch(op, twoShooterBot, drill(), { record: false });
+    const r = await runMatch(op, withCounters, drill(), { record: false });
     expect(r.result.crashed).toBeNull();
     expect(r.result.maxHeld).toBe(6);
     expect(r.result.g407.strategic).toBe(true);
@@ -188,6 +194,8 @@ describe("Pedro Pathing on two-shooter-bot", () => {
     const r = await runMatch(op, twoShooterBot, defaultScenario(resolveStart("red-hive"), 1), { record: false });
     expect(r.result.crashed).toBeNull();
     expect(r.result.tips).toBeGreaterThan(0);
+    expect(r.result.maxHeld).toBeLessThanOrEqual(4); // no ball counting: the GARDEN and the POLLEN slope keep it at 4
+    expect(r.result.g407.instances).toBe(0);
     expect(r.result.park).toBe(true);
     expect(r.result.leave).toBe(true);
     // parks at about (-60, 20.5), straight up the lane from the audience wall (no trip to the far wall,

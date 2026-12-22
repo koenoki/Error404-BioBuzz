@@ -31,7 +31,7 @@ test("a stored version runs as that version, is recorded, and an unknown one is 
   const src = await Bun.file(join(teamcode, "org/firstinspires/ftc/teamcode/autonomous/SimHiveGardenTwoShooterBotAuto.java")).text();
   writeFileSync(join(pkg, "SimHiveGardenTwoShooterBotAuto.java"), src.replace("POLLEN_TARGET_VELOCITY = 1125;", "POLLEN_TARGET_VELOCITY = 1150;"));
   const old = (await checkAutos([root, teamcode], { version: true })).find((c) => c.fqn === FQN)!;
-  expect(old.version!.files.map((f) => f.from.startsWith("TeamCode/"))).toEqual([false, true]); // the auto from the copy, then BallCounter from TeamCode
+  expect(old.version!.files.map((f) => f.from.startsWith("TeamCode/"))).toEqual([false]); // the auto, from the copy
 
   const post = (body: unknown) => routes["/api/match/run"].POST(new Request("http://x/api/match/run", { method: "POST", body: JSON.stringify(body) }));
   const res = await post({ robot: "two-shooter-bot", opmode: FQN, version: old.version!.id });

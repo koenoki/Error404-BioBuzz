@@ -167,12 +167,15 @@ Launchers carry `spin.backspinRatio` in the robot config; backspin also lifts th
 | `starter-bot-vision` | the starter bot plus a goBILDA Pinpoint, for the vision autonomous |
 | `two-shooter-bot` | ERROR404's robot (with a goBILDA Pinpoint for Pedro Pathing): an 18 in cube, intake at the back, two underhand shooters in the front corners (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, 4 each, 0.5 s from intake to slope) |
 
-`two-shooter-bot` can physically hold 8, so its code has to stop at 4. Each slope has a REV 2m Distance
-Sensor looking down it (`queueSensors`: `pollen_count`, `nectar_count`); every ball waiting on a
-slope shortens the reading by one diameter. `TeamCode/.../mechanisms/BallCounter.java` turns the
-readings into counts; the intake runs only while `roomForMore()`. A ball on its way down the
-sorter is CONTROLLED but not yet seen, so a 5th can still arrive: `overLimit()` says so, and the
-code drops one at once (a MOMENTARY 5th, let go, is not STRATEGIC). In the simulator +x is the
+`two-shooter-bot` can physically hold 8, so its code has to stop at 4. It has no ball-count sensors
+yet, so its autos count nothing: they run the intake only along the GARDEN, which holds only POLLEN,
+and the POLLEN slope takes 4 (a 5th stays on the floor). The planned sensors (a REV 2m Distance
+Sensor looking down each slope, `queueSensors`: `pollen_count`, `nectar_count`; every ball waiting on
+a slope shortens the reading by one diameter) are modelled in
+`tests/fixtures/robots/two-shooter-bot-counters.yaml`, with `tests/java/sorter/BallCounter.java`
+turning the readings into counts: the intake runs only while `roomForMore()`, and since a ball on its
+way down the sorter is CONTROLLED but not yet seen, a 5th can still arrive: `overLimit()` says so, and
+the code drops one at once (a MOMENTARY 5th, let go, is not STRATEGIC). In the simulator +x is the
 shooter side, which is the way positive drive power moves it, so the team's code drives as on the
 real robot.
 

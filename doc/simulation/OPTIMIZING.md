@@ -294,8 +294,9 @@ Train set, 48 scenarios each:
 - HiveGardenSafe unchanged on two-shooter-bot turns 180° for the GARDEN pass, which puts two-shooter-bot's back
   intake away from the balls: no pickups. Its one-at-a-time firing at 1200 ticks/s also suits
   two-shooter-bot's lob poorly.
-- HGSTwoShooterBot keeps the route but never turns (back intake to the wall, shooters to the HIVE), counts
-  the balls with `BallCounter`, and fires at 1125 ticks/s: 1100 23.4, 1125 23.8, 1150 21.8,
+- HGSTwoShooterBot keeps the route but never turns (back intake to the wall, shooters to the HIVE), counted
+  the balls with `BallCounter` (since removed: the robot has no ball-count sensors yet; the autos now
+  rely on the GARDEN holding only POLLEN and the 4-ball POLLEN slope), and fires at 1125 ticks/s: 1100 23.4, 1125 23.8, 1150 21.8,
   1175 18.8, 1200 14.7, 1225 9.7, 1250 8.4. Steady-speed shots need less than the team's 1225,
   which fires while the flywheel sags.
 - No run held more than 4: in AUTO only POLLEN is on the field, and the 4 preloads fill the POLLEN

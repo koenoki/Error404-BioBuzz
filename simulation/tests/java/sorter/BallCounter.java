@@ -1,10 +1,13 @@
-package org.firstinspires.ftc.teamcode.mechanisms;
+package sorter;
 
 import com.qualcomm.robotcore.hardware.DistanceSensor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
 /**
+ * Test fixture (was TeamCode's mechanisms.BallCounter until the robot turned out not to have the
+ * sensors yet): runs on tests/fixtures/robots/two-shooter-bot-counters.yaml, which adds them.
+ *
  * Counts the POLLEN and NECTAR waiting on the sorter's two slopes, so the robot never CONTROLS
  * more than 4 SCORING ELEMENTS (G407).
  *
