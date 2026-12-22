@@ -45,7 +45,8 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
  * SimHiveGardenTwoShooterBotAuto with Pedro Pathing: the same plan (preload volley from the start, the
  * GARDEN along the audience wall, a second volley from the start, park in the audience half of the LOADING ZONE), but
  * every move is a Pedro path on the Pinpoint instead of encoder dead-reckoning and wall bumps.
- * Constants (pedro/Constants.java) are tuned in the simulator, not yet on the robot.
+ * Constants (pedro/Constants.java): drivetrain and Pinpoint from the team's AutoTune on the robot,
+ * Foresight still tuned in the simulator only.
  */
 @Autonomous(name = "Sim: Hive Garden (two-shooter-bot, Pedro)", group = "ERROR404")
 public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
@@ -53,6 +54,8 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     private DcMotorEx pollenLauncher = null;
     private Servo nectarGate = null;
     private Servo pollenGate = null;
+    private Servo flower1 = null;
+    private Servo flower2 = null;
     private DcMotor leftIntake = null;
     private DcMotor rightIntake = null;
     private boolean intakeOn = false;
@@ -66,19 +69,21 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     // ==========================================
     // TUNING VARIABLES
     // ==========================================
-    // Launcher Settings (as SimHiveGardenTwoShooterBotAuto)
-    public final int POLLEN_TARGET_VELOCITY = 1125;
-    public final double VELOCITY_TOLERANCE = 0.05;
-    public final double SETTLED_CHANGE = 0.005;
-    public final double RECOVER_SECONDS = 0.15;
-    public final int POLLEN_SHOTS = 4;
+    // Launcher Settings (as SimHiveGardenTwoShooterBotAuto and the team's autos): the gate opens once
+    // the flywheel is at 90 % of its speed and stays open, so the balls go through back to back.
+    public final int POLLEN_TARGET_VELOCITY = 1200;
+    public final double POLLEN_MIN_GATE_VELOCITY = POLLEN_TARGET_VELOCITY * 0.90;
+    public final double POLLEN_SPINUP_MAX_S = 2.0;   // open the gate anyway after this long
+    public final double POLLEN_GATE_OPEN_S = 1.5;    // (estimate) gate open: long enough for 4 balls; tune on the robot
 
     // Route (inches, degrees) in red's field frame (+x toward the blue wall, +y away from the
     // audience); the blue start is the same route seen from the other side of the field.
     // Start: behind our HIVE, flush against the audience wall, shooters facing the raised CELL.
-    // two-shooter-bot never turns: the GARDEN pass strafes along the wall with the back intake over the balls.
-    public final double START_X = -12.75, START_Y = -63.0, START_HEADING_DEG = 90.0;
-    public final double GARDEN_Y = -59.5;             // robot centre: the back intake reaches the balls against the wall
+    // Positive drive power moves two-shooter-bot toward its INTAKE and the shooters fire out of the
+    // back, so it starts FACING the audience wall (heading -90), as in the team's Pedro autos.
+    // It never turns: the GARDEN pass strafes along the wall with the intake over the balls.
+    public final double START_X = -12.75, START_Y = -63.0, START_HEADING_DEG = -90.0;
+    public final double GARDEN_Y = -59.5;             // robot centre: the intake reaches the balls against the wall
     public final double GARDEN_DWELL_S = 1.0;         // intake on at the GARDEN end, for the last ball
     public final double GARDEN_START_X = -46.0, GARDEN_END_X = -63.0;
     public final double GARDEN_SPEED = 0.3;           // fraction of top speed along the balls
@@ -102,6 +107,7 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     public final double POLLEN_GATE_CLOSED = 0.0;
     public final double POLLEN_GATE_OPEN = 0.3;
     public final double NECTAR_GATE_CLOSED = 0.0;
+    public final double FLOWER_UP = 0.0;
 
     private final double H = Math.toRadians(START_HEADING_DEG);
 
@@ -113,6 +119,10 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         pollenGate = hardwareMap.get(Servo.class, "pollen_gate");
         leftIntake = hardwareMap.get(DcMotor.class, "left_intake");
         rightIntake = hardwareMap.get(DcMotor.class, "right_intake");
+        flower1 = hardwareMap.get(Servo.class, "flower1");
+        flower2 = hardwareMap.get(Servo.class, "flower2");
+        flower1.setDirection(Servo.Direction.REVERSE);
+        flower2.setDirection(Servo.Direction.FORWARD);
         leftIntake.setDirection(DcMotor.Direction.FORWARD);
         rightIntake.setDirection(DcMotor.Direction.REVERSE);
 
@@ -123,6 +133,8 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
 
         nectarGate.setPosition(NECTAR_GATE_CLOSED);
         pollenGate.setPosition(POLLEN_GATE_CLOSED);
+        flower1.setPosition(FLOWER_UP);
+        flower2.setPosition(FLOWER_UP);
 
         // Pedro: the drivetrain, Pinpoint and Foresight constants of two-shooter-bot; this OpMode keeps
         // the Foresight config so it can slow down the GARDEN pass.
@@ -163,13 +175,11 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         // start heading error), and shoot again from the start, where the velocity is tuned
         pollenLauncher.setVelocity(POLLEN_TARGET_VELOCITY);
         go(START_X, GARDEN_Y);
-        backToWall();
+        forwardToWall();
         follower.hold(follower.pose());
         volleyDeadlineS = LAST_SHOT_BY_S;   // always leave time to park
         fireVolley();
-        waitSeconds(0.25); // let the gate close before moving
         pollenLauncher.setVelocity(0);
-        pollenGate.setPosition(POLLEN_GATE_CLOSED);
 
         // 4. park in the audience half of the LOADING ZONE, off the wall (always: PARK 5 + LEAVE 3)
         go(START_X, GARDEN_Y);
@@ -205,16 +215,16 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         follower.hold(path.endPose());
     }
 
-    /** Backs into the audience wall and resets y there (see bumpWall). */
-    private void backToWall() {
-        bumpWall(-0.3, 0);
+    /** Drives forward into the audience wall it faces and resets y there (see bumpWall). */
+    private void forwardToWall() {
+        bumpWall(0.3, 0);
         Pose p = follower.pose();
         follower.setPose(new Pose(p.x(), START_Y, p.heading()));
     }
 
-    /** Strafes left into our alliance wall and resets x there (see bumpWall). */
+    /** Strafes right (the robot faces the audience) into our alliance wall and resets x there (see bumpWall). */
     private void strafeToWall() {
-        bumpWall(0, 0.35);
+        bumpWall(0, -0.35);
         Pose p = follower.pose();
         follower.setPose(new Pose(WALL_X, p.y(), p.heading()));
     }
@@ -254,7 +264,7 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     /**
      * While collecting: runs the intake. Nothing counts the balls (the robot has no ball-count
      * sensors yet) and each slope holds about 6, so G407 (at most 4 CONTROLLED) rests on the route:
-     * the volley before fires the preload until empty, and the GARDEN holds only 4 POLLEN. Taking
+     * the volley before keeps the gate open until the preload is gone, and the GARDEN holds only 4 POLLEN. Taking
      * more than 4 by accident is a warning; 6+ (or repeated 5s) is a MAJOR FOUL, 20 points to the
      * opponent. Do not run the intake where other balls lie.
      */
@@ -265,41 +275,30 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     }
 
     /**
-     * Fires stored POLLEN one ball at a time at a settled flywheel speed; stops after POLLEN_SHOTS,
-     * or when opening the gate launches nothing (empty), or at volleyDeadlineS (time to park).
+     * Fires the stored POLLEN as the team's autos do: once the flywheel reaches 90 % of its target
+     * the gate opens and stays open for POLLEN_GATE_OPEN_S, so the balls feed back to back (no
+     * waiting for the speed to recover between them), holding the shooting pose. Stops early at
+     * volleyDeadlineS (time to park).
      */
     private void fireVolley() {
-        int fired = 0;
-        ElapsedTime steady = new ElapsedTime();
-        ElapsedTime fireTimer = new ElapsedTime();
-        double settledAt = pollenLauncher.getVelocity();
-        while (opModeIsActive() && fired < POLLEN_SHOTS && fireTimer.seconds() < 12
-                && matchTime.seconds() < volleyDeadlineS) {
-            double v = pollenLauncher.getVelocity();
-            if (Math.abs(v - POLLEN_TARGET_VELOCITY) > VELOCITY_TOLERANCE * POLLEN_TARGET_VELOCITY
-                    || Math.abs(v - settledAt) > SETTLED_CHANGE * POLLEN_TARGET_VELOCITY) {
-                steady.reset();
-                settledAt = v;
-            }
-            if (steady.seconds() >= RECOVER_SECONDS) {
-                // open until the flywheel slows (a ball went through), then close at once
-                double before = v;
-                pollenGate.setPosition(POLLEN_GATE_OPEN);
-                ElapsedTime open = new ElapsedTime();
-                while (opModeIsActive() && open.seconds() < 0.6 && pollenLauncher.getVelocity() > before * 0.96) {
-                    follower.update();   // keep holding the shooting pose
-                }
-                pollenGate.setPosition(POLLEN_GATE_CLOSED);
-                if (pollenLauncher.getVelocity() > before * 0.96) break;   // nothing went through: empty
-                fired++;
-                steady.reset();
-            }
+        ElapsedTime spinUp = new ElapsedTime();
+        while (opModeIsActive() && pollenLauncher.getVelocity() < POLLEN_MIN_GATE_VELOCITY
+                && spinUp.seconds() < POLLEN_SPINUP_MAX_S && matchTime.seconds() < volleyDeadlineS) {
             follower.update();
-            telemetry.addData("Autonomous Step", "Firing Pollen %d/%d", fired + 1, POLLEN_SHOTS);
-            telemetry.addData("Velocity", v);
+            telemetry.addData("Autonomous Step", "Spinning up");
+            telemetry.addData("Velocity", pollenLauncher.getVelocity());
             telemetry.update();
         }
-        waitSeconds(0.25); // let the gate close
+        pollenGate.setPosition(POLLEN_GATE_OPEN);
+        ElapsedTime open = new ElapsedTime();
+        while (opModeIsActive() && open.seconds() < POLLEN_GATE_OPEN_S && matchTime.seconds() < volleyDeadlineS) {
+            follower.update();   // keep holding the shooting pose
+            telemetry.addData("Autonomous Step", "Firing Pollen");
+            telemetry.addData("Velocity", pollenLauncher.getVelocity());
+            telemetry.update();
+        }
+        pollenGate.setPosition(POLLEN_GATE_CLOSED);
+        waitSeconds(0.25); // let the gate close before moving
     }
 
 }

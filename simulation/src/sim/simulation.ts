@@ -149,9 +149,10 @@ const AUTO_S = ROBOT_RULES.autoSeconds;
  * its alliance wall, `yIn: "wall"` against the end wall behind its own HIVE's raised cell, at its
  * final heading (heading error included), as the drive team pushes it against the wall (G304.C):
  * the part of the placement error normal to that wall does not apply. Shared with the launcher
- * simulator, which places its robot the same way.
+ * simulator, which places its robot the same way. An "aim:<alliance>" heading turns the robot's
+ * launchers (the first launcher's yaw, or `aimYawDeg`) toward that CELL.
  */
-export function placeStart(s: StartPose, e: { xIn: number; yIn: number; headingDeg: number }, r: RobotConfig, hiveUp: Record<Alliance, CellSide>, open = false): { x: number; y: number; h: number } {
+export function placeStart(s: StartPose, e: { xIn: number; yIn: number; headingDeg: number }, r: RobotConfig, hiveUp: Record<Alliance, CellSide>, open = false, aimYawDeg?: number): { x: number; y: number; h: number } {
   if (open) {
     // open floor: the given pose, or the origin facing +x
     const h = typeof s.heading === "number" ? s.heading : 0;
@@ -168,11 +169,14 @@ export function placeStart(s: StartPose, e: { xIn: number; yIn: number; headingD
     const v = fp.map((q) => q[axis]);
     return sign < 0 ? -FIELD.halfIn - Math.min(...v) : FIELD.halfIn - Math.max(...v);
   };
+  const aimYaw = ((aimYawDeg ?? (r.launchers ?? [])[0]?.exit.yawDeg ?? 0) * Math.PI) / 180;
   const headingAt = (x: number, y: number) => {
     if (typeof s.heading === "number") return (s.heading * Math.PI) / 180;
     const target = s.heading.startsWith("aim:") ? (s.heading.slice(4) as Alliance) : s.alliance;
     const f = cellFrame(target, hiveUp[target], restTilt(hiveUp[target]));
-    return Math.atan2(f.openingCenter.y - m(y), f.openingCenter.x - m(x));
+    // "aim" turns the robot's launchers toward the CELL, not its +x: a robot that shoots out of
+    // its back (two-shooter-bot, launcher yaw 180) faces away from the HIVE
+    return Math.atan2(f.openingCenter.y - m(y), f.openingCenter.x - m(x)) - aimYaw;
   };
   const wallAxis = s.xIn === "wall" ? "x" : s.yIn === "wall" ? "y" : null;
   let x = s.xIn === "wall" ? xSign * (FIELD.halfIn - r.lengthIn / 2) : s.xIn + e.xIn;

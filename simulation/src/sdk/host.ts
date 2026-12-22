@@ -91,10 +91,13 @@ export function host(): Host {
   return current;
 }
 
-/** Called by translated code at the top of every loop body. */
+/**
+ * Called by translated code at the top of every loop body. Outside a match (a static initializer
+ * run when its class is first loaded, e.g. Pedro configs in pedro/Constants.java) it costs nothing.
+ */
 export function $loop(): void {
-  const h = current!;
-  h.charge(h.costs.loop);
+  const h = current;
+  if (h) h.charge(h.costs.loop);
 }
 
 /** Thrown to unwind OpMode code when the simulator stops it. Cannot be caught by robot code. */

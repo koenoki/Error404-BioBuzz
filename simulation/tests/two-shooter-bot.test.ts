@@ -24,7 +24,7 @@ afterEach(() => {
   sim = null;
 });
 
-/** Open floor on our side, facing +X: the intake (at the back) faces -X. */
+/** Open floor on our side, facing +X: the intake (at the front) faces +X too. */
 const OPEN: StartPose = { alliance: "red", xIn: -40, yIn: -30, heading: 0 };
 
 async function make(robot = twoShooterBot, start: StartPose = OPEN) {
@@ -52,8 +52,12 @@ describe("two-shooter-bot", () => {
     const s = await make(twoShooterBot, resolveStart("red-hive"));
     s.waitForStart();
     expect(s.result().startViolations).toEqual([]);
-    expect(twoShooterBot.launchers!.every((l) => l.exit.xIn > 0 && l.exit.zIn >= 9 && l.exit.zIn <= 10)).toBe(true);
-    expect(twoShooterBot.intake!.zone.xMaxIn).toBeLessThan(0);
+    // the shooters fire out of the back (-x), the intake is at the front (team's Pedro autos)
+    expect(twoShooterBot.launchers!.every((l) => l.exit.xIn < 0 && l.exit.yawDeg === 180 && l.exit.zIn >= 9 && l.exit.zIn <= 10)).toBe(true);
+    expect(twoShooterBot.intake!.zone.xMinIn).toBeGreaterThan(0);
+    // aimed at the raised (audience) CELL from the audience wall: the robot faces the wall, -y
+    const h = s.startPose().h;
+    expect(Math.abs(Math.atan2(Math.sin(h + Math.PI / 2), Math.cos(h + Math.PI / 2)))).toBeLessThan(0.05);
   });
 
   test("has no ball-count sensors (not on the robot yet)", () => {
@@ -72,8 +76,8 @@ describe("two-shooter-bot", () => {
   test("a ball taken in is CONTROLLED at once but reaches its slope (and the sensor) 0.5 s later", async () => {
     const s = await make(withCounters);
     s.waitForStart();
-    // a NECTAR just behind the robot, in the intake's reach
-    s.testInsert("nectarRed", 1, { field: { xIn: -40 - 10.5, yIn: -30 } });
+    // a NECTAR just in front of the robot, in the intake's reach
+    s.testInsert("nectarRed", 1, { field: { xIn: -40 + 10.5, yIn: -30 } });
     intake(s, 1);
     let tHeld = -1;
     for (let i = 0; i < 100 && tHeld < 0; i++) {
@@ -92,7 +96,7 @@ describe("two-shooter-bot", () => {
     s.waitForStart();
     intake(s, 1);
     for (let k = 0; k < 3; k++) {
-      s.testInsert("pollen", 1, { field: { xIn: -40 - 10.5, yIn: -30 } });
+      s.testInsert("pollen", 1, { field: { xIn: -40 + 10.5, yIn: -30 } });
       s.sleep(1.5);
     }
     s.finishMatch();
@@ -165,11 +169,11 @@ describe("G407 penalty", () => {
 });
 
 describe("BallCounter (fixture, sensors not on the robot yet) in a match", () => {
-  // 2 POLLEN kept, then 4 NECTAR in a row behind the robot: 6 would be in reach
+  // 2 POLLEN kept, then 4 NECTAR in a row in front of the robot: 6 would be in reach
   const drill = (): Scenario => ({
     ...defaultScenario(OPEN, 1),
     id: "intake-drill",
-    extraElements: [-51, -55.5, -60, -64.5].map((xIn) => ({ kind: "nectarRed" as const, xIn, yIn: -30 })),
+    extraElements: [-28, -23.5, -19, -14.5].map((xIn) => ({ kind: "nectarRed" as const, xIn, yIn: -30 })),
   });
 
   test("with the guard it stops at 4; a 5th already in the sorter is dropped at once: a warning, no foul", async () => {
