@@ -199,7 +199,7 @@ export function resolvePlacement(mdl: LauncherModel, pl: Placement): Pose {
     const s = loadStarts()[pl.start];
     if (!s) throw new Error(`unknown start "${pl.start}" (configs/starts.yaml)`);
     const { description: _d, ...start } = s;
-    return { ...placeStart(start, { xIn: 0, yIn: 0, headingDeg: 0 }, robotFor(mdl), hiveUp), alliance: start.alliance };
+    return { ...placeStart(start, { xIn: 0, yIn: 0, headingDeg: 0 }, robotFor(mdl), hiveUp, false, mdl.design.mount.yawDeg ?? 0), alliance: start.alliance };
   }
   const f = cellFrame(pl.alliance, hiveUp[pl.alliance], restTilt(hiveUp[pl.alliance]));
   const hl = Math.hypot(f.along.x, f.along.y);

@@ -76,8 +76,10 @@ replays carry it in `meta.code`, with the simulator's and bot config's versions 
 `robotSha`). A batch is reused only when the code version, too, is unchanged.
 
 Start poses are in `configs/starts.yaml`; each OpMode's default is in `configs/opmodes.yaml`.
-`red-hive` / `blue-hive` (against the wall behind our HIVE, facing its raised CELL) is the team's
-confirmed start for AutonomousUseThisCode; the `pos1` / `pos2` poses are still guesses.
+`red-hive` / `blue-hive` (against the wall behind our HIVE, launchers aimed at its raised CELL) is
+the team's confirmed start for AutonomousUseThisCode and Position 1 Hive Up; `red-hive-far` /
+`blue-hive-far` (the far end of our HIVE, from the team's Pedro start) is Position 2 Hive Down's; the
+`pos1` / `pos2` poses are still guesses.
 
 The viewer shows the field from above (audience at the bottom), the robot and its trail, the
 robot's own odometry estimate (dashed), elements, shot paths (green = into a CELL), the HIVE
@@ -165,7 +167,7 @@ Launchers carry `spin.backspinRatio` in the robot config; backspin also lifts th
 |---|---|
 | `starter-bot` | goBILDA's FTC StarterBot with Mecanum Wheels (BIOBUZZ), 17.8 x 17.8 x 12.2 in, with the team's hardware map: POLLEN and NECTAR launcher, dual intake, 4 elements |
 | `starter-bot-vision` | the starter bot plus a goBILDA Pinpoint, for the vision autonomous |
-| `two-shooter-bot` | ERROR404's robot (with a goBILDA Pinpoint for Pedro Pathing): an 18 in cube, intake at the back, two underhand shooters in the front corners (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, about 6 each, 0.5 s from intake to slope) |
+| `two-shooter-bot` | ERROR404's robot (with a goBILDA Pinpoint for Pedro Pathing): an 18 in cube, intake at the front, two underhand shooters in the back corners firing backwards (balls leave at 9.5 in), and a passive sorter (POLLEN and NECTAR slopes, about 6 each, 0.5 s from intake to slope) |
 
 `two-shooter-bot` can physically hold about 12 (6 per slope), so taking more than 4 is possible:
 G407 then costs a VERBAL WARNING, and a MAJOR FOUL (20 points to the opponent, scored as -20) when
@@ -178,8 +180,11 @@ a slope shortens the reading by one diameter) are modelled in
 turning the readings into counts: the intake runs only while `roomForMore()`, and since a ball on its
 way down the sorter is CONTROLLED but not yet seen, a 5th can still arrive: `overLimit()` says so, and
 the code drops one at once (a MOMENTARY 5th, let go, is not STRATEGIC). In the simulator +x is the
-shooter side, which is the way positive drive power moves it, so the team's code drives as on the
-real robot.
+way positive drive power moves it, which is the INTAKE side; the shooters fire out of the back
+(launcher yaw 180), so a start aimed at a CELL (`aim:red`) puts the robot facing away from the HIVE.
+This is what the team's Pedro autos show on the real robot (they back away from the start wall
+toward the HIVE, and drive forward into a FLOWER). Until 2026-12-22 the simulator had it the other
+way round, which mirrored every robot-relative move (a "strafe left" went right on the robot).
 
 ### Pedro Pathing
 

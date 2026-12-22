@@ -20,7 +20,7 @@ const PKG = "org/firstinspires/ftc/teamcode/autonomous";
 const FQN = "org.firstinspires.ftc.teamcode.autonomous.AutosProbe";
 const ROBOT = "two-shooter-bot";
 
-/** Version 1 stays put; version 2 drives off the wall (LEAVE). */
+/** Version 1 stays put; version 2 backs off the wall it faces (LEAVE: two-shooter-bot aims its back at the HIVE). */
 const SRC = (drive: boolean) => `package org.firstinspires.ftc.teamcode.autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
@@ -33,7 +33,7 @@ public class AutosProbe extends LinearOpMode {
     DcMotor rf = hardwareMap.get(DcMotor.class, "right_front_drive");
     DcMotor rb = hardwareMap.get(DcMotor.class, "right_back_drive");
     waitForStart();
-    double p = ${drive ? "0.5" : "0.0"};
+    double p = ${drive ? "-0.5" : "0.0"};
     lf.setPower(-p); lb.setPower(-p); rf.setPower(p); rb.setPower(p);
     sleep(1200);
     lf.setPower(0); lb.setPower(0); rf.setPower(0); rb.setPower(0);
@@ -108,7 +108,7 @@ test("versions of an auto are scored on the same scenarios, compared, and listed
   const q = (path: string, o: Record<string, string>) => new Request(`http://x${path}?${new URLSearchParams(o)}`);
   const diff = (await (await routes["/api/autos/diff"](q("/api/autos/diff", { fqn: FQN, a: vOld.id, b: vCur.id }))).json()) as { diff: string };
   expect(diff.diff).toContain("-    double p = 0.0;");
-  expect(diff.diff).toContain("+    double p = 0.5;");
+  expect(diff.diff).toContain("+    double p = -0.5;");
   expect(versionDiff(dbPath, FQN, vCur.id, vCur.id)).toBe("");
   const src = (await (await routes["/api/autos/source"](q("/api/autos/source", { fqn: FQN, version: vOld.id }))).json()) as { files: Record<string, string> };
   expect(src.files[`${PKG}/AutosProbe.java`]).toBe(SRC(false));

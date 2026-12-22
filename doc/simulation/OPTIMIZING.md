@@ -308,3 +308,30 @@ Train set, 48 scenarios each:
 
 Everything here rests on estimates: two-shooter-bot's mass, wheel spacing, intake reach, exit speed and
 the hit rates both launchers were fitted to. Held-out and real-robot checks are still to do.
+
+## two-shooter-bot was mirrored; volleys as the team fires them (22 December 2026)
+
+On the real robot SimHiveGardenTwoShooterBotAuto went right (toward the centre line) instead of
+left after its volley, and fired about 1 s per ball. The team's Pedro autos (upstream 1634e5a,
+7a6f244, with real AutoTune) settle the first: positive drive power moves the robot toward its
+INTAKE, and the shooters fire out of the back. At the start it faces the wall behind its HIVE and
+backs away from it toward the HIVE, and it drives forward into a FLOWER to collect. The simulator had
++x as the shooter side, so every robot-relative move was mirrored. Now `two-shooter-bot.yaml` has the
+launchers at x -7.5 with yaw 180 and the intake at the front, and an `aim:` start turns the launchers
+(not +x) toward the CELL. Pedro poses map to the field frame as field = (72 - px, 72 - py),
+heading + 180.
+
+Both Sim autos now start at heading -90 and fire as the team's code does: the gate opens at 90 % of
+1200 ticks/s and stays open (1.5 s, an estimate to tune on the robot), so the balls leave 0.28 s apart
+and the preload volley ends at about 2 s instead of 6 s. Train set, 48 scenarios:
+
+| Code | Score | TIP | PARK |
+|---|---|---|---|
+| SimHiveGardenTwoShooterBotAuto | 23.4 ± 1.2 | 77 % | 100 % |
+| SimHiveGardenTwoShooterBotPedroAuto | 22.6 ± 1.3 | 73 % | 100 % |
+| AutonomousUseThisCode | 15.1 ± 1.4 | 60 % | 0 % (crosses the centre line in every run) |
+
+With the frame fixed, the team's timed autos strafe toward the centre line. AutonomousUseThisCode
+and Position 1 Hive Up "strafe left" from red-hive, and Position 2 Hive Down "strafes right" from
+red-hive-far, all toward the centre line. The Pedro Position 1/2 routes go where intended but stop
+against the FLOWER they drive into: the simulator does not model collecting from a FLOWER.

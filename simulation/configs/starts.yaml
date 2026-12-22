@@ -20,6 +20,18 @@ blue-hive:
   xIn: 12.75
   yIn: wall
   heading: aim:blue
+red-hive-far:
+  description: behind the red HIVE at the far end, against the far wall, shooters toward the HIVE (team's Position 2 Hive Down; Pedro start 82.65, 8.47, -90)
+  alliance: red
+  xIn: -10.65             # team's Pedro start: at -12.75 the robot would touch the far-wall FLOWER (G304.D)
+  yIn: 63
+  heading: 90
+blue-hive-far:
+  description: mirror of red-hive-far
+  alliance: blue
+  xIn: 10.65
+  yIn: -63
+  heading: -90
 red-pos1:
   description: red wall, audience half, aimed at the raised red CELL (assumed for AutonomousUseThisCode)
   alliance: red

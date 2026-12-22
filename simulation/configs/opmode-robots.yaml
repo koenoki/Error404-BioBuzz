@@ -5,6 +5,10 @@
 # offered in the viewer.
 org.firstinspires.ftc.teamcode.autonomous.AutonomousUseThisCode: [starter-bot, two-shooter-bot]
 org.firstinspires.ftc.teamcode.autonomous.AutonmousBioBuzzPosition2: [starter-bot]
+org.firstinspires.ftc.teamcode.autonomous.AutonomousPosition1HiveUp: [two-shooter-bot]
+org.firstinspires.ftc.teamcode.autonomous.AutonomousPosition2HiveDown: [two-shooter-bot]
+org.firstinspires.ftc.teamcode.autonomous.AutonomousPedroPosition1HiveUp: [two-shooter-bot]
+org.firstinspires.ftc.teamcode.autonomous.AutonomousPedroPosition2HiveDown: [two-shooter-bot]
 org.firstinspires.ftc.teamcode.autonomous.SimGardenVolleyAuto: [starter-bot]
 org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenAuto: [starter-bot]
 org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenVisionAuto: [starter-bot-vision]
