@@ -69,6 +69,11 @@ launchers:
 
 intake:
   # at the front, the full width (opposite the shooters)
+  # On the robot negative power pulls balls in (the autos' INTAKE_IN_POWER = -1.0, found on the robot
+  # 2026-12-24: +1.0 spun the rollers backward), the opposite of the starter bot.
+  motors:
+    - { name: left_intake,  inSign: -1 }
+    - { name: right_intake, inSign: 1 }
   zone: { xMinIn: 8.25, xMaxIn: 12.75, yMinIn: -7.5, yMaxIn: 7.5 }
   routes: { pollen: pollen, nectar: nectar }
   routeCapacity: { pollen: 6, nectar: 6 }   # (estimate)

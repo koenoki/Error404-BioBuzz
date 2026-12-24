@@ -49,7 +49,10 @@ public class Constants {
         c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
         c.xPodOffset.set(9.91576547697773);
         c.yPodOffset.set(-8.464890727846642);
-        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
+        // REVERSED (was FORWARD from AutoTune): on the robot the Pedro auto crept away from the wall
+        // toward the HIVE on its first move, a straight 3.5 in back-off, so the forward pod counted
+        // backwards. If the robot then strafes the wrong way along the wall, flip yPodDirection too.
+        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
         c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
         c.globalDistanceUnit.set(DistanceUnit.INCH);
         c.offsetUnits.set(DistanceUnit.INCH);

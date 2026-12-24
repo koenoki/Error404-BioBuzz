@@ -72,7 +72,26 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
     public final int POLLEN_TARGET_VELOCITY = 1200;  // the team's autos (upstream 0e5a9cb)
     public final double POLLEN_MIN_GATE_VELOCITY = POLLEN_TARGET_VELOCITY * 0.90;
     public final double POLLEN_SPINUP_MAX_S = 2.0;   // open the gate anyway after this long
-    public final double POLLEN_GATE_OPEN_S = 1.5;    // (estimate) gate open: long enough for 4 balls; tune on the robot
+    // One ball at a time. The gate opens and stays open until the flywheel speed dips by
+    // POLLEN_DIP_TPS (a ball went through: it takes energy from the wheel), or POLLEN_OPEN_MAX_S
+    // passes (no ball came); then it closes and opens again only once the flywheel is back to
+    // POLLEN_RECOVER_VELOCITY, at least POLLEN_SHOT_GAP_S after the last opening.
+    // On the robot, with the gate left open the balls went through back to back and many fell short;
+    // with a fixed 0.2 s opening only 2 of 4 went (the gate servo needs time to open).
+    public final int POLLEN_SHOTS = 4;               // shots per volley (it holds at most 4)
+    public final int POLLEN_OPENINGS_MAX = 6;        // gate openings per volley, counting ones with no ball
+    // Stop after this many openings in a row with no dip (empty), but only once the gate has opened
+    // POLLEN_SHOTS times: on the robot a ball can go without a dip big enough to see, and stopping
+    // on two of those left the 4th preload in the robot (3 of 4 fired).
+    public final int POLLEN_EMPTY_STOP = 2;
+    public final double POLLEN_DIP_TPS = 45;         // (estimate) drop that means a ball went: in the simulator a ball drops it 61-66, an empty opening 26
+    public final double POLLEN_OPEN_MAX_S = 0.6;     // (estimate) gate open at most this long per ball
+    public final double POLLEN_SHOT_GAP_S = 0.6;     // (estimate) at least this long between openings
+    // The team's gate threshold (90 %), now checked before every ball: their 1200 ticks/s is tuned
+    // for balls leaving at about that speed. In the simulator waiting for 97 % tipped the HIVE less
+    // often (6 of 12 runs, 10 of 12 at 90 %): the faster balls fly long.
+    public final double POLLEN_RECOVER_VELOCITY = POLLEN_MIN_GATE_VELOCITY;
+    public final double POLLEN_RECOVER_MAX_S = 1.0;  // open the gate anyway after this long
 
     // Movement Speeds
     public final double DRIVE_SPEED = 0.8;
@@ -123,6 +142,10 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
     // ==========================================
 
     // Pollen & Nectar Gate Positions
+    // Intake power that pulls balls in. On the robot +1.0 spun the rollers backward (pushing the
+    // GARDEN balls away), with the directions set as in TeleOp (left FORWARD, right REVERSE).
+    public final double INTAKE_IN_POWER = -1.0;
+
     public final double POLLEN_GATE_CLOSED = 0.0;
     public final double POLLEN_GATE_OPEN = 0.3;
     public final double NECTAR_GATE_CLOSED = 0.0;
@@ -262,8 +285,8 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
      */
     private void serviceIntake() {
         if (!intakeOn) return;
-        leftIntake.setPower(1.0);
-        rightIntake.setPower(1.0);
+        leftIntake.setPower(INTAKE_IN_POWER);
+        rightIntake.setPower(INTAKE_IN_POWER);
     }
 
     // Applies balance multipliers so straight/strafe driving doesn't drift unevenly
@@ -286,24 +309,50 @@ public class SimHiveGardenTwoShooterBotAuto extends LinearOpMode {
     }
 
     /**
-     * Fires the stored POLLEN as the team's autos do: once the flywheel reaches 90 % of its target
-     * the gate opens and stays open for POLLEN_GATE_OPEN_S, so the balls feed back to back (no
-     * waiting for the speed to recover between them). Stops early at volleyDeadlineS (time to park).
+     * Fires the stored POLLEN one ball at a time: waits for the flywheel to be at speed, opens the
+     * gate until the flywheel speed dips (a ball went through) or POLLEN_OPEN_MAX_S, closes it and
+     * waits for the flywheel to recover before the next ball. Stops after POLLEN_SHOTS dips or
+     * POLLEN_OPENINGS_MAX openings or POLLEN_EMPTY_STOP empty ones in a row, and early at
+     * volleyDeadlineS (time to park).
      */
     private void fireVolley() {
-        ElapsedTime spinUp = new ElapsedTime();
-        while (opModeIsActive() && pollenLauncher.getVelocity() < POLLEN_MIN_GATE_VELOCITY
-                && spinUp.seconds() < POLLEN_SPINUP_MAX_S && matchTime.seconds() < volleyDeadlineS) {
-            telemetry.addData("Autonomous Step", "Spinning up");
-            telemetry.addData("Velocity", pollenLauncher.getVelocity());
-            telemetry.update();
-        }
-        pollenGate.setPosition(POLLEN_GATE_OPEN);
-        ElapsedTime open = new ElapsedTime();
-        while (opModeIsActive() && open.seconds() < POLLEN_GATE_OPEN_S && matchTime.seconds() < volleyDeadlineS) {
-            telemetry.addData("Autonomous Step", "Firing Pollen");
-            telemetry.addData("Velocity", pollenLauncher.getVelocity());
-            telemetry.update();
+        int shots = 0, empty = 0;
+        StringBuilder drops = new StringBuilder();   // flywheel drop (ticks/s) at each opening, for tuning POLLEN_DIP_TPS
+        for (int opening = 0; opening < POLLEN_OPENINGS_MAX && shots < POLLEN_SHOTS
+                && !(opening >= POLLEN_SHOTS && empty >= POLLEN_EMPTY_STOP)
+                && opModeIsActive() && matchTime.seconds() < volleyDeadlineS; opening++) {
+            // wait for speed: the first ball from rest needs the spin-up, the others the recovery
+            double need = POLLEN_RECOVER_VELOCITY;
+            double maxWait = opening == 0 ? POLLEN_SPINUP_MAX_S : POLLEN_RECOVER_MAX_S;
+            ElapsedTime wait = new ElapsedTime();
+            while (opModeIsActive() && matchTime.seconds() < volleyDeadlineS && wait.seconds() < maxWait
+                    && (pollenLauncher.getVelocity() < need || (opening > 0 && wait.seconds() < POLLEN_SHOT_GAP_S))) {
+                telemetry.addData("Autonomous Step", opening == 0 ? "Spinning up" : "Recovering speed");
+                telemetry.addData("Shots", shots);
+                telemetry.addData("Velocity", pollenLauncher.getVelocity());
+                telemetry.addData("Drops", drops.toString());
+                telemetry.update();
+            }
+            if (!opModeIsActive() || matchTime.seconds() >= volleyDeadlineS) break;
+            double peak = pollenLauncher.getVelocity();
+            pollenGate.setPosition(POLLEN_GATE_OPEN);
+            ElapsedTime open = new ElapsedTime();
+            boolean dipped = false;
+            double low = peak;
+            while (opModeIsActive() && open.seconds() < POLLEN_OPEN_MAX_S) {
+                double v = pollenLauncher.getVelocity();
+                peak = Math.max(peak, v);
+                low = Math.min(low, v);
+                if (v < peak - POLLEN_DIP_TPS) { dipped = true; break; }   // below the highest speed since opening
+                telemetry.addData("Autonomous Step", "Firing Pollen");
+                telemetry.addData("Shots", shots);
+                telemetry.addData("Velocity", pollenLauncher.getVelocity());
+                telemetry.addData("Drops", drops.toString());
+                telemetry.update();
+            }
+            pollenGate.setPosition(POLLEN_GATE_CLOSED);
+            if (dipped) { shots++; empty = 0; } else empty++;
+            drops.append(String.format("%.0f%s ", peak - low, dipped ? "" : "?"));   // "?": no shot seen
         }
         pollenGate.setPosition(POLLEN_GATE_CLOSED);
         sleep(250); // let the gate close before moving

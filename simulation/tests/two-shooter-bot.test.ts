@@ -34,9 +34,10 @@ async function make(robot = twoShooterBot, start: StartPose = OPEN) {
 }
 
 function intake(s: Simulation, power: number) {
-  // left_intake runs "in" with positive power, right_intake with negative (inSign)
-  (s.device("left_intake") as MotorPort).power = power;
-  (s.device("right_intake") as MotorPort).power = -power;
+  // on two-shooter-bot left_intake runs "in" with negative power, right_intake with positive
+  // (inSign; the autos' INTAKE_IN_POWER = -1.0 with the TeleOp directions)
+  (s.device("left_intake") as MotorPort).power = -power;
+  (s.device("right_intake") as MotorPort).power = power;
 }
 
 /** Balls the code would count on a slope from its sensor, as BallCounter does. */

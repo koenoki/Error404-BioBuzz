@@ -64,7 +64,7 @@ public class IntakeDrill extends LinearOpMode {
         drive(0.2);
         while (opModeIsActive() && t.seconds() < 2.5) {
             balls.update();
-            double power = !guarded() || balls.roomForMore() ? 1.0 : 0.0;
+            double power = !guarded() || balls.roomForMore() ? -1.0 : 0.0;   // -1.0 pulls in on two-shooter-bot
             leftIntake.setPower(power);
             rightIntake.setPower(power);
             if (guarded() && balls.overLimit()) {
