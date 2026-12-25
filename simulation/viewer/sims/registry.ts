@@ -33,7 +33,7 @@ export const SIMULATIONS: SimEntry[] = [
   },
   {
     id: "teleop",
-    title: "FTC Teleop (Practice)",
+    title: "FTC Teleop",
     summary: "Pick one of the team's TELEOP OpModes and drive our robot with the keyboard or a gamepad. Practice: our robot alone on the field, no clock or score. Match: the 2:00 TELEOP with its score, an alliance partner and opponents the simulator drives (weak, medium or strong). Every session is saved with its inputs, to re-run against fixed or new code.",
     pages: [
       { label: "TELEOP", href: "/teleop" },
