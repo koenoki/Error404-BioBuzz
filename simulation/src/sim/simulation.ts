@@ -88,6 +88,8 @@ export interface OtherRobot {
 /** What drives a robot other than ours: called every `periodS`, it reads the field and sets the robot's ports. */
 export interface BotDriver {
   readonly periodS: number;
+  /** INIT: set the robot up (gates closed...) before the match starts. */
+  init?(sim: Simulation, unit: RobotUnit): void;
   tick(sim: Simulation, unit: RobotUnit, matchT: number): void;
 }
 
@@ -191,6 +193,10 @@ export interface MatchResult {
 }
 
 const AUTO_S = ROBOT_RULES.autoSeconds;
+/** Seconds between elements an intake running out pushes back out (estimate). */
+const OUTTAKE_INTERVAL_S = 0.4;
+/** How long after intake an element can still be pushed back out by running the intake out (estimate). */
+const OUTTAKE_REACH_S = 1.0;
 /** Replay letters for the elements in a FLOWER. */
 const FLOWER_CODE: Record<ElementKind, string> = { pollen: "p", nectarRed: "r", nectarBlue: "b" };
 
@@ -444,6 +450,7 @@ export class Simulation implements Host {
       const u = new RobotUnit(k + 1, o.config, o.start.alliance, `bot${k + 1}`, o.label, this.physics, nominal, start);
       this.units.push(u);
       this.bots.push({ unit: u, other: o, next: 0 });
+      o.driver.init?.(this, u);
     });
 
     if (!this.open) {
@@ -947,6 +954,8 @@ export class Simulation implements Host {
       power += port.appliedDuty * im.inSign;
     }
     power /= ic.motors.length;
+    if (power <= -ic.minPower) this.stepOuttake(u, h, x, y, yaw);
+    else u.outtakeSince = 0;
     if (power < ic.minPower) {
       u.capturing.clear();
       return;
@@ -1010,6 +1019,28 @@ export class Simulation implements Host {
     }
   }
 
+  /**
+   * The intake running out (reverse): the element taken in last, if it is still at the intake
+   * (taken under OUTTAKE_REACH_S ago), goes back out of the front, one every 0.4 s (estimates), as
+   * a drive team lets go of a 5th (G407) or an opponent's NECTAR (G408).
+   */
+  private stepOuttake(u: RobotUnit, h: number, x: number, y: number, yaw: number): void {
+    u.outtakeSince += h;
+    if (u.outtakeSince < OUTTAKE_INTERVAL_S) return;
+    let last: Element | null = null;
+    for (const e of this.elements.values()) if (e.state === "held" && e.owner === u.index && (!last || e.readyAt > last.readyAt)) last = e;
+    // only one still at the intake: taken in under OUTTAKE_REACH_S ago (deeper in, the rollers can't reach it)
+    if (!last || this.tPhys - (last.readyAt - (u.cfg.intake!.sortDelayS ?? 0)) > OUTTAKE_REACH_S) return;
+    u.outtakeSince = 0;
+    const z = u.cfg.intake!.zone;
+    const front = m(z.xMaxIn + ELEMENT[last.kind].diaIn / 2 + 0.5);
+    const out = z.xMinIn + z.xMaxIn >= 0 ? 1 : -1;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    this.releaseToField(last, x + c * front * out, y + s * front * out, m(ELEMENT[last.kind].diaIn / 2 + 0.5), c * 0.8 * out, s * 0.8 * out, 0);
+    this.event(this.tPhys, "outtake", { element: last.kind, ...(u.index ? { robot: u.id } : {}) });
+  }
+
   private releaseToField(el: Element, x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
     el.state = "field";
     el.holder = null;
@@ -1024,7 +1055,7 @@ export class Simulation implements Host {
     const keep: Projectile[] = [];
     for (const pr of this.projectiles) {
       const el = this.elements.get(pr.id)!;
-      const rec = this.shots.find((s) => s.id === pr.id)!;
+      const rec = this.shots.findLast((s) => s.id === pr.id)!;
       const done = pr.episode ? this.stepEpisode(pr, el, rec) : this.stepFlight(pr, el, rec, h);
       if (this.opts.record && (rec.path.length === 0 || this.tPhys - pr.launchedAt >= (rec.path.length / 3) * 0.01)) {
         const q = pr.episode ? pr.episode.world.ball.pos : pr.pos;
@@ -1198,7 +1229,7 @@ export class Simulation implements Host {
     const keep: Projectile[] = [];
     for (const pr of this.projectiles) {
       const el = this.elements.get(pr.id)!;
-      const rec = this.shots.find((s) => s.id === pr.id)!;
+      const rec = this.shots.findLast((s) => s.id === pr.id)!;
       let done = false;
       const n = 2;
       for (let k = 0; k < n && !done; k++) {
@@ -1304,7 +1335,7 @@ export class Simulation implements Host {
   /** Test support: what became of a shot, and where its element is now. */
   testShotResult(id: number): { result: ShotRecord["result"]; state: string; cell: string | null } {
     const e = this.elements.get(id)!;
-    return { result: this.shots.find((s) => s.id === id)!.result, state: e.state, cell: e.cell ? `${e.cell.alliance}-${e.cell.side}` : null };
+    return { result: this.shots.findLast((s) => s.id === id)!.result, state: e.state, cell: e.cell ? `${e.cell.alliance}-${e.cell.side}` : null };
   }
 
   /** Test support: takes n held elements out of the robot (as if it let go of them). */

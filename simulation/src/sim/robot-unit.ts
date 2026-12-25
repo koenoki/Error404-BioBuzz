@@ -52,6 +52,8 @@ export class RobotUnit {
   readonly queueSensors: { cfg: QueueSensorConfig; port: DistancePort; next: number }[] = [];
   /** Elements in the intake's capture zone and for how long (s), by element id. */
   readonly capturing = new Map<number, number>();
+  /** Seconds the intake has been running out since it last pushed an element out. */
+  outtakeSince = 0;
   /** Seconds the FLOWER placer arm has been deployed since it last placed. */
   placerSince = 0;
   /** Replay track of the body. */

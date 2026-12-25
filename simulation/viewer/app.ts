@@ -4,7 +4,7 @@
  * cursor. Renders the replay format in src/replay/format.ts.
  */
 import type { Replay, Track } from "../src/replay/format.ts";
-import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, cellFloorOffsetIn, flowerAxis, m, type Alliance, type CellSide } from "../src/field/spec.ts";
+import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, cellFloorOffsetIn, flowerAxis, flowerWallDir, m, type Alliance, type CellSide } from "../src/field/spec.ts";
 import { cellFrame, hivePivot, restTilt } from "../src/field/hive.ts";
 import { openingProfileM, upCellOf } from "../src/field/hiveMesh.ts";
 import { add, cross, dot, norm, scale, sub, v3, type V3 } from "../src/field/geometry.ts";
@@ -581,12 +581,6 @@ const FLOWER_LOOK = {
   /** POLLEN in each FLOWER at the start (the simulator stages 4, out of the robot's reach). */
   pollen: 4,
 } as const;
-
-/** Unit vector (field frame) from a FLOWER's axis toward the wall it stands against. */
-function flowerWallDir(i: number): { x: number; y: number } {
-  const w = FLOWER.positions[i]!.wall;
-  return w === "far" ? { x: 0, y: 1 } : w === "audience" ? { x: 0, y: -1 } : w === "blue" ? { x: 1, y: 0 } : { x: -1, y: 0 };
-}
 
 function drawFlower(i: number): void {
   const a = flowerAxis(i);
