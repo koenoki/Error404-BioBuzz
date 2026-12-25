@@ -70,7 +70,10 @@ TELEOP is not a second simulator. It is `Simulation` with `environment: "teleop"
   their `deployedRange` with PWM on. two-shooter-bot: a ramp (`flower1`/`flower2`) brought down from
   above the intake to the floor (the team, 2026-12-25); down = 0.47 in the TeleOp (flower1
   REVERSED), taken as down within ±0.07 (estimate). Simulator-driven bots bring it down when they
-  go for a FLOWER's POLLEN and stow it after. Not modelled: G408 (opponent NECTAR, the bots spit it
+  go for a FLOWER's POLLEN and stow it after. The same check runs in AUTO (one Simulation): the
+  team's autos hold the ramp up, so they take no FLOWER POLLEN. In TeleOpPosition1HiveUp, B (or
+  D-pad down) lowers the ramp and the right bumper runs the intake in (power -1, as on the robot);
+  the left bumper's +1 spits out. Not modelled: G408 (opponent NECTAR, the bots spit it
   out), pins (G421), human player timing beyond the fixed delay, and robot-robot fouls.
 
 ## The simulator-driven robots

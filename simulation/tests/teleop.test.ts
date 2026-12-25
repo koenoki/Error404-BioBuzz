@@ -132,12 +132,14 @@ describe("TELEOP field and scoring", () => {
 
 describe("FLOWER pickup", () => {
   /** two-shooter-bot square to FLOWER i, its intake zone over the FLOWER's axis (12.7 in ahead). */
-  async function atFlower(i: number) {
-    const robot = loadRobotConfig(join(ROBOTS, "two-shooter-bot.yaml"));
+  const flowerStart = (i: number) => {
     const a = flowerAxis(i);
     const w = flowerWallDir(i);
-    const start = { alliance: "red" as const, xIn: a.x - w.x * 12.7, yIn: a.y - w.y * 12.7, heading: (Math.atan2(w.y, w.x) * 180) / Math.PI };
-    sim = await Simulation.create(robot, defaultScenario(start, 1), { environment: "teleop", record: false });
+    return { alliance: "red" as const, xIn: a.x - w.x * 12.7, yIn: a.y - w.y * 12.7, heading: (Math.atan2(w.y, w.x) * 180) / Math.PI };
+  };
+  async function atFlower(i: number, environment: "teleop" | "match" = "teleop") {
+    const robot = loadRobotConfig(join(ROBOTS, "two-shooter-bot.yaml"));
+    sim = await Simulation.create(robot, defaultScenario(flowerStart(i), 1), { environment, record: false });
     setHost(sim);
     sim.waitForStart();
     for (const m of robot.intake!.motors) (sim.device(m.name) as MotorPort).power = m.inSign;
@@ -172,6 +174,38 @@ describe("FLOWER pickup", () => {
     expect(down.flowerContents()[0]!.kinds.length).toBeLessThan(4);
     expect(flowerIntakes(down)).toBeGreaterThan(0);
   }, 60_000);
+
+  test("in AUTO too: the ramp gates FLOWER POLLEN the same way (the team's autos hold it up)", async () => {
+    for (const down of [false, true]) {
+      const s = await atFlower(1, "match");
+      ramp(s, down);
+      s.testRunTo(3);
+      if (down) expect(s.flowerContents()[1]!.kinds.length).toBeLessThan(4);
+      else expect(s.flowerContents()[1]!.kinds).toHaveLength(4);
+      s.free();
+      sim = null;
+      setHost(null);
+    }
+  }, 60_000);
+
+  test("the team's TeleOpPosition1HiveUp: B brings the ramp down, the intake (right bumper: power -1, in) takes FLOWER POLLEN", async () => {
+    const a = flowerStart(2);
+    const start = `red,${a.xIn},${a.yIn},${a.heading}`;
+    const run = async (buttons: Record<string, number>, tag: string) => {
+      const p = await prepareTeleop({ opmode: "TeleOpPosition1HiveUp", start, lineup: "none", seed: 1 });
+      expect(p.robotName).toBe("two-shooter-bot"); // the TeleOp's default robot (configs/opmode-robots.yaml)
+      const inputs = new AtMatchTimes([
+        { t: 0.5, e: { pad: 1, s: pad(buttons) } },
+        { t: 0.6, e: { pad: 1, s: pad({}) } },
+        { t: 5, e: { action: "end" } },
+      ]);
+      const r = await runTeleop(p, inputs, { out: join(tmp, `flower-${tag}.replay.json.gz`) });
+      expect(r.result.crashed).toBeFalsy();
+      return r.result.teleop!.flowerIntakes;
+    };
+    expect(await run({ right_bumper: 1 }, "up")).toBe(0); // ramp up (FLOWER_UP at init)
+    expect(await run({ b: 1, right_bumper: 1 }, "down")).toBeGreaterThan(0);
+  }, 120_000);
 });
 
 describe("driving", () => {
