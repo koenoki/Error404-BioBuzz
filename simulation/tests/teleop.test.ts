@@ -13,7 +13,8 @@ import { loadRobotConfig } from "../src/robot/config.ts";
 import { defaultScenario } from "../src/sim/scenario.ts";
 import { resolveStart } from "../src/sim/starts.ts";
 import { setHost } from "../src/sdk/host.ts";
-import { FOULS, POINTS } from "../src/field/spec.ts";
+import { FOULS, POINTS, flowerAxis, flowerWallDir } from "../src/field/spec.ts";
+import type { MotorPort, ServoPort } from "../src/sdk/ports.ts";
 import { buildOthers, parseLineup } from "../src/sim/bots/index.ts";
 import { neutralPad, PAD_FIELDS, TimelineInput, type InputEvent, type InputSource } from "../src/sim/gamepad-input.ts";
 import { prepareTeleop, runTeleop } from "../src/cli/teleop.ts";
@@ -93,9 +94,15 @@ describe("TELEOP field and scoring", () => {
     expect(f.bottom).toBe("blue");
     expect(f.points.red).toBe(f.scoring * POINTS.flowerElement);
     expect(f.points.blue).toBe(POINTS.flowerBottomNectar);
-    // a foul's points go to the other alliance
+    // a foul's points go to the other alliance, and it is on the penalty list
     expect(s.teleopScore().blue.fouls).toBe(FOULS.major);
     expect(s.teleopScore().red.fouls).toBe(0);
+    s.testRunTo(0.5);
+    s.codeFinished(null);
+    s.finishMatch();
+    const pen = s.result().teleop!.penalties;
+    expect(pen).toHaveLength(1);
+    expect(pen[0]).toMatchObject({ rule: "G410", alliance: "red", robot: "our robot", points: FOULS.major, to: "blue" });
   });
 
   test("a full FLOWER sends the next element off its top", async () => {
@@ -120,7 +127,51 @@ describe("TELEOP field and scoring", () => {
     const r = s.result();
     expect(r.teleop!.red.park).toBe(0); // red-pos1 is not in the LOADING ZONE
     expect(r.teleop!.blue.total).toBeGreaterThanOrEqual(0);
-  });
+  }, 60_000); // a whole 2:00 of physics
+});
+
+describe("FLOWER pickup", () => {
+  /** two-shooter-bot square to FLOWER i, its intake zone over the FLOWER's axis (12.7 in ahead). */
+  async function atFlower(i: number) {
+    const robot = loadRobotConfig(join(ROBOTS, "two-shooter-bot.yaml"));
+    const a = flowerAxis(i);
+    const w = flowerWallDir(i);
+    const start = { alliance: "red" as const, xIn: a.x - w.x * 12.7, yIn: a.y - w.y * 12.7, heading: (Math.atan2(w.y, w.x) * 180) / Math.PI };
+    sim = await Simulation.create(robot, defaultScenario(start, 1), { environment: "teleop", record: false });
+    setHost(sim);
+    sim.waitForStart();
+    for (const m of robot.intake!.motors) (sim.device(m.name) as MotorPort).power = m.inSign;
+    return sim;
+  }
+  const ramp = (s: Simulation, down: boolean) => {
+    // as TeleOpPosition1HiveUp: FLOWER_DOWN 0.47 / FLOWER_UP 0, flower1 REVERSED
+    for (const [n, rev] of [["flower1", true], ["flower2", false]] as const) {
+      const p = s.device(n) as ServoPort;
+      p.pwmEnabled = true;
+      p.commanded = rev ? 1 - (down ? 0.47 : 0) : down ? 0.47 : 0;
+    }
+  };
+  const flowerIntakes = (s: Simulation) => {
+    s.codeFinished(null);
+    s.finishMatch();
+    return s.result().teleop!.flowerIntakes;
+  };
+
+  test("two-shooter-bot takes POLLEN from a FLOWER only with its ramp (flower1/flower2) down", async () => {
+    const up = await atFlower(0);
+    ramp(up, false);
+    up.testRunTo(3);
+    expect(up.flowerContents()[0]!.kinds).toHaveLength(4);
+    expect(flowerIntakes(up)).toBe(0);
+    up.free();
+    sim = null;
+    setHost(null);
+    const down = await atFlower(0);
+    ramp(down, true);
+    down.testRunTo(3);
+    expect(down.flowerContents()[0]!.kinds.length).toBeLessThan(4);
+    expect(flowerIntakes(down)).toBeGreaterThan(0);
+  }, 60_000);
 });
 
 describe("driving", () => {
@@ -145,6 +196,15 @@ describe("driving", () => {
     const x1 = tr.p[(tr.t.length - 1) * 7]! / 1000;
     expect(Math.abs(x1 - x0)).toBeGreaterThan(0.5);
     expect(a.replay.telemetry.at(-1)!.lines.join(" ")).toContain("presses : 1");
+    // the scoreboard: every score sample carries the breakdown, adding up to the totals
+    expect(a.replay.score.length).toBeGreaterThan(0);
+    for (const sc of a.replay.score) {
+      for (const al of ["red", "blue"] as const) {
+        const d = sc.detail![al];
+        expect(d.tips + d.cell + d.flower + d.flowerBottom + d.garden + d.park + d.fouls).toBe(d.total);
+        expect(sc[al]).toBe(d.total);
+      }
+    }
     const p2 = await prepareTeleop({ opmode: FIXTURE, robot: "starter-bot", start: "red-pos1", lineup: "opponent:weak", seed: 3 });
     const b = await runTeleop(p2, new TimelineInput(a.replay.inputs as InputEvent[]), { out: join(tmp, "b.replay.json.gz") });
     expect(hash(b.replay.tracks)).toBe(hash(a.replay.tracks));

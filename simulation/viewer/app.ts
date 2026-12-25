@@ -151,6 +151,7 @@ async function loadFile(f: File): Promise<void> {
 
 function setReplay(r: Replay): void {
   replay = r;
+  scoreboardKey = "";
   tMin = Math.min(-0.5, ...r.tracks.robot!.t.slice(0, 1));
   tMax = r.meta.durationS;
   now = 0;
@@ -1142,7 +1143,94 @@ function updatePanel(): void {
   const ti = idx(times(replay.telemetry), t);
   $("telemetry").textContent = ti >= 0 ? replay.telemetry[ti]!.lines.join("\n") : "";
   for (const li of $("events").children) (li as HTMLElement).classList.toggle("past", Number((li as HTMLElement).dataset.t) <= t);
+  renderScoreboard(t);
   drawCamera(t);
+}
+
+// ------------------------------------------------------------------ TELEOP scoreboard
+
+type Detail = NonNullable<Replay["score"][number]["detail"]>;
+const SCORE_ROWS: { key: keyof Detail["red"]; label: string; title: string }[] = [
+  { key: "tips", label: "TIP", title: "20 per TIP of the alliance's HIVE" },
+  { key: "cell", label: "CELL", title: "2 per element in the up-facing CELL" },
+  { key: "flower", label: "FLOWER", title: "2 per scoring element in each FLOWER the alliance owns (top-most NECTAR)" },
+  { key: "flowerBottom", label: "Bottom NECTAR", title: "5 per FLOWER whose bottom-most scoring NECTAR is the alliance's" },
+  { key: "garden", label: "GARDEN", title: "1 per element in the alliance's GARDEN" },
+  { key: "park", label: "PARK", title: "5 per robot in its LOADING ZONE at the end of the MATCH" },
+  { key: "fouls", label: "Foul points", title: "points from the other alliance's fouls" },
+];
+
+/** Points awarded and taken away over the match, from the scoreboard's changes (cached per replay). */
+const pointLogs = new WeakMap<object, { t: number; a: "red" | "blue"; label: string; delta: number; now: number }[]>();
+function pointLog(r: Replay) {
+  let log = pointLogs.get(r.score);
+  if (log) return log;
+  log = [];
+  let prev: Detail | null = null;
+  for (const s of r.score) {
+    if (!s.detail) continue;
+    for (const a of ["red", "blue"] as const)
+      for (const row of SCORE_ROWS) {
+        const d = s.detail[a][row.key] - (prev?.[a][row.key] ?? 0);
+        if (d) log.push({ t: s.t, a, label: row.label, delta: d, now: s.detail[a].total });
+      }
+    prev = s.detail;
+  }
+  pointLogs.set(r.score, log);
+  return log;
+}
+
+/** The TELEOP clock (time left of the 2:00) at match time t. */
+const clockOf = (t: number, period: number) => {
+  const left = Math.max(0, period - t);
+  return `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`;
+};
+
+let scoreboardKey = "";
+function renderScoreboard(t: number): void {
+  const box = document.getElementById("scoreboard");
+  if (!box || !replay) return;
+  const si = idx(times(replay.score), t);
+  const det = si >= 0 ? replay.score[si]!.detail : undefined;
+  box.hidden = !isTeleop();
+  if (!isTeleop()) return;
+  const period = (replay.result as any)?.teleop ? replay.meta.durationS - 3 : teleopPeriodS;
+  const fouls = replay.events.filter((e) => e.type === "foul" && e.t <= t);
+  const log = pointLog(replay).filter((p) => p.t <= t);
+  const key = `${si}|${fouls.length}|${log.length}|${t > period}`;
+  if (key === scoreboardKey) return;
+  scoreboardKey = key;
+  const me = replay.scene.objects.find((o) => o.id === "robot")?.alliance ?? "red";
+  const z = { tips: 0, cell: 0, flower: 0, flowerBottom: 0, garden: 0, park: 0, fouls: 0, total: 0, parking: 0 };
+  const d = det ?? { red: z, blue: z };
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const cell = (v: number) => (v ? String(v) : `<span class="zero">0</span>`);
+  let html = `<h3>Scoreboard</h3><table class="board"><thead><tr><th></th><th class="red">RED${me === "red" ? " (us)" : ""}</th><th class="blue">BLUE${me === "blue" ? " (us)" : ""}</th></tr></thead><tbody>`;
+  for (const row of SCORE_ROWS) {
+    let extra = ["", ""];
+    if (row.key === "park" && t <= period) extra = (["red", "blue"] as const).map((a) => (d[a].parking ? `<span class="note" title="robots in the LOADING ZONE now; PARK counts at the end">${d[a].parking} in zone</span>` : ""));
+    html += `<tr title="${esc(row.title)}"><td>${row.label}</td><td>${cell(d.red[row.key])}${extra[0]}</td><td>${cell(d.blue[row.key])}${extra[1]}</td></tr>`;
+  }
+  html += `</tbody><tfoot><tr><td>Total</td><td class="red">${d.red.total}</td><td class="blue">${d.blue.total}</td></tr></tfoot></table>`;
+  html += `<h4>Penalties${fouls.length ? ` (${fouls.length})` : ""}</h4>`;
+  if (!fouls.length) html += `<p class="none">none</p>`;
+  else {
+    html += `<ol class="pen">`;
+    for (const f of fouls) {
+      const who = typeof f.robot === "string" ? (replay.scene.objects.find((o) => o.id === f.robot)?.label ?? f.robot) : f.alliance === me ? "our robot" : "";
+      const to = f.alliance === "red" ? "blue" : "red";
+      html += `<li title="${esc(String(f.reason ?? ""))}"><span class="t">${clockOf(f.t, 120)}</span> <b>${esc(String(f.rule))}</b> ${f.alliance}${who ? ` · ${esc(who)}` : ""} <span class="${to}">+${f.points} ${to}</span></li>`;
+    }
+    html += `</ol>`;
+  }
+  html += `<h4>Points awarded</h4>`;
+  if (!log.length) html += `<p class="none">none yet</p>`;
+  else {
+    html += `<ol class="log">`;
+    for (const p of log.slice(-12).reverse()) html += `<li><span class="t">${clockOf(p.t, 120)}</span> <span class="${p.a}">${p.a}</span> ${p.label} <b class="${p.delta > 0 ? "up" : "down"}">${p.delta > 0 ? "+" : ""}${p.delta}</b> <span class="note">= ${p.now}</span></li>`;
+    html += `</ol>`;
+  }
+  box.innerHTML = html;
 }
 
 // ------------------------------------------------------------------ camera panel
@@ -1407,7 +1495,7 @@ function renderResult(): void {
       row(`${a}${a === me ? " (us)" : ""}`, `TIP ${sc.tips} · CELL ${sc.cell} · FLOWER ${sc.flower}+${sc.flowerBottom} · GARDEN ${sc.garden} · PARK ${sc.park}${sc.fouls ? ` · their fouls +${sc.fouls}` : ""}`).classList.add("clip");
     }
     row("our robot", `${r.shotsFired} shots, ${r.shotsInCell} in our CELL, ${tr.intakes} intakes (${tr.flowerIntakes} from FLOWERs), ${tr.flowerPlaced} into FLOWERs, PARK ${tr.park ? "yes" : "no"}`).classList.add("clip");
-    if (tr.g410) row("G410", `${tr.g410} NECTAR into a FLOWER before the endgame`, true);
+    for (const p of tr.penalties ?? []) row(`${p.rule} ${p.t.toFixed(1)} s`, `${p.alliance} (${p.robot}): +${p.points} to ${p.to}${p.reason ? ` · ${p.reason}` : ""}`, true).classList.add("clip");
     for (const b of tr.robots) row(b.label, `${b.shots} shots, ${b.inCell} in CELL, ${b.flowerPlaced} into FLOWERs`).classList.add("clip");
     if (r.crashed) row("crashed", r.crashed.split("\n")[0], true);
     for (const v of r.violations ?? []) row("rule", v, true);

@@ -60,7 +60,17 @@ TELEOP is not a second simulator. It is `Simulation` with `environment: "teleop"
   2 s apart, or ours on the `nectar` input with "manual"). NECTAR that leaves the field returns to
   the ALLIANCE AREA, unlocked; POLLEN that leaves comes back near where it left (10.8.2), after 4 s
   (estimate).
-- G407 (more than 4 controlled) as in AUTO. Not modelled: G408 (opponent NECTAR, the bots spit it
+- G407 (more than 4 controlled) as in AUTO; in TELEOP its becoming STRATEGIC is a `foul` event
+  (on the scoreboard from then on).
+- Scoreboard: in TELEOP every score sample carries `detail` (points by kind per alliance, robots
+  in the LOADING ZONE now), written whenever any part changes; the viewer derives the "points
+  awarded" log from consecutive samples and the penalty list from `foul` events;
+  `result.teleop.penalties` lists the fouls at the end.
+- FLOWER POLLEN: only intakes with `intake.flowerPickup` take it, and only while its servos are in
+  their `deployedRange` with PWM on. two-shooter-bot: a ramp (`flower1`/`flower2`) brought down from
+  above the intake to the floor (the team, 2026-12-25); down = 0.47 in the TeleOp (flower1
+  REVERSED), taken as down within ±0.07 (estimate). Simulator-driven bots bring it down when they
+  go for a FLOWER's POLLEN and stow it after. Not modelled: G408 (opponent NECTAR, the bots spit it
   out), pins (G421), human player timing beyond the fixed delay, and robot-robot fouls.
 
 ## The simulator-driven robots
@@ -86,6 +96,6 @@ strong 118–123 (2 TIPs, 4–5 NECTAR in FLOWERs, 9–12 POLLEN in the CELL of 
 
 ## Open questions
 
-- What the two-shooter-bot's `flower1` / `flower2` servos do. With that, its config can get a
-  `flowerPlacer` and our TELEOP code can place elements in the simulator.
+- Whether two-shooter-bot's ramp, when down, gets in the way of the floor intake (not modelled),
+  and how far down it must be to work (±0.07 is a guess).
 - The bots' levels are guesses; game videos would calibrate cycle times.

@@ -182,6 +182,7 @@ export async function cmdTeleop(args: string[]): Promise<void> {
     console.log(`  ${a.padEnd(4)}: TIP ${s.tips}, CELL ${s.cell}, FLOWER ${s.flower} + bottom NECTAR ${s.flowerBottom}, GARDEN ${s.garden}, PARK ${s.park}, from the other alliance's fouls ${s.fouls}`);
   }
   console.log(`  our robot: ${r.result.shotsFired} shots, ${r.result.shotsInCell} in our CELL, ${tr.intakes} intakes (${tr.flowerIntakes} from FLOWERs), ${tr.flowerPlaced} put in FLOWERs, park ${tr.park ? "yes" : "no"}${tr.g410 ? `, G410 x${tr.g410}` : ""}`);
+  for (const p of tr.penalties) console.log(`  FOUL ${p.rule} at ${p.t.toFixed(1)} s: ${p.alliance} (${p.robot}), +${p.points} to ${p.to}${p.reason ? ` (${p.reason})` : ""}`);
   for (const b of tr.robots) console.log(`  ${b.label.padEnd(22)} ${b.shots} shots, ${b.inCell} in CELL, ${b.flowerPlaced} in FLOWERs`);
   if (r.result.crashed) console.log(`  CRASHED: ${r.result.crashed.split("\n")[0]}`);
   console.log(`  replay: ${relative(process.cwd(), r.replayPath)}  (${r.wallS.toFixed(1)} s)`);

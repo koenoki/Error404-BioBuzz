@@ -28,7 +28,7 @@ import { Rng } from "./rng.ts";
 import { RobotUnit, type UnitCamera } from "./robot-unit.ts";
 import { applyPad, type InputEvent, type InputSource } from "./gamepad-input.ts";
 import type { Scenario, StartPose } from "./scenario.ts";
-import type { Replay, ReplayEvent, SceneObject, ShotRecord, Track } from "../replay/format.ts";
+import type { Replay, ReplayEvent, ScoreSample, SceneObject, ShotRecord, Track } from "../replay/format.ts";
 import { REPLAY_VERSION } from "../replay/format.ts";
 
 export const SIM_VERSION = "0.1.0";
@@ -180,6 +180,8 @@ export interface MatchResult {
     flowerIntakes: number;
     g410: number;
     robots: { id: string; label: string; alliance: Alliance; role: string; shots: number; inCell: number; flowerPlaced: number }[];
+    /** Every foul in the match: when, the rule, who committed it (alliance, robot label), the points it gave the other alliance. */
+    penalties: { t: number; rule: string; alliance: Alliance; robot: string; points: number; to: Alliance; reason?: string }[];
   };
   loopHz: number;
   timeline: { t: number; type: string }[];
@@ -1027,7 +1029,9 @@ export class Simulation implements Host {
         const bp = el.body.translation();
         inZone = inZoneAt(bp.x, bp.y, bp.z);
       } else if (el.state === "flower") {
-        // the bottom POLLEN of a FLOWER sits in its retrieval opening, on the floor at the axis
+        // the bottom POLLEN of a FLOWER sits in its retrieval opening, on the floor at the axis:
+        // only an intake made to reach it (ramp down, if it has one) takes it
+        if (!this.canPickFromFlower(u)) continue;
         const f = this.flowers[el.flower!]!;
         if (f.stack[0] !== el.id || el.kind !== "pollen") continue;
         inZone = inZoneAt(f.x, f.y, m(ELEMENT.pollen.diaIn) / 2);
@@ -1552,6 +1556,16 @@ export class Simulation implements Host {
   }
 
   /** The intake took a FLOWER's bottom POLLEN out of the Retrieval Opening: the rest drop down. */
+  /** Whether this robot's intake can take POLLEN from a FLOWER's bottom now (intake.flowerPickup). */
+  canPickFromFlower(u: RobotUnit): boolean {
+    const fp = u.cfg.intake?.flowerPickup;
+    if (!fp) return false;
+    return (fp.servos ?? []).every((s) => {
+      const port = u.servoPort(s.name);
+      return !!port && port.pwmEnabled && port.actual >= s.deployedRange[0] && port.actual <= s.deployedRange[1];
+    });
+  }
+
   private takeFromFlower(el: Element): void {
     const f = this.flowers[el.flower!]!;
     f.stack = f.stack.filter((id) => id !== el.id);
@@ -1900,6 +1914,8 @@ export class Simulation implements Host {
   }
 
   /** G407 STRATEGIC, as the manual's examples read: 6+ held, 2+ long instances, or repeated instances. */
+  private g407Fouled = false;
+
   private g407Strategic(): string | null {
     const g = this.g407;
     if (g.maxHeld >= FOULS.g407StrategicHeld) return `controlled ${g.maxHeld} at once`;
@@ -1931,6 +1947,14 @@ export class Simulation implements Host {
     if (held > ROBOT_RULES.controlLimit && !this.violations.includes("G407: controlled more than 4 scoring elements"))
       this.violations.push("G407: controlled more than 4 scoring elements");
     if (matchT <= this.autoS) this.trackG407(t, held);
+    // TELEOP: G407 becoming STRATEGIC is a MAJOR FOUL, on the scoreboard from then on
+    if (this.teleop && !this.g407Fouled) {
+      const why = this.g407Strategic();
+      if (why) {
+        this.g407Fouled = true;
+        this.event(t, "foul", { rule: "G407", alliance: this.alliance, points: FOULS.major, reason: why });
+      }
+    }
     if (this.teleop || matchT > AUTO_S) return;
     // AUTO side rule (G402 risk): leaving our side
     if (!this.crossedCenter) {
@@ -2047,7 +2071,13 @@ export class Simulation implements Host {
     }
     const sc = this.liveScore();
     const last = this.scoreSamples[this.scoreSamples.length - 1];
-    if (!last || last.red !== sc.red || last.blue !== sc.blue) this.scoreSamples.push({ t: mt, ...sc });
+    if (this.teleop) {
+      // the scoreboard: each alliance's points by kind, and its robots in the LOADING ZONE now
+      const ts = this.teleopScore();
+      const detail = {} as NonNullable<ScoreSample["detail"]>;
+      for (const a of ["red", "blue"] as Alliance[]) detail[a] = { ...ts[a], parking: this.units.filter((u) => u.alliance === a && this.parked(u)).length };
+      if (!last || JSON.stringify(last.detail) !== JSON.stringify(detail)) this.scoreSamples.push({ t: mt, ...sc, detail });
+    } else if (!last || last.red !== sc.red || last.blue !== sc.blue) this.scoreSamples.push({ t: mt, ...sc });
   }
 
   private liveScore(): { red: number; blue: number } {
@@ -2127,6 +2157,13 @@ export class Simulation implements Host {
       intakes: this.events.filter((e) => e.type === "intake" && mine(e, "robot")).length,
       flowerIntakes: this.events.filter((e) => e.type === "intake" && mine(e, "robot") && e.flower !== undefined).length,
       g410: this.events.filter((e) => e.type === "foul" && e.rule === "G410" && mine(e, "robot")).length,
+      penalties: this.events
+        .filter((e) => e.type === "foul")
+        .map((e) => {
+          const a = e.alliance as Alliance;
+          const label = typeof e.robot === "string" ? (this.bots.find((b) => b.unit.id === e.robot)?.other.label ?? e.robot) : "our robot";
+          return { t: round3(e.t), rule: String(e.rule), alliance: a, robot: label, points: Number(e.points), to: a === "red" ? "blue" : "red", ...(e.reason ? { reason: String(e.reason) } : {}) };
+        }),
       robots: this.bots.map(({ unit: u, other }) => ({
         id: u.id,
         label: other.label,

@@ -42,6 +42,10 @@ Write `<page>.html/.ts/.css`, import the HTML in `server.ts` and add its route; 
 `sims/<id>-api.ts` and spread its routes into the server; add/extend the entry in
 `sims/registry.ts` so the home page links it. Document user-facing behaviour in `../README.md`.
 
+On `/teleop`, `app.ts` `renderScoreboard(t)` fills `#scoreboard` at the current time: the
+breakdown from `score[].detail`, penalties from `foul` events, and "points awarded" derived from
+consecutive samples (`pointLog`).
+
 `app.ts` draws every robot of a replay (scene objects of type `robot`: the first is ours, the
 others in their alliance colour with their label) and each FLOWER's contents from `replay.flowers`.
 
