@@ -13,7 +13,8 @@ Bun (each `.html` pulls its `.ts` and `.css`); no separate build step, no framew
 | `/` | `home.*` | Cards for each simulation from `/api/sims` (`sims/registry.ts`). |
 | `/autos` | `autos.*` | Per bot: each auto's code versions, scores on `train`, Score / Details / run a version. |
 | `/match` | `index.html`, `app.ts`, `camera-view.ts`, `style.css` | Replay viewer (top/3D view, camera panel, telemetry, events, charts) + Bot → Auto → Past run / Simulate bar. `?replay=<file>&t=&cam=big&zoom=&at=`. |
-| `/teleop` | `teleop.html`, `teleop.ts` (+ `app.ts`, `style.css`) | TELEOP practice: settings bar (TELEOP, bot, start, partner/opponent levels and bots, NECTAR entry, seed), keyboard / Gamepad API → `gamepad1/2` over a WebSocket, live field from `app.ts` (`viewer.liveBegin/liveAppend/liveFinish`: a replay that grows), past TELEOP matches. `app.ts` skips the match run bar and its playback keys when `body.teleop`. |
+| `/teleop` | `teleops.*` | The TELEOP OpModes (chosen bot's first), each with Practice → / Match → links to the field page, and the recent sessions (from `/api/replays`). Old `/teleop?replay=` links go to `/teleop/field`. |
+| `/teleop/field` | `teleop.html`, `teleop.ts` (+ `app.ts`, `style.css`) | One TELEOP on one bot (`?opmode=&robot=&mode=practice\|match`, or `?replay=`): mode switch (practice: alone, no clock or score, `body.practice` hides the match-only controls; match: 2:00, scored), start, partner/opponent levels and bots, NECTAR entry, seed; keyboard / Gamepad API → `gamepad1/2` over a WebSocket, live field from `app.ts` (`viewer.liveBegin/liveAppend/liveFinish`: a replay that grows), this TELEOP's past sessions. `app.ts` skips the match run bar and its playback keys when `body.teleop`. |
 | `/dashboard` | `dashboard.*` | Optimization: progress, leaderboard with diffs, per-scenario runs. |
 | `/launcher` | `launchers.*` | Every launcher design with its latest reliability report. |
 | `/launcher/design?design=` | `launcher.*` | One launcher: studies (report, sweep, angles), saved runs, parts. |
@@ -42,7 +43,7 @@ Write `<page>.html/.ts/.css`, import the HTML in `server.ts` and add its route; 
 `sims/<id>-api.ts` and spread its routes into the server; add/extend the entry in
 `sims/registry.ts` so the home page links it. Document user-facing behaviour in `../README.md`.
 
-On `/teleop`, `app.ts` `renderScoreboard(t)` fills `#scoreboard` at the current time: the
+On `/teleop/field`, `app.ts` shows a practice replay (`meta.teleop.mode` "practice") with an elapsed clock and no score or scoreboard; for a match, `renderScoreboard(t)` fills `#scoreboard` at the current time: the
 breakdown from `score[].detail`, penalties from `foul` events, and "points awarded" derived from
 consecutive samples (`pointLog`).
 

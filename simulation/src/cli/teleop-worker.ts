@@ -21,7 +21,7 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
   const { ctrl } = views(sab);
   try {
     const p = await prepareTeleop(cfg);
-    post({ type: "ready", opmode: p.op.entry, robot: p.robotName, start: p.startName, lineup: p.lineup, alliance: resolveStart(p.startName).alliance });
+    post({ type: "ready", opmode: p.op.entry, mode: p.mode, robot: p.robotName, start: p.startName, lineup: p.lineup, alliance: resolveStart(p.startName).alliance });
     let cursor: LiveCursor | null = null;
     let wall0 = performance.now();
     let phys0: number | null = null;

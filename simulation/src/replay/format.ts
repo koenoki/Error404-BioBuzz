@@ -119,8 +119,8 @@ export interface Replay {
     simSha?: string;
     /** Bot config hash. */
     robotSha?: string;
-    /** TELEOP: the other robots (lineup, as `--lineup` takes it) and who entered our NECTAR. */
-    teleop?: { lineup: string; nectarEntry: "auto" | "manual" };
+    /** TELEOP: match (2:00, scored; absent in older replays) or practice (alone, no clock), the other robots (lineup, as `--lineup` takes it) and who entered our NECTAR. */
+    teleop?: { mode?: "match" | "practice"; lineup: string; nectarEntry: "auto" | "manual" };
   };
   scene: { field: string; objects: SceneObject[] };
   tracks: Record<string, Track>;

@@ -1,9 +1,14 @@
 /**
- * /teleop: TELEOP practice. Pick a TELEOP OpMode, our bot, its start and the other robots (an
- * alliance partner and opponents the simulator drives, at a skill level), then drive our robot
- * with the keyboard or a gamepad (browser Gamepad API) while the match runs live in a worker on
- * the server (viewer/sims/teleop-api.ts). The field, panels and charts are the match viewer's
- * (app.ts), fed by a replay that grows as the match runs; when it ends, its saved replay opens.
+ * /teleop/field: the field for one TELEOP OpMode on one bot (both chosen on /teleop, viewer/teleops.ts),
+ * in one of two modes:
+ *   practice  our robot alone on the field, no clock or score, until the driver ends it;
+ *   match     the 2:00 TELEOP, scored, with an alliance partner and opponents the simulator drives
+ *             (their level and bot chosen in the bar).
+ * URL: ?opmode=<fqn|variant>&robot=<bot>&mode=practice|match, or ?replay=<file> (a saved session; its
+ * TELEOP, bot and mode fill the bar). Drive our robot with the keyboard or a gamepad (browser Gamepad
+ * API) while the session runs live in a worker on the server (viewer/sims/teleop-api.ts). The field,
+ * panels and charts are the match viewer's (app.ts), fed by a replay that grows as the session runs;
+ * when it ends, its saved replay opens.
  */
 import { viewer } from "./app.ts";
 import { PAD_AXES, PAD_BUTTONS, PAD_SIZE } from "../src/sim/gamepad-input.ts";
@@ -53,7 +58,7 @@ const KEYMAP: { keys: string[]; label: string; field: number; value: number }[] 
 const ACTIONS: { key: string; label: string }[] = [
   { key: "KeyR", label: "enter a NECTAR (NECTAR: manual)" },
   { key: "KeyP", label: "pause / go on" },
-  { key: "Escape", label: "end the match now" },
+  { key: "Escape", label: "end now" },
 ];
 const keyName = (c: string) => c.replace(/^Key/, "").replace(/^Arrow/, "").replace("ShiftLeft", "Shift").replace("Left", "←").replace("Right", "→").replace("Up", "↑").replace("Down", "↓").replace("Escape", "Esc");
 
@@ -148,13 +153,41 @@ function frame(): void {
 function setRunning(on: boolean): void {
   running = on;
   paused = false;
-  for (const el of document.querySelectorAll<HTMLSelectElement | HTMLInputElement>("#tele-bar select, #tele-bar input")) el.disabled = on;
+  for (const el of document.querySelectorAll<HTMLSelectElement | HTMLInputElement | HTMLButtonElement>("#tele-bar select, #tele-bar input, .mode-pick button")) el.disabled = on;
   $<HTMLButtonElement>("tele-go").hidden = on;
   $<HTMLButtonElement>("tele-pause").hidden = !on;
   $<HTMLButtonElement>("tele-end").hidden = !on;
   $("tele-pause").textContent = "❚❚ Pause";
   $("drive-hint").hidden = on;
   sent[0] = sent[1] = "";
+}
+
+// ------------------------------------------------------------------ what is driven, and how
+
+type Mode = "practice" | "match";
+/** The TELEOP (fqn, or a variant's name), our bot and the mode: from the URL or a saved session. */
+const pick = { opmode: "", robot: "", mode: "match" as Mode };
+
+function setMode(m: Mode): void {
+  pick.mode = m;
+  document.body.classList.toggle("practice", m === "practice");
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".mode-pick button")) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
+  $("tele-go").textContent = m === "practice" ? "▶ Start practice" : "▶ Start match";
+}
+
+function showPick(): void {
+  const t = opts?.teleops.find((x) => teleopValue(x) === pick.opmode || x.fqn === pick.opmode);
+  $("tele-name").textContent = t?.name ?? pick.opmode.split(".").pop() ?? "–";
+  $("tele-name").title = t?.fqn ?? pick.opmode;
+  $("tele-robot-name").textContent = pick.robot || "–";
+  $<HTMLAnchorElement>("tele-back").href = `/teleop${pick.robot ? `?robot=${encodeURIComponent(pick.robot)}` : ""}`;
+  document.title = `BIOBUZZ sim TELEOP ${t?.name ?? ""}`.trim();
+}
+
+/** Keeps the URL on the chosen TELEOP, bot and mode (a reload or a shared link opens the same). */
+function syncUrl(): void {
+  if (!pick.opmode) return;
+  history.replaceState(null, "", `/teleop/field?${new URLSearchParams({ opmode: pick.opmode, robot: pick.robot, mode: pick.mode })}`);
 }
 
 function lineup(): string {
@@ -172,14 +205,15 @@ function lineup(): string {
 function start(): void {
   if (running) return;
   const cfg = {
-    opmode: $<HTMLSelectElement>("tele-opmode").value,
-    robot: $<HTMLSelectElement>("tele-robot").value,
+    opmode: pick.opmode,
+    mode: pick.mode,
+    robot: pick.robot,
     start: $<HTMLSelectElement>("tele-start").value,
-    lineup: lineup(),
+    lineup: pick.mode === "practice" ? "none" : lineup(),
     seed: Math.max(1, Math.round(Number($<HTMLInputElement>("tele-seed").value) || 1)),
     nectarEntry: $<HTMLSelectElement>("tele-nectar").value,
   };
-  if (!cfg.opmode) return setStatus("no TELEOP OpMode for this bot", "bad");
+  if (!cfg.opmode) return setStatus("no TELEOP chosen: pick one on the TELEOP page", "bad");
   saveChoices();
   (document.activeElement as HTMLElement | null)?.blur();
   ws?.close();
@@ -191,12 +225,12 @@ function start(): void {
   sock.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
     if (m.type === "ready") {
-      viewer.liveBegin({ opmode: m.opmode.split(".").pop(), javaClass: m.opmode, robot: m.robot, seed: cfg.seed, scenario: { id: `teleop-${m.start}-s${cfg.seed}` }, teleop: { lineup: m.lineup, nectarEntry: cfg.nectarEntry as "auto" | "manual" } });
-      setStatus(`live: ${m.opmode.split(".").pop()} on ${m.robot}, ${m.alliance} alliance`, "good");
+      viewer.liveBegin({ opmode: m.opmode.split(".").pop(), javaClass: m.opmode, robot: m.robot, seed: cfg.seed, scenario: { id: `teleop-${m.start}-s${cfg.seed}` }, teleop: { mode: m.mode, lineup: m.lineup, nectarEntry: cfg.nectarEntry as "auto" | "manual" } });
+      setStatus(m.mode === "practice" ? `practice: ${m.opmode.split(".").pop()} on ${m.robot}, alone on the field (Esc ends it)` : `live: ${m.opmode.split(".").pop()} on ${m.robot}, ${m.alliance} alliance`, "good");
     } else if (m.type === "delta") viewer.liveAppend(m.delta);
     else if (m.type === "done") {
       setRunning(false);
-      setStatus(`saved ${m.replay} · re-run it against changed code: bun sim teleop run ${cfg.opmode.split(".").pop()} --inputs runs/${m.replay}`, "good");
+      setStatus(`saved ${m.replay} · re-run it against changed code: bun sim teleop run ${cfg.opmode.split(".").pop()} --mode ${cfg.mode} --inputs runs/${m.replay}`, "good");
       void viewer.liveFinish(m.replay).then(() => refreshPast(m.replay));
       sock.close();
     } else if (m.type === "error") {
@@ -249,38 +283,21 @@ window.addEventListener("beforeunload", () => ws?.close());
 
 let opts: Options | null = null;
 const sel = (id: string) => $<HTMLSelectElement>(id);
-
-function fillOpModes(): void {
-  const bot = sel("tele-robot").value;
-  const s = sel("tele-opmode");
-  const prev = localStorage.getItem(`sim.teleop.${bot}`) ?? s.value;
-  s.innerHTML = "";
-  const mine = opts!.teleops.filter((t) => t.robots.includes(bot));
-  const rest = opts!.teleops.filter((t) => !t.robots.includes(bot));
-  const add = (parent: HTMLElement, t: Options["teleops"][number]) => {
-    const o = new Option(`${t.name}${t.disabled ? " (@Disabled)" : ""}`, t.variant ? t.name.replace(/ \(variant\)$/, "") : t.fqn);
-    o.title = t.fqn;
-    parent.append(o);
-  };
-  mine.forEach((t) => add(s, t));
-  if (rest.length) {
-    const g = document.createElement("optgroup");
-    g.label = "written for other bots (may not find their hardware)";
-    rest.forEach((t) => add(g, t));
-    s.append(g);
-  }
-  if ([...s.options].some((o) => o.value === prev)) s.value = prev;
-}
+const teleopValue = (t: Options["teleops"][number]) => (t.variant ? t.name.replace(/ \(variant\)$/, "") : t.fqn);
 
 function saveChoices(): void {
-  const ids = ["tele-robot", "tele-start", "tele-partner", "tele-partner-bot", "tele-opp1", "tele-opp1-bot", "tele-opp2", "tele-opp2-bot", "tele-nectar", "tele-seed", "kbd-pad"];
+  const ids = ["tele-start", "tele-partner", "tele-partner-bot", "tele-opp1", "tele-opp1-bot", "tele-opp2", "tele-opp2-bot", "tele-nectar", "tele-seed", "kbd-pad"];
   localStorage.setItem("sim.teleop", JSON.stringify(Object.fromEntries(ids.map((id) => [id, ($(id) as HTMLInputElement).value]))));
-  localStorage.setItem(`sim.teleop.${sel("tele-robot").value}`, sel("tele-opmode").value);
+  const prev = JSON.parse(localStorage.getItem("sim.teleop") ?? "{}") as Record<string, string>;
+  localStorage.setItem("sim.teleop", JSON.stringify({ ...prev, "tele-robot": pick.robot }));
 }
+
+/** The mode of each session in the Past list: choosing one switches the bar to its mode. */
+const pastModes = new Map<string, Mode>();
 
 async function refreshPast(select?: string): Promise<void> {
   const s = sel("replay-select");
-  let list: { name: string; meta: { environment?: string; opmode: string; robot: string; teleop?: { lineup: string } }; result: any }[] = [];
+  let list: { name: string; meta: { environment?: string; opmode: string; javaClass: string; robot: string; teleop?: { mode?: Mode; lineup: string } }; result: any }[] = [];
   try {
     list = await (await fetch("/api/replays")).json();
   } catch {
@@ -288,11 +305,16 @@ async function refreshPast(select?: string): Promise<void> {
   }
   s.innerHTML = "";
   s.append(new Option("—", ""));
-  for (const r of list.filter((x) => x.meta?.environment === "teleop")) {
+  pastModes.clear();
+  const short = pick.opmode.split(".").pop();
+  const mine = (x: (typeof list)[number]) => x.meta?.environment === "teleop" && (x.meta.javaClass === pick.opmode || x.meta.javaClass.split(".").pop() === short || x.name === select);
+  for (const r of list.filter(mine)) {
     const tr = r.result?.teleop;
     const when = r.name.slice(0, 16).replace("T", " ");
-    const o = new Option(`${when} ${r.meta.opmode} · ${tr ? `${tr.red.total}:${tr.blue.total}` : "?"}`, r.name);
-    o.title = `${r.name}\n${r.meta.robot}, others: ${r.meta.teleop?.lineup ?? "?"}`;
+    const practice = r.meta.teleop?.mode === "practice";
+    pastModes.set(r.name, practice ? "practice" : "match");
+    const o = new Option(`${when} ${r.meta.robot} · ${practice ? "practice" : tr ? `match ${tr.red.total}:${tr.blue.total}` : "match"}`, r.name);
+    o.title = `${r.name}\n${r.meta.opmode} on ${r.meta.robot}${practice ? ", practice" : `, others: ${r.meta.teleop?.lineup ?? "?"}`}`;
     s.append(o);
   }
   if (select) s.value = select;
@@ -308,12 +330,7 @@ async function setup(): Promise<void> {
     return;
   }
   const saved = JSON.parse(localStorage.getItem("sim.teleop") ?? "{}") as Record<string, string>;
-  for (const r of opts.robots) {
-    const o = new Option(r.name, r.name);
-    o.title = r.description;
-    sel("tele-robot").append(o);
-    for (const id of ["tele-partner-bot", "tele-opp1-bot", "tele-opp2-bot"]) sel(id).append(new Option(r.name, r.name));
-  }
+  for (const r of opts.robots) for (const id of ["tele-partner-bot", "tele-opp1-bot", "tele-opp2-bot"]) sel(id).append(new Option(r.name, r.name));
   for (const st of opts.starts) {
     const o = new Option(st.name, st.name);
     o.title = st.description;
@@ -334,27 +351,48 @@ async function setup(): Promise<void> {
   sel("tele-opp1").value = opp[0]?.[1] ?? "none";
   sel("tele-opp2").value = opp[1]?.[1] ?? "none";
   for (const id of ["tele-partner-bot", "tele-opp1-bot", "tele-opp2-bot"]) sel(id).value = "practice-bot";
-  const pick = opts.teleops.find((t) => !t.disabled && t.robots.length);
-  sel("tele-robot").value = pick?.robots[0] ?? opts.robots[0]?.name ?? "";
   sel("tele-start").value = "red-pos1";
   for (const [id, v] of Object.entries(saved)) {
     const el = document.getElementById(id) as HTMLSelectElement | HTMLInputElement | null;
     if (el && (el.tagName === "INPUT" || [...(el as HTMLSelectElement).options].some((o) => o.value === v))) el.value = v;
   }
-  fillOpModes();
-  sel("tele-robot").onchange = () => fillOpModes();
+  // what to drive: the URL's TELEOP, bot and mode, or a saved session's
+  const q = new URLSearchParams(location.search);
+  const replayName = q.get("replay");
+  let shown: { meta: { javaClass: string; variant?: string; robot: string; teleop?: { mode?: Mode } } } | null = null;
+  if (replayName) {
+    try {
+      shown = await (await fetch(`/api/replays/${encodeURIComponent(replayName)}`)).json();
+    } catch {
+      /* opened below, which reports it */
+    }
+  }
+  pick.opmode = q.get("opmode") ?? shown?.meta.variant ?? shown?.meta.javaClass ?? "";
+  if (!pick.opmode) return location.replace("/teleop");
+  const t = opts.teleops.find((x) => teleopValue(x) === pick.opmode || x.fqn === pick.opmode);
+  pick.robot = q.get("robot") ?? shown?.meta.robot ?? t?.robots[0] ?? saved["tele-robot"] ?? opts.robots[0]?.name ?? "";
+  const m = q.get("mode") ?? shown?.meta.teleop?.mode ?? (shown ? "match" : "practice");
+  setMode(m === "match" ? "match" : "practice");
+  showPick();
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".mode-pick button"))
+    b.onclick = () => {
+      if (running) return;
+      setMode(b.dataset.mode as Mode);
+      syncUrl();
+    };
   $<HTMLFormElement>("tele-bar").onsubmit = (e) => {
     e.preventDefault();
     start();
   };
   $("tele-pause").onclick = () => togglePause();
   $("tele-end").onclick = () => send({ type: "end" });
-  await refreshPast();
-  const q = new URLSearchParams(location.search).get("replay");
-  if (q) {
-    sel("replay-select").value = q;
-    await viewer.open(q);
-  }
+  await refreshPast(replayName ?? undefined);
+  // app.ts opens the chosen session; the bar follows its mode (the field shows what it shows)
+  sel("replay-select").addEventListener("change", () => {
+    const m = pastModes.get(sel("replay-select").value);
+    if (m && !running) setMode(m);
+  });
+  if (replayName) await viewer.open(replayName);
 }
 
 void setup();

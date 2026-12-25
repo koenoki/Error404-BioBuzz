@@ -22,7 +22,7 @@ export interface SimEntry {
 export const SIMULATIONS: SimEntry[] = [
   {
     id: "match",
-    title: "FTC match (Autonomous)",
+    title: "FTC Autonomous (Match)",
     summary: "Runs the team's Java Autonomous OpModes on the BIOBUZZ field (drivetrain, intake, launchers, camera, HIVE tips and scoring) and shows how each code version of each Autonomous scores.",
     pages: [
       { label: "Autonomous", href: "/autos" },
@@ -33,9 +33,12 @@ export const SIMULATIONS: SimEntry[] = [
   },
   {
     id: "teleop",
-    title: "FTC TELEOP practice",
-    summary: "Drive our robot through a 2:00 TELEOP with the keyboard or a gamepad, running the team's TELEOP code, with an alliance partner and opponents the simulator drives (weak, medium or strong). Every match is saved with its inputs, to re-run against fixed or new code.",
-    pages: [{ label: "TELEOP", href: "/teleop" }],
+    title: "FTC Teleop (Practice)",
+    summary: "Pick one of the team's TELEOP OpModes and drive our robot with the keyboard or a gamepad. Practice: our robot alone on the field, no clock or score. Match: the 2:00 TELEOP with its score, an alliance partner and opponents the simulator drives (weak, medium or strong). Every session is saved with its inputs, to re-run against fixed or new code.",
+    pages: [
+      { label: "TELEOP", href: "/teleop" },
+      { label: "Field", href: "/teleop/field" },
+    ],
     cli: "bun sim teleop run <OpMode> --inputs <replay>",
   },
   {

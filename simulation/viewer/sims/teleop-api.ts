@@ -1,10 +1,10 @@
 /**
- * /api/teleop/...: TELEOP practice from the /teleop page.
+ * /api/teleop/...: TELEOP sessions (practice or match) from the /teleop and /teleop/field pages.
  *
  *   GET  /api/teleop/options   { teleops: [{ fqn, name, disabled, robots, variant }], robots: [{ name, description }],
  *                                starts: [{ name, description, alliance }], levels: [{ name, ... }], defaultLineup }
  *   WS   /api/teleop/live      one live match per connection. Client → server (JSON):
- *                                { type: "start", cfg: { opmode, robot?, start?, lineup?, seed?, nectarEntry? } }
+ *                                { type: "start", cfg: { opmode, mode?: "match"|"practice", robot?, start?, lineup?, seed?, nectarEntry? } }
  *                                { type: "pad", pad: 1|2, s: number[] }   (PAD_FIELDS order, src/sim/gamepad-input.ts)
  *                                { type: "pause", on: boolean }  { type: "nectar" }  { type: "end" }
  *                              Server → client: the worker's messages (src/cli/teleop-live.ts FromWorker):

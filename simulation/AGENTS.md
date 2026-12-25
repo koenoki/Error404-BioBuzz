@@ -27,9 +27,11 @@ on **Bun** (no JVM). It has three simulations:
    FTC SDK attached to a physics simulation of the field (30 s AUTO period). Produces a result
    (points, fouls, events) and a replay. Used to test autos, and to optimize them over seeded
    scenario sets (variants, batches, leaderboard).
-2. **FTC TELEOP practice.** The same field, physics, rules and translated OpModes, with a TELEOP
-   OpMode on our robot driven live from the browser (keyboard / Gamepad API → `gamepad1/2`), and an
-   alliance partner and opponents driven by the simulator (`src/sim/bots/`, levels weak/medium/strong).
+2. **FTC Teleop (Practice).** The same field, physics, rules and translated OpModes, with a TELEOP
+   OpMode on our robot driven live from the browser (keyboard / Gamepad API → `gamepad1/2`). Two
+   modes (`SimOptions.teleopMode`): **practice** (our robot alone, no clock or endgame, until the
+   driver ends it, at most `PRACTICE_S`) and **match** (the 2:00 TELEOP, scored, with an alliance
+   partner and opponents driven by the simulator: `src/sim/bots/`, levels weak/medium/strong).
    The match runs in a worker paced to the wall clock (`src/cli/teleop-worker.ts`); its inputs are
    saved in the replay, so `bun sim teleop run <OpMode> --inputs <replay>` replays the same driving
    against changed code. TELEOP is `SimOptions.environment: "teleop"` of the same `Simulation` —

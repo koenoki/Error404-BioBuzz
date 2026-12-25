@@ -57,6 +57,11 @@ export interface SimOptions {
    */
   /** The other robots on the field (alliance partner, opponents) and what drives them. */
   others?: OtherRobot[];
+  /**
+   * TELEOP: "match" (default) is the 2:00 period with its endgame; "practice" is free driving with
+   * no match clock: the period lasts up to PRACTICE_S (the driver ends it sooner) and has no endgame.
+   */
+  teleopMode?: "match" | "practice";
   /** TELEOP: who enters our alliance's unlocked NECTAR into the LOADING ZONE ("auto": the simulator, a few s after it unlocks; "manual": enterNectar()). */
   nectarEntry?: "auto" | "manual";
   /** Open environment: STOP is pressed this many seconds after START. */
@@ -276,6 +281,8 @@ export function robotFootprint(r: RobotConfig, x: number, y: number, h: number):
 }
 const END_S = ROBOT_RULES.autoSeconds + ROBOT_RULES.transitionSeconds;
 const TELEOP_S = ROBOT_RULES.teleopSeconds;
+/** TELEOP practice (teleopMode "practice"): the longest a session runs before it ends by itself (s). */
+export const PRACTICE_S = 600;
 /** TELEOP: seconds after the MATCH ends for elements and robots to come to rest before the final assessment (estimate). */
 const SETTLE_S = 3;
 
@@ -412,8 +419,9 @@ export class Simulation implements Host {
     this.open = opts.environment === "open";
     this.environment = opts.environment;
     this.teleop = opts.environment === "teleop";
-    this.autoS = this.open ? opts.maxS : this.teleop ? TELEOP_S : AUTO_S;
-    this.endS = this.open ? opts.maxS + 1 : this.teleop ? TELEOP_S + SETTLE_S : END_S;
+    const teleS = opts.teleopMode === "practice" ? PRACTICE_S : TELEOP_S;
+    this.autoS = this.open ? opts.maxS : this.teleop ? teleS : AUTO_S;
+    this.endS = this.open ? opts.maxS + 1 : this.teleop ? teleS + SETTLE_S : END_S;
     this.camNoise = { rangeNoise: scenario.camera.rangeNoise, angleNoiseDeg: scenario.camera.angleNoiseDeg, dropout: scenario.camera.dropout, extraLatency: scenario.camera.extraLatencyS };
     this.hives = {
       red: { alliance: "red", upCell: scenario.hiveUp.red, tilt: restTilt(scenario.hiveUp.red), tipping: null, tips: [] },
@@ -436,6 +444,7 @@ export class Simulation implements Host {
       hiveContact: opts.hiveContact ?? "physics",
       others: opts.others ?? [],
       nectarEntry: opts.nectarEntry ?? "auto",
+      teleopMode: opts.teleopMode ?? "match",
       inputs: opts.inputs ?? null,
       beforeStep: opts.beforeStep ?? null,
     });
@@ -1609,9 +1618,9 @@ export class Simulation implements Host {
   /** NECTAR placed in a FLOWER before the last 60 s (G410), by alliance. */
   private g410: { t: number; alliance: Alliance }[] = [];
 
-  /** Whether the last 60 s of the MATCH have begun (TELEOP practice: the last 60 of its 120 s; AUTO never). */
+  /** Whether the last 60 s of the MATCH have begun (TELEOP: the last 60 of its 120 s; AUTO and TELEOP practice never). */
   inEndgame(): boolean {
-    if (this.environment !== "teleop") return false;
+    if (this.environment !== "teleop" || this.opts.teleopMode === "practice") return false;
     return this.mt(this.tPhys) >= ROBOT_RULES.teleopSeconds - ROBOT_RULES.endgameSeconds;
   }
 

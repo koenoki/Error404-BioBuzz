@@ -240,6 +240,9 @@ let oy = 0;
 let view = { cx: 0, cy: 0, size: m(FIELD.sizeIn) };
 const isOpen = () => replay?.meta.environment === "open";
 const isTeleop = () => replay?.meta.environment === "teleop";
+/** TELEOP practice: our robot alone, no match clock or score (meta.teleop.mode; older replays are matches). */
+const isPractice = () => isTeleop() && replay?.meta.teleop?.mode === "practice";
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 /** Live TELEOP: the period length (the match may be ended early). */
 let teleopPeriodS = 120;
 
@@ -1125,7 +1128,12 @@ function addReplayItems(replay: Replay, t: number, add: (order: number, d: numbe
 function updatePanel(): void {
   if (!replay) return;
   const t = now;
-  if (isTeleop()) {
+  $("score").hidden = isPractice();
+  if (isPractice()) {
+    const period = (replay.result as any)?.teleop ? replay.meta.durationS - 3 : teleopPeriodS;
+    $("clock").textContent = t < 0 ? "INIT" : mmss(Math.min(t, period));
+    $("phase").textContent = t < 0 ? "waiting for START" : t > period ? "practice over" : "practice · driving";
+  } else if (isTeleop()) {
     const period = (replay.result as any)?.teleop ? replay.meta.durationS - 3 : teleopPeriodS;
     const left = Math.max(0, period - t);
     $("clock").textContent = t < 0 ? "INIT" : `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`;
@@ -1192,8 +1200,8 @@ function renderScoreboard(t: number): void {
   if (!box || !replay) return;
   const si = idx(times(replay.score), t);
   const det = si >= 0 ? replay.score[si]!.detail : undefined;
-  box.hidden = !isTeleop();
-  if (!isTeleop()) return;
+  box.hidden = !isTeleop() || isPractice();
+  if (box.hidden) return;
   const period = (replay.result as any)?.teleop ? replay.meta.durationS - 3 : teleopPeriodS;
   const fouls = replay.events.filter((e) => e.type === "foul" && e.t <= t);
   const log = pointLog(replay).filter((p) => p.t <= t);
@@ -1463,13 +1471,13 @@ function renderResult(): void {
     // live, before the end
     row(isTeleop() ? "TELEOP" : "autonomous", meta.javaClass.split(".").pop() ?? meta.javaClass).classList.add("clip");
     row("bot", meta.robot ?? "?");
-    if (meta.teleop) row("others", meta.teleop.lineup || "none").classList.add("clip");
+    if (meta.teleop) row(meta.teleop.mode === "practice" ? "mode" : "others", meta.teleop.mode === "practice" ? "practice (alone, no clock)" : meta.teleop.lineup || "none").classList.add("clip");
     return;
   }
   row(isTeleop() ? "TELEOP" : "autonomous", meta.javaClass.split(".").pop() ?? meta.javaClass).classList.add("clip");
   row("bot", meta.robot ?? "?");
   row("start / seed", `${String((meta.scenario as any)?.id ?? "?")} / ${meta.seed}`);
-  if (meta.teleop) row("others", meta.teleop.lineup || "none").classList.add("clip");
+  if (meta.teleop && meta.teleop.mode !== "practice") row("others", meta.teleop.lineup || "none").classList.add("clip");
   if (meta.code) {
     const cur = runOpts?.opmodes.find((o) => o.fqn === meta.javaClass)?.version;
     const dd = row("code version", `${meta.code.version.slice(0, 8)}${cur ? (cur === meta.code.version ? " (current)" : " (older)") : ""}${meta.code.dirty ? " · uncommitted" : ""}`);
@@ -1484,6 +1492,15 @@ function renderResult(): void {
       row("tolerance", `max(${s.tolerance.in} in, ${s.tolerance.pct}%) / max(${s.tolerance.deg} deg, ${s.tolerance.pct}%)`);
     } else row("loop rate", `${Math.round(r.loopHz)} Hz`);
     if (r.crashed) row("crashed", r.crashed.split("\n")[0], true);
+    return;
+  }
+  if (isPractice() && r?.teleop) {
+    const tr = r.teleop;
+    const end = replay?.events.find((e) => e.type === "teleop_end")?.t;
+    row("mode", `practice (alone, no clock)${end !== undefined ? ` · ${mmss(end)} driven` : ""}`);
+    row("our robot", `${r.shotsFired} shots, ${r.shotsInCell} in our CELL, ${tr.intakes} intakes (${tr.flowerIntakes} from FLOWERs), ${tr.flowerPlaced} into FLOWERs`).classList.add("clip");
+    if (r.crashed) row("crashed", r.crashed.split("\n")[0], true);
+    for (const v of r.violations ?? []) row("rule", v, true);
     return;
   }
   if (isTeleop() && r?.teleop) {

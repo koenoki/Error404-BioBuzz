@@ -35,9 +35,9 @@ home page, where you pick a simulation. `make view SIM=match`, `SIM=teleop` or `
 New and changed autos need no import step: every run translates the Java as it is on disk (cached
 in `generated/`), and the match page lists TeamCode's autos each time it loads.
 
-`bun sim view` opens a home page listing the simulations: 1. the **FTC match** (autos at `/autos`,
-replays at `/match`, optimization dashboard at `/dashboard`), 2. **FTC TELEOP practice** (`/teleop`,
-see [TELEOP practice](#teleop-practice)) and 3. the **launcher design** simulator (launchers at
+`bun sim view` opens a home page listing the simulations: 1. **FTC Autonomous (Match)** (autos at `/autos`,
+replays at `/match`, optimization dashboard at `/dashboard`), 2. **FTC Teleop (Practice)** (TELEOPs at `/teleop`,
+the field at `/teleop/field`, see [TELEOP practice](#teleop-practice)) and 3. the **launcher design** simulator (launchers at
 `/launcher`, one launcher at `/launcher/design?design=<name>`).
 
 **Which version of an auto is best: the Autos page** (`/autos`, the FTC match card's first link).
@@ -259,20 +259,28 @@ check the result: [doc/simulation/ROBOT-FROM-PHOTOS.md](../doc/simulation/ROBOT-
 
 ## TELEOP practice
 
-The second simulation: a 2:00 TELEOP on the same field, physics and rules as the autos, with our
-robot running a TELEOP OpMode from TeamCode (or a variant) and driven by you, and up to three other
-robots driven by the simulator.
+The second simulation: our robot on the same field, physics and rules as the autos, running a
+TELEOP OpMode from TeamCode (or a variant) and driven by you, in one of two modes:
+
+- **Practice**: our robot alone on the field, no clock and no score; drive around until you end it
+  (Esc or ■ End; it stops by itself after 10 minutes). No endgame: NECTAR unlocks only with TIPs.
+- **Match**: the 2:00 TELEOP with the clock, the scoreboard and the endgame, and up to three other
+  robots driven by the simulator (an alliance partner and opponents).
 
 ```sh
-make view SIM=teleop                     # or bun sim view, then FTC TELEOP practice
+make view SIM=teleop                     # or bun sim view, then FTC Teleop (Practice)
 bun sim teleop list                      # TELEOP OpModes (and TELEOP variants) and their bots
-bun sim teleop run TeleOpPosition1HiveUp --inputs runs/<a saved TELEOP match>.replay.json.gz
+bun sim teleop run TeleOpPosition1HiveUp --inputs runs/<a saved TELEOP session>.replay.json.gz   # its mode, too
+bun sim teleop run TeleOpPosition1HiveUp --mode practice --inputs runs/<...>.replay.json.gz
 bun sim teleop run TeleOpPosition1HiveUp --lineup partner:weak,opponent:strong,opponent:strong
 ```
 
-On the `/teleop` page pick the TELEOP OpMode, our bot and its start, the **partner** and up to two
-**opponents** (each a level, weak / medium / strong, and a bot: `practice-bot` by default), and who
-enters our NECTAR, then **Start match**. The OpMode is translated and run like an auto; START
+The `/teleop` page lists the TELEOP OpModes (those written for the chosen bot first), how many
+practice / match sessions each has, and the recent sessions (click one to watch it). **Practice →**
+or **Match →** opens the field (`/teleop/field?opmode=…&robot=…&mode=practice|match`); the bar there
+switches between the two modes. Pick the start (and the seed); in a match also the **partner** and up
+to two **opponents** (each a level, weak / medium / strong, and a bot: `practice-bot` by default)
+and who enters our NECTAR. Then **Start practice** / **Start match**. The OpMode is translated and run like an auto; START
 comes a second after its INIT. The keys are the gamepad (the page lists them):
 
 | Keys | gamepad1 |
@@ -285,9 +293,9 @@ comes a second after its INIT. The keys are the gamepad (the page lists them):
 | T G F H | dpad up, down, left, right |
 | Enter / Backspace, V / N | start / back, left / right stick button |
 | R | our human player enters a NECTAR (NECTAR entry: manual) |
-| P / Esc | pause / end the match now |
+| P / Esc | pause / end now |
 
-**Scoreboard.** Beside the field, the match's scoreboard follows the clock (live, and when a saved
+**Scoreboard** (match mode). Beside the field, the match's scoreboard follows the clock (live, and when a saved
 match is replayed): each alliance's points by kind (TIP, CELL, FLOWER, Bottom NECTAR, GARDEN, PARK,
 foul points from the other alliance) and total, how many of its robots are in the LOADING ZONE
 now (PARK counts at the end), every **penalty** (when, rule, alliance and robot, points to the
@@ -421,7 +429,7 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
   (`apriltag/`) and stb_image (`stb_image/`, photo decoding). The `.wasm` files are committed, so
   only changing them needs zig
 - `viewer/`: browser viewer (served by `bun sim view`): home page, autos, match replays, dashboard,
-  TELEOP practice (`teleop.*`), launchers (`launchers.*`) and one launcher (`launcher.*`); `viewer/sims/registry.ts` lists the simulations
+  the TELEOP list (`teleops.*`) and field (`teleop.*`), launchers (`launchers.*`) and one launcher (`launcher.*`); `viewer/sims/registry.ts` lists the simulations
 - `src/libs/`: third-party Java libraries the simulator fetches and translates (Pedro Pathing)
 - `tests/`: tests (`bun test`); `tests/java/equiv/` holds the Java equivalence cases, `tests/java/pedro/`
   and `tests/java/vision/` example OpModes
