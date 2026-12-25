@@ -36,7 +36,7 @@ New and changed autos need no import step: every run translates the Java as it i
 in `generated/`), and the match page lists TeamCode's autos each time it loads.
 
 `bun sim view` opens a home page listing the simulations: 1. **FTC Autonomous (Match)** (autos at `/autos`,
-replays at `/match`, optimization dashboard at `/dashboard`), 2. **FTC Teleop (Practice)** (TELEOPs at `/teleop`,
+replays at `/match`, optimization dashboard at `/dashboard`), 2. **FTC Teleop** (TELEOPs at `/teleop`,
 the field at `/teleop/field`, see [TELEOP practice](#teleop-practice)) and 3. the **launcher design** simulator (launchers at
 `/launcher`, one launcher at `/launcher/design?design=<name>`).
 
@@ -268,7 +268,7 @@ TELEOP OpMode from TeamCode (or a variant) and driven by you, in one of two mode
   robots driven by the simulator (an alliance partner and opponents).
 
 ```sh
-make view SIM=teleop                     # or bun sim view, then FTC Teleop (Practice)
+make view SIM=teleop                     # or bun sim view, then FTC Teleop
 bun sim teleop list                      # TELEOP OpModes (and TELEOP variants) and their bots
 bun sim teleop run TeleOpPosition1HiveUp --inputs runs/<a saved TELEOP session>.replay.json.gz   # its mode, too
 bun sim teleop run TeleOpPosition1HiveUp --mode practice --inputs runs/<...>.replay.json.gz
@@ -306,7 +306,7 @@ state now and the key that changes it, and the key table says what each key does
 | Balls in the robot | how many, each as a ball; orange over 4 (G407) | the number and the balls |
 | Intake | IN, OUT or OFF | chevrons running in (green) or out (orange) |
 | POLLEN / NECTAR shooter | OFF, SPIN-UP %, READY (90 % of its target), SHOOTING (gate open), EMPTY (gate open, nothing to shoot), SLOWING | a ring that fills (amber), turns green when ready, with an arrow while the gate is open |
-| FLOWER ramp | UP or DOWN | a light blue bar in front of the intake |
+| FLOWER ramp | UP or DOWN | a light blue plate at the intake: down, it slopes to the floor and its lip goes under a FLOWER; up, folded against the robot |
 | Drive motors | each wheel's power in %, forward or backward | |
 
 The states come from the simulated robot, not from the keys. The key hints come from

@@ -2226,6 +2226,7 @@ export class Simulation implements Host {
   /**
    * The replay as it stands, without copying (live TELEOP streams its growth: src/sim/live.ts).
    * `hiddenNow`: elements off the field right now (held, flying, scored), since when (match time).
+   * `flying`: indices of the shots whose ball is in the air right now.
    */
   liveState() {
     const hiddenNow: Record<string, number> = {};
@@ -2239,6 +2240,7 @@ export class Simulation implements Host {
       telemetry: this.telemetryFrames,
       channels: this.channels,
       shots: this.shots,
+      flying: this.projectiles.map((p) => this.shots.findLastIndex((s) => s.id === p.id)),
       score: this.scoreSamples,
       hiddenNow,
       matchT: this.mt(this.tPhys),

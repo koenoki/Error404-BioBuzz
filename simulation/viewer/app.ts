@@ -911,7 +911,7 @@ const STATE_COLOR = { off: "#6b7078", slowing: "#6b7078", spinning: "#f0a020", r
 
 /**
  * Our robot's mechanisms on its top: chevrons at the intake running inward (green) or outward
- * (orange), a bar beyond it while the FLOWER ramp is down, and a ring at each launcher that fills as
+ * (orange), and a ring at each launcher that fills as
  * the flywheel spins up (amber), turns green when ready and points out where it fires.
  */
 function drawMechanisms(p: { x: number; y: number; yaw: number }, o: SceneObject, st: BotStatus, h: number, t: number): void {
@@ -947,14 +947,6 @@ function drawMechanisms(p: { x: number; y: number; yaw: number }, o: SceneObject
         ctx.lineTo(cx + move * a, cy);
         ctx.lineTo(cx - move * a, cy + 1.3 * a);
       }
-      ctx.stroke();
-    }
-    if (st.ramp === "down") {
-      ctx.strokeStyle = "#35c4e8";
-      ctx.lineWidth = Math.max(3, 0.025 * ppm);
-      ctx.beginPath();
-      ctx.moveTo(edge + front * len * 1.15, top);
-      ctx.lineTo(edge + front * len * 1.15, top + w);
       ctx.stroke();
     }
   }
@@ -996,6 +988,55 @@ function drawMechanisms(p: { x: number; y: number; yaw: number }, o: SceneObject
     }
   });
   ctx.restore();
+}
+
+/**
+ * The FLOWER ramp, as drawn (estimates; its reach is the intake's capture zone): a plate as wide as
+ * the intake, hinged at the robot's edge above the rollers. Down, it slopes to the floor ahead of
+ * the intake, its lip under a FLOWER the robot is up against, so the bottom POLLEN rolls in; up, it
+ * is folded back against the robot, clear of the intake.
+ */
+const RAMP_LOOK = { hingeIn: 3, lipIn: 0.15, color: "#35c4e8" } as const;
+
+function drawRamp(p: { x: number; y: number; yaw: number }, o: SceneObject, down: boolean): void {
+  const z = o.mechanisms!.intake!;
+  const front = z.x0 + z.x1 >= 0 ? 1 : -1;
+  const edge = front * (o.dims.l! / 2);
+  const tip = front > 0 ? z.x1 : z.x0;
+  const hinge = m(RAMP_LOOK.hingeIn);
+  const len = Math.hypot(tip - edge, hinge);
+  const c = Math.cos(p.yaw);
+  const s = Math.sin(p.yaw);
+  /** A point of the plate: u from the hinge (0) to the lip (1), v across it (0..1). */
+  const at = (u: number, v: number): [number, number] => {
+    const rx = down ? edge + (tip - edge) * u : edge + front * m(0.4);
+    const ry = z.y0 + (z.y1 - z.y0) * v;
+    const h = down ? hinge + (m(RAMP_LOOK.lipIn) - hinge) * u : hinge + len * u;
+    return P(p.x + rx * c - ry * s, p.y + rx * s + ry * c, h);
+  };
+  const line = (a: [number, number], b: [number, number]) => {
+    ctx.beginPath();
+    ctx.moveTo(...a);
+    ctx.lineTo(...b);
+    ctx.stroke();
+  };
+  screen();
+  spoly([at(0, 0), at(1, 0), at(1, 1), at(0, 1)]);
+  ctx.globalAlpha = down ? 0.55 : 0.3;
+  ctx.fillStyle = RAMP_LOOK.color;
+  ctx.fill();
+  ctx.globalAlpha = down ? 1 : 0.6;
+  ctx.strokeStyle = RAMP_LOOK.color;
+  ctx.lineWidth = Math.max(1, 0.006 * ppm);
+  ctx.stroke();
+  if (down) {
+    // ribs down the slope, and the lip on the floor
+    for (let k = 1; k < 6; k++) line(at(0, k / 6), at(1, k / 6));
+    ctx.strokeStyle = "#d6f5fd";
+    ctx.lineWidth = Math.max(2, 0.014 * ppm);
+    line(at(1, 0), at(1, 1));
+  }
+  ctx.globalAlpha = 1;
 }
 
 /** The elements our robot holds, on it: how many (orange over the control limit, G407), and each as a ball. */
@@ -1145,11 +1186,12 @@ function addReplayItems(replay: Replay, t: number, add: (order: number, d: numbe
   }
   // shots
   const showPaths = $<HTMLInputElement>("opt-paths").checked;
-  for (const s of replay.shots) {
+  for (const [si, s] of replay.shots.entries()) {
     if (s.t > t || s.path.length < 3) continue;
     const n = s.path.length / 3;
     const k = Math.min(n, Math.floor((t - s.t) / 0.01) + 1);
-    const inFlight = k < n;
+    // live, the path of a ball still in the air ends where it is now
+    const inFlight = k < n || !!live?.flying.has(si);
     if (!inFlight && !showPaths) continue;
     add(3, onFloor, () => {
       screen();
@@ -1172,7 +1214,8 @@ function addReplayItems(replay: Replay, t: number, add: (order: number, d: numbe
       const color = s.element === "pollen" ? "#f2c200" : s.element === "nectarBlue" ? "#2a5bd4" : "#d42a2a";
       // true size (as the balls on the field); from above, a little larger when higher (a cue for height)
       const r = m((s.element === "pollen" ? ELEMENT.pollen : ELEMENT.nectarRed).diaIn) / 2;
-      add(3, depth(px, py, pz), () => drawBall(px, py, pz, r, color, null, Math.max(3, r * ppm * (tilted() ? 1 : 1 + 0.3 * Math.max(0, pz)))));
+      // from above it is over everything, our robot included, as it leaves the launcher
+      add(6, depth(px, py, pz), () => drawBall(px, py, pz, r, color, "#fff", Math.max(3, r * ppm * (tilted() ? 1 : 1 + 0.3 * Math.max(0, pz)))));
     }
   }
   // camera view wedge
@@ -1225,6 +1268,16 @@ function addReplayItems(replay: Replay, t: number, add: (order: number, d: numbe
     const held = heldAt(replay, t);
     if (held) drawHeld(rp, robotObj, held, h);
   });
+  // its FLOWER ramp: on the floor, so under a FLOWER (and, from above, under everything that stands);
+  // tilted, it hides the robot's front or the robot hides it, whichever way the front faces
+  const mech = robotObj.mechanisms;
+  const rampAt = rp && mech?.ramp && mech.intake ? statusAt(replay, robotObj, t)?.ramp : null;
+  if (rp && rampAt) {
+    const front = mech!.intake!.x0 + mech!.intake!.x1 >= 0 ? 1 : -1;
+    const away = front * (Math.cos(rp.yaw) * syw + Math.sin(rp.yaw) * cyw) > 0;
+    const d = depth(rp.x, rp.y, h / 2) + (away ? 1 : -0.001);
+    add(rampAt === "down" ? -1 : 4, d, () => drawRamp(rp, robotObj, rampAt === "down"));
+  }
   // the other robots (alliance partner, opponents): their alliance's colour, lighter, with a label
   for (const o of replay.scene.objects) {
     if (o.type !== "robot" || o.id === "robot") continue;
@@ -2217,7 +2270,7 @@ async function setupRunBar(): Promise<void> {
 
 const onTeleopPage = document.body.classList.contains("teleop");
 /** A live match on screen: the replay grows as the match runs; follow = the cursor stays at its newest time. */
-let live: { follow: boolean; chartsAt: number } | null = null;
+let live: { follow: boolean; chartsAt: number; flying: Set<number> } | null = null;
 
 type LiveDelta = import("../src/sim/live.ts").LiveDelta;
 
@@ -2239,7 +2292,7 @@ function liveBegin(meta: Partial<Replay["meta"]>): void {
     camera: [],
     result: null,
   };
-  live = { follow: true, chartsAt: 0 };
+  live = { follow: true, chartsAt: 0, flying: new Set() };
   teleopPeriodS = 120;
   setReplay(r);
   tMax = tMin;
@@ -2284,6 +2337,7 @@ function liveAppend(d: LiveDelta): void {
     c.v = c.v.concat(ch.v);
   }
   r.shots.splice(d.shotsFrom, Infinity, ...d.shots);
+  live.flying = new Set(d.flying);
   $("toggle-paths").hidden = r.shots.length === 0;
   teleopPeriodS = d.periodS;
   r.meta.durationS = d.endS;

@@ -14,7 +14,8 @@ const post = (m: FromWorker) => self.postMessage(m);
 const LEAD_S = 0.004;
 /** Behind by more than this, the match slows down rather than rushing to catch up (s). */
 const MAX_LAG_S = 0.25;
-const DELTA_EVERY_MS = 50;
+/** How often the page gets what is new: a launched ball crosses the field in under a second. */
+const DELTA_EVERY_MS = 33;
 
 self.onmessage = async (ev: MessageEvent<ToWorker>) => {
   const { cfg, sab, runsDir } = ev.data;

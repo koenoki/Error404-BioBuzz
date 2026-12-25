@@ -27,6 +27,8 @@ export interface LiveDelta {
   /** Shots from index `shotsFrom` on, whole (a shot's path and result change while it flies). */
   shotsFrom: number;
   shots: ShotRecord[];
+  /** Shots still in the air (indices into the replay's shots): their path ends where the ball is now. */
+  flying: number[];
   score: { t: number; red: number; blue: number }[];
 }
 
@@ -62,6 +64,7 @@ export class LiveCursor {
       channels: {},
       shotsFrom: this.shotsFrom,
       shots: [],
+      flying: s.flying,
       score: [],
     };
     if (s.objects.length !== this.objects) {
@@ -102,10 +105,8 @@ export class LiveCursor {
       this.channels.set(k, ch.t.length);
     }
     d.shots = s.shots.slice(this.shotsFrom);
-    // next time, from the first shot still flying
-    let k = this.shotsFrom;
-    while (k < s.shots.length && s.shots[k]!.result !== "flying") k++;
-    this.shotsFrom = k;
+    // next time, from the first shot still in the air (one off the HIVE's rim has its result but flies on)
+    this.shotsFrom = Math.min(s.shots.length, ...s.flying);
     d.score = s.score.slice(this.score);
     this.score = s.score.length;
     return d;

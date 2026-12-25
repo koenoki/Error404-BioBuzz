@@ -19,6 +19,7 @@ import { buildOthers, parseLineup } from "../src/sim/bots/index.ts";
 import { neutralPad, PAD_FIELDS, TimelineInput, type InputEvent, type InputSource } from "../src/sim/gamepad-input.ts";
 import { prepareTeleop, runTeleop } from "../src/cli/teleop.ts";
 import { LiveCursor } from "../src/sim/live.ts";
+import type { ShotRecord } from "../src/replay/format.ts";
 
 const ROBOTS = join(import.meta.dir, "../configs/robots");
 const FIXTURE = join(import.meta.dir, "java/teleop/DriveTeleOp.java");
@@ -267,6 +268,51 @@ describe("driving", () => {
     events += last.events.length;
     for (const [id, tr] of Object.entries(r.replay.tracks)) expect(acc.get(id) ?? 0).toBe(tr.t.length);
     expect(events).toBe(r.replay.events.length);
+  }, 60_000);
+});
+
+describe("POLLEN from the autos' launch spot (two-shooter-bot, the team's TeleOp)", () => {
+  /** Right trigger held from red-hive until the 4 preloaded POLLEN are gone. */
+  const volley = async (seed: number, beforeStep?: (s: Simulation) => void) => {
+    const p = await prepareTeleop({ opmode: "org.firstinspires.ftc.teamcode.teleop.TeleOpPosition1HiveUp", mode: "practice", start: "red-hive", seed });
+    return runTeleop(p, new AtMatchTimes([{ t: 0.3, e: { pad: 1, s: pad({ right_trigger: 1 }) } }, { t: 6, e: { action: "end" } }]), { out: join(tmp, `volley${seed}.replay.json.gz`), beforeStep });
+  };
+
+  test("some go in, not all: the gate stays open, so the balls leave below full speed", async () => {
+    let fired = 0;
+    let inCell = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const r = await volley(seed);
+      fired += r.result.shotsFired;
+      inCell += r.result.shotsInCell;
+    }
+    expect(fired).toBe(24);
+    expect(inCell).toBeGreaterThanOrEqual(3); // none did with the launch angle at 63.7 deg
+    expect(inCell).toBeLessThan(18); // on the robot many back-to-back shots fall short
+  }, 120_000);
+
+  test("live: a launched ball is reported in the air until it lands, with its whole path", async () => {
+    let cursor: LiveCursor | null = null;
+    const shots: ShotRecord[] = [];
+    let n = 0;
+    let flew = 0;
+    let flewWithResult = 0;
+    const take = () => {
+      const d = cursor!.delta();
+      shots.splice(d.shotsFrom, Infinity, ...structuredClone(d.shots));
+      flew += d.flying.length;
+      flewWithResult += d.flying.filter((i) => shots[i]!.result !== "flying").length;
+      return d;
+    };
+    const r = await volley(1, (s) => {
+      if (n++ % 8) return;
+      cursor ??= new LiveCursor(s);
+      take();
+    });
+    expect(take().flying).toEqual([]);
+    expect(flew).toBeGreaterThan(20);
+    expect(flewWithResult).toBeGreaterThan(0); // off the rim, still flying: its path goes on
+    expect(shots).toEqual(r.replay.shots);
   }, 60_000);
 });
 

@@ -178,6 +178,23 @@ hood angle 63.7 deg, spread 1.75 % speed and 0.84 deg, 81 % of crossings stay in
 rest (about 7 % slower) now misses, as on the robot. The NECTAR launcher still has the first fit:
 nothing has fired NECTAR on the robot yet. Replace the 70 % with the measured rate of this code.
 
+That re-fit went too far the other way: almost no back-to-back shot went in (the team's autos 0 of 4,
+its TeleOp 1 of 24 from `red-hive`), where on the robot many, not all, fell short. Two causes: the fit
+centres the balls that cross the opening, not the ones that stay in (from 63.7 deg to 64.8 deg the
+paced shots score about the same), and `speedDropPerShot` 0.10 was a guess, higher than the 6-8 % the
+launcher simulator gives per POLLEN on PollenLauncherV1. Since 2026-12-25 the POLLEN launcher has 64.8 deg and 0.07,
+chosen by hand to agree with all three observations (same spread, not a `shots rate` fit):
+
+| From red-hive | Flywheel as the ball arrives | Scores (re-flown shots) |
+|---|---|---|
+| one at a time, recovered (Sim Pedro auto) | about 1210 ticks/s | about 67 % |
+| first shot, from rest (team's autos / TeleOp) | 1114 / 1096 | 30 % / 12 % |
+| behind it, gate held open (team's autos / TeleOp) | 1130-1142 / 1112-1123 | 43-56 % / 28-40 % |
+
+The TeleOp is lower than the autos because it also takes up to 50 ticks/s off its 1200 target as the
+battery voltage goes from 12 to 14.5 V. Counting makes and misses on the robot for each of these three cases,
+and the flywheel drops in the Pedro auto's volley report, would replace the two estimates.
+
 ## Trying it without the robot
 
 The simulator can run the same OpMode, which is how the pipeline is tested
