@@ -287,6 +287,19 @@ comes a second after its INIT. The keys are the gamepad (the page lists them):
 | R | our human player enters a NECTAR (NECTAR entry: manual) |
 | P / Esc | pause / end the match now |
 
+**Scoreboard.** Beside the field, the match's scoreboard follows the clock (live, and when a saved
+match is replayed): each alliance's points by kind (TIP, CELL, FLOWER, Bottom NECTAR, GARDEN, PARK,
+foul points from the other alliance) and total, how many of its robots are in the LOADING ZONE
+now (PARK counts at the end), every **penalty** (when, rule, alliance and robot, points to the
+other alliance: G410 NECTAR into a FLOWER before the endgame, G407 becoming STRATEGIC), and the log
+of **points awarded** and taken away (a TIP, a CELL element, a FLOWER changing owner, a GARDEN ball
+picked up…). The result panel and `bun sim teleop run` list the same at the end.
+
+**FLOWER POLLEN** comes out of a FLOWER's bottom only for an intake made for it
+(`intake.flowerPickup` in the bot's config): on `two-shooter-bot` only with its ramp down
+(`flower1`/`flower2`, which TeleOpPosition1HiveUp drives with dpad down / B, up with dpad up / Y);
+`practice-bot` reaches it as it is; `starter-bot` cannot.
+
 A controller plugged into the computer (browser Gamepad API) works too: the first is gamepad1, the
 second gamepad2; "Keyboard is" makes the keyboard gamepad2 instead. The match runs at real speed;
 the field, telemetry, events and charts are the match viewer's. When it ends (or on Esc), the

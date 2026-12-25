@@ -104,6 +104,11 @@ export class FieldBot implements BotDriver {
     const pc = u.cfg.flowerPlacer;
     const port = pc ? u.servoPort(pc.servo) : undefined;
     if (port) port.actual = port.commanded!;
+    this.pickup(u, false);
+    for (const s of u.cfg.intake?.flowerPickup?.servos ?? []) {
+      const p = u.servoPort(s.name);
+      if (p) p.actual = p.commanded!;
+    }
   }
 
   tick(sim: Simulation, u: RobotUnit, matchT: number): void {
@@ -130,6 +135,7 @@ export class FieldBot implements BotDriver {
 
     const task = this.task;
     let intake = 0;
+    let ramp = false;
     switch (task.kind) {
       case "idle":
         this.stop(u);
@@ -161,6 +167,7 @@ export class FieldBot implements BotDriver {
         const near = d < reach + 14;
         this.driveTo(sim, u, t, xIn, yIn, p.h, gx, gy, heading, near ? 0.55 : 1, near);
         if (near) intake = 1;
+        ramp = still.flower !== null;
         break;
       }
       case "shoot": {
@@ -215,6 +222,7 @@ export class FieldBot implements BotDriver {
     // a 5th element (G407), or the opponent's NECTAR (G408): run the intake out to let it go
     if (held > ROBOT_RULES.controlLimit || kinds[nectarOf(other(u.alliance))] > 0) intake = -1;
     this.intake(u, intake);
+    this.pickup(u, ramp);
   }
 
   /** Failed to get a ball: leave it for a while, longer each time. */
@@ -294,6 +302,7 @@ export class FieldBot implements BotDriver {
       if (who !== undefined && who !== u.index) continue;
       if (b.kind !== "pollen" && b.kind !== ours) continue;
       if (b.kind !== "pollen" && !nectar) continue;
+      if (b.flower !== null && !u.cfg.intake?.flowerPickup) continue; // its intake cannot reach into a FLOWER
       const x = b.x / m(1);
       const y = b.y / m(1);
       // balls resting against a wall can only be taken head-on: they are fine; under the HIVE
@@ -483,6 +492,16 @@ export class FieldBot implements BotDriver {
     const [lo, hi] = pc.deployedRange;
     port.pwmEnabled = true;
     port.commanded = out ? (lo + hi) / 2 : lo > 0.05 ? 0 : 1;
+  }
+
+  /** Brings the FLOWER pickup down (a ramp to the floor) or stows it. */
+  private pickup(u: RobotUnit, down: boolean): void {
+    for (const s of u.cfg.intake?.flowerPickup?.servos ?? []) {
+      const port = u.servoPort(s.name);
+      if (!port) continue;
+      port.pwmEnabled = true;
+      port.commanded = down ? (s.deployedRange[0] + s.deployedRange[1]) / 2 : s.stowed;
+    }
   }
 
   private intake(u: RobotUnit, dir: number): void {

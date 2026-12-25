@@ -89,6 +89,12 @@ export interface ScoreSample {
   t: number;
   red: number;
   blue: number;
+  /**
+   * TELEOP: the scoreboard behind the totals, per alliance: points by kind (fouls = points from
+   * the other alliance's fouls) and `parking`, its robots in the LOADING ZONE now (PARK counts at
+   * the end).
+   */
+  detail?: Record<"red" | "blue", { tips: number; cell: number; flower: number; flowerBottom: number; garden: number; park: number; fouls: number; total: number; parking: number }>;
 }
 
 export interface Replay {

@@ -64,6 +64,12 @@ export interface LauncherConfig {
   spin?: { backspinRatio: number; sidespinRatio?: number; spreadPct?: number };
 }
 
+export interface FlowerPickupServo {
+  name: string;
+  deployedRange: [number, number];
+  stowed: number;
+}
+
 export interface IntakeConfig {
   motors: (DeviceRef & { model: string; inSign: 1 | -1 })[];
   /** Capture zone in the robot frame (in). */
@@ -80,6 +86,13 @@ export interface IntakeConfig {
    * taken in. Missing = only the robot's total `capacity` limits intake.
    */
   routeCapacity?: { pollen?: number; nectar?: number };
+  /**
+   * Taking the bottom POLLEN out of a FLOWER (through its 3.55 in Retrieval Opening, G418).
+   * Absent: this intake cannot reach it. `servos`: each must be powered and within its
+   * `deployedRange` (hardware frame, after the SDK's direction) for the intake to take it, e.g. a
+   * ramp brought down to the floor; `stowed` is where simulator-driven robots put them back.
+   */
+  flowerPickup?: { servos?: FlowerPickupServo[] };
   /**
    * Seconds from capture until an element reaches its launcher's queue (a sorter's slope): until
    * then the robot CONTROLS it (G407) but it can't be fired or seen by a queue sensor. Default 0.
@@ -310,6 +323,8 @@ export function validateRobot(r: RobotConfig, where = "robot config"): void {
     need(names.has(l.gate.servo.name), `launcher ${l.name}: gate servo "${l.gate.servo.name}" must be listed under servos`);
   }
   for (const m of r.intake?.motors ?? []) need(names.has(m.name), `intake motor "${m.name}" must be listed under motors`);
+  for (const s of r.intake?.flowerPickup?.servos ?? [])
+    need((r.servos ?? []).some((x) => x.name === s.name), `intake.flowerPickup servo "${s.name}" must be listed under servos`);
   need(r.capacity >= 0, "capacity is required");
   if (r.shape) {
     const s = r.shape;

@@ -36,8 +36,11 @@ drivetrain:
 # real robot (upstream 7a6f244, 2026-12-21); keep in step with Constants.java.
 pinpoint: { name: pinpoint, hub: control, port: 1, xPodOffsetIn: 9.91576547697773, yPodOffsetIn: -8.464890727846642 }
 
-# Flower arm (team autos, upstream 0e5a9cb): two linked servos on opposite sides, flower1 REVERSED;
-# the autos hold both at 0 (up). flower2 is Control Hub servo port 3; flower1's port is a guess.
+# FLOWER ramp (the team, 2026-12-25): flower1 + flower2 bring a ramp down from above the intake to
+# the floor, so the intake can take POLLEN out of a FLOWER's bottom; without it, it cannot (see
+# intake.flowerPickup). Two linked servos on opposite sides, flower1 REVERSED; the TeleOp's
+# FLOWER_UP = 0.0, FLOWER_DOWN = 0.47 (TeleOpPosition1HiveUp), the autos hold both up.
+# flower2 is Control Hub servo port 3; flower1's port is a guess.
 servos:
   - { name: flower1, hub: expansion, port: 3, fullTravelS: 0.45 }   # (estimate) port and speed
   - { name: flower2, hub: control,   port: 3, fullTravelS: 0.45 }   # (estimate) speed
@@ -85,6 +88,13 @@ intake:
   routes: { pollen: pollen, nectar: nectar }
   routeCapacity: { pollen: 6, nectar: 6 }   # (estimate)
   sortDelayS: 0.5
+  # POLLEN from a FLOWER's bottom only with the ramp down. Hardware frame (after the SDK's
+  # direction): flower2 down 0.47 / up 0, flower1 (REVERSED) down 0.53 / up 1. The ramp is taken
+  # as down within +-0.07 of its down position (estimate).
+  flowerPickup:
+    servos:
+      - { name: flower2, deployedRange: [0.40, 0.54], stowed: 0 }
+      - { name: flower1, deployedRange: [0.46, 0.60], stowed: 1 }
 
 # No ball-count sensors yet: nothing on the robot sees the balls on the slopes. The planned REV 2m
 # Distance Sensors (pollen_count, nectar_count) are in tests/fixtures/robots/two-shooter-bot-counters.yaml.

@@ -30,6 +30,10 @@
   `SimOptions.others` adds the other robots (`OtherRobot`, driven by a `BotDriver` every `periodS`);
   `beforeStep` is the live runner's hook (wall-clock pacing, streaming); `endNow()` ends the period
   early (input action `end`).
+- TELEOP scoreboard: each score sample carries `detail` (points by kind per alliance + robots in
+  the LOADING ZONE); fouls are `foul` events (G410, G407 once STRATEGIC) and
+  `result.teleop.penalties`. FLOWER POLLEN goes only to intakes with `intake.flowerPickup`
+  (`canPickFromFlower`: its servos, e.g. two-shooter-bot's ramp, must be down).
 - Shots and events of a robot other than ours carry `robot: <id>`; our counters (`shotsFired`,
   `shotsInCell`, …) count only ours.
 
