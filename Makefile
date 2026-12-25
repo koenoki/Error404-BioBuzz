@@ -8,7 +8,7 @@ SIM_DIR := simulation
 PORT    ?= 5173
 HOST    ?= 127.0.0.1
 SIM     ?=
-# make view opens the home page (pick FTC match, TELEOP or launcher there). SIM=match|teleop|launcher opens that page
+# make view opens the home page (pick FTC Autonomous, Teleop or launcher there). SIM=match|teleop|launcher opens that page
 # directly; BOT=two-shooter-bot AUTO=SimHiveGardenTwoShooterBotAuto opens the match viewer and runs it.
 BOT     ?=
 AUTO    ?=
@@ -98,7 +98,7 @@ view: $(BUN) ## open the simulator in the browser: the home page picks FTC match
 view-match: ## view the FTC match replays in the browser
 	@$(MAKE) --no-print-directory view SIM=match
 
-view-teleop: ## drive our robot in a TELEOP practice match in the browser
+view-teleop: ## pick a TELEOP and drive our robot in the browser (practice alone, or a match)
 	@$(MAKE) --no-print-directory view SIM=teleop
 
 view-launcher: ## view the launcher design simulation in the browser

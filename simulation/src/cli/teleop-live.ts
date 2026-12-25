@@ -51,7 +51,7 @@ export class SharedPadInput implements InputSource {
 /** Messages between the server and the worker. */
 export type ToWorker = { type: "start"; cfg: import("./teleop.ts").TeleopConfig; sab: SharedArrayBuffer; runsDir: string };
 export type FromWorker =
-  | { type: "ready"; opmode: string; robot: string; start: string; lineup: string; alliance: string }
+  | { type: "ready"; opmode: string; mode: import("./teleop.ts").TeleopMode; robot: string; start: string; lineup: string; alliance: string }
   | { type: "delta"; delta: import("../sim/live.ts").LiveDelta }
   | { type: "done"; replay: string; result: unknown }
   | { type: "error"; message: string };

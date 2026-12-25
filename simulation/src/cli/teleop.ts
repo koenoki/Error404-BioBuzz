@@ -1,14 +1,17 @@
 /**
- * `bun sim teleop`: TELEOP practice matches. One TELEOP OpMode on our robot, driven by gamepad
- * input (live from the viewer's /teleop page, or recorded inputs played back), with the alliance
- * partner and opponents driven by the simulator (src/sim/bots).
+ * `bun sim teleop`: TELEOP sessions. One TELEOP OpMode on our robot, driven by gamepad input
+ * (live from the viewer's /teleop page, or recorded inputs played back). Two modes:
+ *   match     the 2:00 TELEOP with its clock and score, and the alliance partner and opponents
+ *             driven by the simulator (src/sim/bots);
+ *   practice  our robot alone on the field, no clock or score, until the driver ends it
+ *             (at most PRACTICE_S).
  *
  *   bun sim teleop list
- *   bun sim teleop run <OpMode|variant> [--robot R] [--start S] [--lineup L] [--seed N]
- *                      [--nectar auto|manual] [--inputs <replay|inputs.json>] [--out file] [--json]
+ *   bun sim teleop run <OpMode|variant> [--mode match|practice] [--robot R] [--start S] [--lineup L]
+ *                      [--seed N] [--nectar auto|manual] [--inputs <replay|inputs.json>] [--out file] [--json]
  *
  * --inputs replays a recorded session against the code as it is now: fix a bug in the TELEOP
- * code, run the same driving again, see what changed. Its lineup, start, robot and seed are used
+ * code, run the same driving again, see what changed. Its mode, lineup, start, robot and seed are used
  * unless given.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -33,6 +36,8 @@ export const DEFAULT_LINEUP = "partner:medium,opponent:medium,opponent:medium";
 export interface TeleopConfig {
   /** A TELEOP OpMode (class name, FQN, .java path) or a variant name. */
   opmode: string;
+  /** "match" (default): 2:00, scored, with the lineup; "practice": our robot alone, no clock (lineup ignored). */
+  mode?: TeleopMode;
   /** Robot config name or path (default: the OpMode's bot, configs/opmode-robots.yaml). */
   robot?: string;
   start?: string;
@@ -42,8 +47,11 @@ export interface TeleopConfig {
   nectarEntry?: "auto" | "manual";
 }
 
+export type TeleopMode = "match" | "practice";
+
 export interface PreparedTeleop {
   op: CompiledOpMode;
+  mode: TeleopMode;
   robot: RobotConfig;
   robotName: string;
   startName: string;
@@ -84,9 +92,12 @@ export async function prepareTeleop(cfg: TeleopConfig): Promise<PreparedTeleop> 
   const robotName = robotFile.startsWith(ROBOTS_DIR + "/") ? relative(ROBOTS_DIR, robotFile).replace(/\.yaml$/, "") : robotFile;
   const startName = cfg.start ?? defaultStartFor(v.fqn) ?? "red-pos1";
   resolveStart(startName); // fail early on a bad name
-  const lineup = cfg.lineup ?? DEFAULT_LINEUP;
+  const mode: TeleopMode = cfg.mode ?? "match";
+  if (mode !== "match" && mode !== "practice") throw new Error(`TELEOP mode is match or practice, not ${String(mode)}`);
+  // practice: our robot is the only one on the field
+  const lineup = mode === "practice" ? "none" : (cfg.lineup ?? DEFAULT_LINEUP);
   parseLineup(lineup);
-  return { op, robot, robotName, startName, lineup, seed: cfg.seed ?? 1, nectarEntry: cfg.nectarEntry ?? "auto" };
+  return { op, mode, robot, robotName, startName, lineup, seed: cfg.seed ?? 1, nectarEntry: cfg.nectarEntry ?? "auto" };
 }
 
 export interface TeleopRun {
@@ -101,12 +112,12 @@ export async function runTeleop(p: PreparedTeleop, inputs: InputSource | null, o
   const start = resolveStart(p.startName);
   const scenario = { ...defaultScenario(start, p.seed), id: `teleop-${p.startName}-s${p.seed}` };
   const others = buildOthers({ alliance: start.alliance, startName: p.startName }, parseLineup(p.lineup), p.seed, ROBOTS_DIR);
-  const r = await runMatch(p.op, p.robot, scenario, { environment: "teleop", others, nectarEntry: p.nectarEntry, inputs, beforeStep: opts.beforeStep });
+  const r = await runMatch(p.op, p.robot, scenario, { environment: "teleop", teleopMode: p.mode, others, nectarEntry: p.nectarEntry, inputs, beforeStep: opts.beforeStep });
   const replay = r.replay!;
   replay.meta.robot = p.robotName;
-  replay.meta.teleop = { lineup: p.lineup, nectarEntry: p.nectarEntry };
+  replay.meta.teleop = { mode: p.mode, lineup: p.lineup, nectarEntry: p.nectarEntry };
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const replayPath = opts.out ?? join(opts.runsDir ?? RUNS_DIR, `${stamp}_teleop_${slug(basename(p.op.entry.replace(/\./g, "/")))}_${slug(p.startName)}-s${p.seed}.replay.json.gz`);
+  const replayPath = opts.out ?? join(opts.runsDir ?? RUNS_DIR, `${stamp}_${p.mode === "practice" ? "practice" : "teleop"}_${slug(basename(p.op.entry.replace(/\./g, "/")))}_${slug(p.startName)}-s${p.seed}.replay.json.gz`);
   writeReplay(replayPath, replay);
   return { result: r.result, replay, replayPath, wallS: r.wallS };
 }
@@ -131,11 +142,12 @@ export async function cmdTeleop(args: string[]): Promise<void> {
     for (const t of listTeleOps()) console.log(`${t.fqn.replace("org.firstinspires.ftc.teamcode.", "").padEnd(44)} "${t.name}"${t.disabled ? "  (disabled)" : ""}  bots: ${t.robots.join(", ") || "-"}`);
     return;
   }
-  if (sub !== "run") die("usage: bun sim teleop list | run <OpMode|variant> [--robot R] [--start S] [--lineup partner:strong,opponent:medium] [--seed N] [--nectar auto|manual] [--inputs file] [--out file] [--json]");
+  if (sub !== "run") die("usage: bun sim teleop list | run <OpMode|variant> [--mode match|practice] [--robot R] [--start S] [--lineup partner:strong,opponent:medium] [--seed N] [--nectar auto|manual] [--inputs file] [--out file] [--json]");
   const { positionals, values } = parseArgs({
     args: rest,
     allowPositionals: true,
     options: {
+      mode: { type: "string" },
       robot: { type: "string" },
       start: { type: "string" },
       lineup: { type: "string" },
@@ -156,6 +168,7 @@ export async function cmdTeleop(args: string[]): Promise<void> {
   try {
     p = await prepareTeleop({
       opmode: positionals[0],
+      mode: (values.mode ?? t?.mode ?? "match") as TeleopMode,
       robot: values.robot ?? rec?.meta?.robot,
       start: values.start ?? scen?.id?.match(/^teleop-(.+)-s\d+$/)?.[1],
       lineup: values.lineup ?? t?.lineup,
@@ -172,7 +185,14 @@ export async function cmdTeleop(args: string[]): Promise<void> {
   const r = await runTeleop(p, rec ? new TimelineInput(rec.inputs) : null, { out: values.out });
   const tr = r.result.teleop!;
   if (values.json) {
-    console.log(JSON.stringify({ opmode: p.op.entry, replay: r.replayPath, wallS: r.wallS, result: r.result }, null, 2));
+    console.log(JSON.stringify({ opmode: p.op.entry, mode: p.mode, replay: r.replayPath, wallS: r.wallS, result: r.result }, null, 2));
+    return;
+  }
+  if (p.mode === "practice") {
+    console.log(`${p.op.entry.split(".").pop()} on ${p.robotName} from ${p.startName}, seed ${p.seed}, practice (alone, no clock)${rec ? `, ${rec.inputs.length} recorded inputs` : ", no driver input"}`);
+    console.log(`  ${(r.replay.events.find((e) => e.type === "teleop_end")?.t ?? 0).toFixed(1)} s driven; our robot: ${r.result.shotsFired} shots, ${r.result.shotsInCell} in our CELL, ${tr.intakes} intakes (${tr.flowerIntakes} from FLOWERs), ${tr.flowerPlaced} put in FLOWERs`);
+    if (r.result.crashed) console.log(`  CRASHED: ${r.result.crashed.split("\n")[0]}`);
+    console.log(`  replay: ${relative(process.cwd(), r.replayPath)}  (${r.wallS.toFixed(1)} s)`);
     return;
   }
   console.log(`${p.op.entry.split(".").pop()} on ${p.robotName} from ${p.startName}, seed ${p.seed}, ${p.lineup || "no other robots"}${rec ? `, ${rec.inputs.length} recorded inputs` : ", no driver input"}`);

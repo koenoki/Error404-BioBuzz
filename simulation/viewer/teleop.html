@@ -7,26 +7,30 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body class="match teleop">
-    <!-- TELEOP practice: pick the TELEOP code, our bot and start, who else is on the field, then
-         drive with the keyboard (or a gamepad). Each match is saved with its inputs: re-run it
-         against changed code with `bun sim teleop run <OpMode> --inputs <replay>`. -->
+    <!-- The field for one TELEOP (chosen on /teleop) on one bot, in one of two modes: practice (our
+         robot alone, no clock or score) or match (2:00, scored, partner and opponents). Drive with the
+         keyboard (or a gamepad). Each session is saved with its inputs: re-run it against changed code
+         with `bun sim teleop run <OpMode> --mode <mode> --inputs <replay>`. -->
     <form id="tele-bar" class="run-bar tele-bar">
       <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
-      <label>TELEOP <select id="tele-opmode" aria-label="TELEOP OpMode"></select></label>
-      <label>Bot <select id="tele-robot" aria-label="Our bot"></select></label>
+      <a class="back" id="tele-back" href="/teleop" title="Choose another TELEOP">← TELEOPs</a>
+      <span class="tele-what"><strong id="tele-name">–</strong> on <span id="tele-robot-name">–</span></span>
+      <span class="mode-pick" role="radiogroup" aria-label="Mode" title="Practice: our robot alone on the field, no clock or score. Match: the 2:00 TELEOP, scored, with a partner and opponents.">
+        <button type="button" id="mode-practice" data-mode="practice" aria-pressed="false">Practice</button><button type="button" id="mode-match" data-mode="match" aria-pressed="false">Match</button>
+      </span>
       <label title="Where our robot starts">Start <select id="tele-start" aria-label="Start pose"></select></label>
-      <span class="step" title="The other robots, driven by the simulator: how well they play, and which bot">
+      <span class="step match-only" title="The other robots, driven by the simulator: how well they play, and which bot">
         <label>Partner <select id="tele-partner" aria-label="Alliance partner level"></select></label><select id="tele-partner-bot" aria-label="Alliance partner bot"></select>
         <label>Opponents <select id="tele-opp1" aria-label="Opponent 1 level"></select></label><select id="tele-opp1-bot" aria-label="Opponent 1 bot"></select>
         <select id="tele-opp2" aria-label="Opponent 2 level"></select><select id="tele-opp2-bot" aria-label="Opponent 2 bot"></select>
       </span>
-      <label title="Our human player enters NECTAR into the LOADING ZONE: the simulator does it as soon as NECTAR unlocks (auto), or you press R (manual)">NECTAR <select id="tele-nectar" aria-label="NECTAR entry"><option value="auto">auto</option><option value="manual">manual (R)</option></select></label>
+      <label class="match-only" title="Our human player enters NECTAR into the LOADING ZONE: the simulator does it as soon as NECTAR unlocks (auto), or you press R (manual)">NECTAR <select id="tele-nectar" aria-label="NECTAR entry"><option value="auto">auto</option><option value="manual">manual (R)</option></select></label>
       <label title="Seed: the same seed and the same driving give the same match">Seed <input id="tele-seed" type="number" min="1" value="1" aria-label="Seed" /></label>
-      <button id="tele-go" type="submit">▶ Start match</button>
+      <button id="tele-go" type="submit">▶ Start</button>
       <button id="tele-pause" type="button" hidden title="Pause (P)">❚❚ Pause</button>
-      <button id="tele-end" type="button" hidden title="End the match now (Esc); it is saved">■ End</button>
+      <button id="tele-end" type="button" hidden title="End now (Esc); it is saved">■ End</button>
       <span id="run-status" role="status"></span>
-      <label class="past" title="Saved TELEOP matches, newest first">Past match <select id="replay-select" aria-label="Past match"></select></label>
+      <label class="past" title="Saved sessions of this TELEOP, newest first">Past <select id="replay-select" aria-label="Past match"></select></label>
     </form>
     <main>
       <section class="field-wrap">
@@ -49,7 +53,7 @@
         <div id="scoreboard" class="scoreboard" hidden></div>
         <div id="drive" class="drive">
           <h3>Driving <span id="pad-status"></span></h3>
-          <p id="drive-hint" class="hint">Start a match, then drive with the keys below (the field must have focus: click it if keys do nothing).</p>
+          <p id="drive-hint" class="hint">Press Start, then drive with the keys below (the field must have focus: click it if keys do nothing).</p>
           <table class="keys" id="keys"></table>
           <label class="pad-slot" title="Which gamepad the keyboard is">Keyboard is <select id="kbd-pad"><option value="1">gamepad1</option><option value="2">gamepad2</option></select></label>
         </div>

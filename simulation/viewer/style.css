@@ -105,8 +105,18 @@ i.swatch.shot-miss { border-color: var(--critical); }
 body.cam-big main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 340px; }
 #camera-dock { padding: 8px; min-height: 0; overflow: auto; border-left: 1px solid var(--border); }
 
-/* ---- /teleop: TELEOP practice */
+/* ---- /teleop/field: TELEOP practice and match */
 .tele-bar .past { margin-left: auto; }
+.tele-bar a.back { color: var(--text-secondary); text-decoration: none; }
+.tele-bar a.back:hover { color: var(--text-primary); }
+.tele-bar .tele-what { color: var(--text-secondary); }
+.tele-bar .tele-what strong { color: var(--text-primary); }
+.tele-bar .mode-pick { display: inline-flex; }
+.tele-bar .mode-pick button { border-radius: 0; }
+.tele-bar .mode-pick button:first-child { border-radius: 4px 0 0 4px; }
+.tele-bar .mode-pick button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; }
+.tele-bar .mode-pick button[aria-pressed="true"] { background: var(--series-1); border-color: var(--series-1); color: #fff; }
+body.practice .match-only, body.practice .score { display: none; }
 .tele-bar input[type="number"] { width: 4.5em; }
 .tele-bar select[id$="-bot"] { max-width: 9em; }
 .drive .hint { color: var(--text-secondary); margin: 0 0 6px; font-size: 12px; }

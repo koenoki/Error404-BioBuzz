@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BIOBUZZ sim TELEOP</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./dashboard.css" />
+    <link rel="stylesheet" href="./autos.css" />
+    <link rel="stylesheet" href="./teleops.css" />
+  </head>
+  <body class="dash">
+    <header>
+      <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
+      <span class="crumb">FTC Teleop (Practice) · TELEOP</span>
+      <label>Bot <select id="robot" aria-label="Bot"></select></label>
+    </header>
+    <main class="dash-main">
+      <p class="hint intro">
+        Pick the TELEOP code to drive, and how: <strong>Practice</strong> puts our robot alone on the field, with no clock and no score, to drive around until you end it.
+        <strong>Match</strong> is the 2:00 TELEOP with the clock and the scoreboard, an alliance partner and opponents the simulator drives (you choose their level and bot on the field page).
+        Every session is saved with its inputs, to re-run against changed code.
+      </p>
+      <p id="status" class="hint" role="status"></p>
+      <div class="table-wrap">
+        <table id="teleops" class="teleops">
+          <thead>
+            <tr>
+              <th class="l">TELEOP</th>
+              <th class="l">Class</th>
+              <th class="l" title="The bots this TELEOP is written for (configs/opmode-robots.yaml)">Written for</th>
+              <th title="Saved sessions of this TELEOP: practice / match">Sessions</th>
+              <th class="l">Last driven</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <h2 class="recent-h">Recent sessions</h2>
+      <div class="table-wrap">
+        <table id="recent" class="recent">
+          <thead>
+            <tr>
+              <th class="l">When</th>
+              <th class="l">Mode</th>
+              <th class="l">TELEOP</th>
+              <th class="l">Bot</th>
+              <th class="l">Start / seed</th>
+              <th class="l">Result</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </main>
+    <script type="module" src="./teleops.ts"></script>
+  </body>
+</html>

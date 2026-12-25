@@ -232,5 +232,6 @@ describe("viewer registry", () => {
     expect(new Set(SIMULATIONS.map((s) => s.id)).size).toBe(SIMULATIONS.length);
     for (const s of SIMULATIONS) expect(s.pages[0]!.href.startsWith("/")).toBe(true);
     expect(SIMULATIONS.map((s) => s.id)).toEqual(["match", "teleop", "launcher"]); // the order the home page shows them
+    expect(SIMULATIONS.map((s) => s.title).slice(0, 2)).toEqual(["FTC Autonomous (Match)", "FTC Teleop (Practice)"]);
   });
 });

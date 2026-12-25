@@ -1,7 +1,7 @@
 /**
- * TELEOP practice (bun sim teleop, the /teleop page): gamepad input reaching the OpMode, recorded
- * inputs playing a match back exactly, TELEOP scoring (FLOWERs, G410, NECTAR entry, PARK), the
- * simulator-driven robots, the live delta stream and the /api/teleop endpoints.
+ * TELEOP (bun sim teleop, the /teleop pages): gamepad input reaching the OpMode, recorded inputs
+ * playing a match back exactly, TELEOP scoring (FLOWERs, G410, NECTAR entry, PARK), practice mode
+ * (alone, no clock), the simulator-driven robots, the live delta stream and the /api/teleop endpoints.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -270,6 +270,21 @@ describe("driving", () => {
   }, 60_000);
 });
 
+describe("practice mode", () => {
+  test("our robot alone, no match clock or endgame: it runs past 2:00 until the driver ends it", async () => {
+    const p = await prepareTeleop({ opmode: FIXTURE, mode: "practice", robot: "starter-bot", start: "red-pos1", lineup: "opponent:strong", seed: 1 });
+    expect(p.lineup).toBe("none"); // practice ignores the lineup
+    const r = await runTeleop(p, new AtMatchTimes([{ t: 0.5, e: { pad: 1, s: pad({ left_stick_y: -0.5 }) } }, { t: 1, e: { pad: 1, s: neutralPad() } }, { t: 130, e: { action: "end" } }]), { out: join(tmp, "practice.replay.json.gz") });
+    expect(r.replay.meta.teleop?.mode).toBe("practice");
+    expect(r.replay.scene.objects.filter((o) => o.type === "robot").length).toBe(1);
+    const end = r.replay.events.find((e) => e.type === "teleop_end")!;
+    expect(end.t).toBeGreaterThan(129);
+    expect(end.t).toBeLessThan(131);
+    expect(r.replay.events.some((e) => e.type === "endgame")).toBe(false);
+    await expect(prepareTeleop({ opmode: FIXTURE, mode: "x" as "match" })).rejects.toThrow("match or practice");
+  }, 180_000);
+});
+
 describe("simulator-driven robots", () => {
   test("a strong opponent scores in its CELL; a whole match with no driver input runs", async () => {
     const p = await prepareTeleop({ opmode: FIXTURE, robot: "starter-bot", start: "red-pos1", lineup: "opponent:strong", seed: 1 });
@@ -315,6 +330,10 @@ describe("/api/teleop", () => {
       expect(rp.meta.environment).toBe("teleop");
       expect(rp.inputs.some((i: InputEvent) => i.pad === 1)).toBe(true);
       expect(rp.inputs.at(-1).action).toBe("end");
+      expect(rp.meta.teleop.mode).toBe("match");
+      // the pages: /teleop lists the TELEOPs, /teleop/field is the field
+      for (const path of ["/teleop", "/teleop/field"]) expect((await fetch(`${base}${path}`)).status).toBe(200);
+      expect(await (await fetch(`${base}/teleop`)).text()).toContain("teleops");
     } finally {
       server.stop(true);
     }

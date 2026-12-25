@@ -6,7 +6,9 @@
  *   GET /api/sims              the simulation registry
  *   GET /autos                 FTC match: each auto's code versions and their scores (API: viewer/sims/autos-api.ts)
  *   GET /match                 FTC match replay viewer (?replay=<name> opens one)
- *   GET /teleop                FTC TELEOP practice: drive our robot with the keyboard or a gamepad (API: viewer/sims/teleop-api.ts)
+ *   GET /teleop                FTC Teleop: the TELEOP OpModes, each opened in practice or match mode, and recent sessions
+ *   GET /teleop/field          one TELEOP on the field (?opmode=&robot=&mode=practice|match, or ?replay=): drive our robot
+ *                              with the keyboard or a gamepad (API: viewer/sims/teleop-api.ts)
  *   GET /dashboard             optimization dashboard
  *   GET /launcher              launchers: every launcher design and how it performs (API: viewer/sims/launcher-api.ts)
  *   GET /launcher/design       one launcher (?design=<name>&run=<file>): its report, sweeps, angle studies, parts
@@ -34,6 +36,7 @@ import { matchRoutes } from "./sims/match-api.ts";
 import { autosRoutes } from "./sims/autos-api.ts";
 import { teleopRoutes, teleopWebSocket, upgradeTeleop } from "./sims/teleop-api.ts";
 import teleop from "./teleop.html";
+import teleops from "./teleops.html";
 import { ResultsDb } from "../src/batch/db.ts";
 import { loadScenarioSet } from "../src/batch/scenarios.ts";
 import { currentRobotKey, leaderboard } from "../src/cli/batch.ts";
@@ -130,7 +133,8 @@ export function startViewer(opts: ViewerOptions) {
       "/match": index,
       "/autos": autos,
       "/dashboard": dashboard,
-      "/teleop": teleop,
+      "/teleop": teleops,
+      "/teleop/field": teleop,
       "/launcher": launchers,
       "/launcher/design": launcher,
       "/api/sims": () => Response.json(SIMULATIONS),
