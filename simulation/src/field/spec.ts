@@ -67,6 +67,17 @@ export function cellFloorOffsetIn(): number {
 export const FLOWER = {
   topOpeningDiaIn: 4.0,
   topHeightIn: 21.5,
+  /**
+   * Manual 9.7: a lower ring (0.4 in) on the TILES with a hole the bottom POLLEN sits in, then the
+   * Retrieval Opening (3.55 in tall), where ROBOTS take POLLEN (not NECTAR, G418.B) out of the
+   * bottom, then the middle ring. 10.5.2: an element scores while at least partly between the
+   * middle ring and the top ring. Ring thickness is not given: the middle ring's bottom is taken
+   * at 0.4 + 3.55 in (estimate).
+   */
+  lowerRingIn: 0.4,
+  retrievalOpeningIn: 3.55,
+  /** Backstop on top of the top ring (guides elements in). */
+  backstopIn: 1.25,
   /** Outer radius of the flower's footprint for collisions (estimated from Fig 9-12). */
   footprintRadiusIn: 3.6,
   /** Distance from the wall's inner face to the flower axis (estimated). */
@@ -88,6 +99,12 @@ export function flowerAxis(i: number): { x: number; y: number } {
   if (f.wall === "audience") return { x: f.x, y: f.y + d };
   if (f.wall === "blue") return { x: f.x - d, y: f.y };
   return { x: f.x + d, y: f.y };
+}
+
+/** Unit vector (field frame) from a FLOWER's axis toward the wall it stands against. */
+export function flowerWallDir(i: number): { x: number; y: number } {
+  const w = FLOWER.positions[i]!.wall;
+  return w === "far" ? { x: 0, y: 1 } : w === "audience" ? { x: 0, y: -1 } : w === "blue" ? { x: 1, y: 0 } : { x: -1, y: 0 };
 }
 
 export type ElementKind = "pollen" | "nectarRed" | "nectarBlue";
@@ -139,6 +156,15 @@ export const ROBOT_RULES = {
   controlLimit: 4,
   autoSeconds: 30,
   transitionSeconds: 8,
+  /** Manual 10.4: TELEOP is the last 2:00 of the MATCH. */
+  teleopSeconds: 120,
+  /**
+   * The last 60 s of the MATCH: G410 (NECTAR may go into a FLOWER), G426.B (all remaining NECTAR
+   * may be entered), and FLOWER scoring "cannot begin until there is one minute remaining".
+   */
+  endgameSeconds: 60,
+  /** NECTAR staged in each ALLIANCE AREA (10.3.1.B.ii); one more may be entered per TIP (G426.A). */
+  allianceAreaNectar: 5,
 } as const;
 
 /**
@@ -157,9 +183,18 @@ export const FOULS = {
   g407RepeatedInstances: 3,
 } as const;
 
+/** Competition Manual TU15 Table 10-2. */
 export const POINTS = {
   leave: 3,
   autoPark: 5,
   tip: 20,
   cellElement: 2,
+  /** TELEOP: assessed at the end of the MATCH. */
+  teleopPark: 5,
+  /** The ALLIANCE with the bottom-most NECTAR of its colour scoring in a FLOWER. */
+  flowerBottomNectar: 5,
+  /** Each POLLEN/NECTAR scoring in a FLOWER, to the ALLIANCE whose NECTAR is top-most (its owner). */
+  flowerElement: 2,
+  /** Each POLLEN/NECTAR at least partly in a GARDEN, to that GARDEN's ALLIANCE. */
+  gardenElement: 1,
 } as const;

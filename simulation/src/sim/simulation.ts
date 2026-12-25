@@ -19,12 +19,14 @@ import { CellEpisode, cellKey, cellScene, hiveBallSpec, nearCells, packCell, ZON
 import { insideCell } from "../field/hiveMesh.ts";
 import { cellBox, cellFrame, crossesOpening, hivePivot, pointInBox, restTilt, segmentHitsBox, type CellFrame } from "../field/hive.ts";
 import { SHOT_SPEED_MS, tips, type TipModel } from "../field/tip.ts";
-import { ELEMENT, FIELD, FLOWER, FOULS, HIVE, POINTS, ROBOT_RULES, ZONES, flowerAxis, m, type Alliance, type CellSide, type ElementKind } from "../field/spec.ts";
+import { ELEMENT, FIELD, FLOWER, FOULS, HIVE, POINTS, ROBOT_RULES, ZONES, flowerAxis, flowerWallDir, m, type Alliance, type CellSide, type ElementKind } from "../field/spec.ts";
 import { footprint, placeOutline, polyOverlapsRect, quatYaw, sub, wrapAngle, type V3 } from "../field/geometry.ts";
 import { anyTagInView, cameraPose, detectTags, type CameraNoise, type LineBlocked } from "../sensors/camera.ts";
 import { FaithfulCamera } from "../vision/faithful.ts";
 import { encodeGrayPng } from "../vision/png.ts";
 import { Rng } from "./rng.ts";
+import { RobotUnit, type UnitCamera } from "./robot-unit.ts";
+import { applyPad, type InputEvent, type InputSource } from "./gamepad-input.ts";
 import type { Scenario, StartPose } from "./scenario.ts";
 import type { Replay, ReplayEvent, SceneObject, ShotRecord, Track } from "../replay/format.ts";
 import { REPLAY_VERSION } from "../replay/format.ts";
@@ -47,9 +49,22 @@ export interface SimOptions {
    * "open": an empty floor and no match timer, like running an OpMode in the shop (system
    * identification); the OpMode runs until it returns or maxS after START.
    */
-  environment?: "match" | "open";
+  environment?: "match" | "open" | "teleop";
+  /**
+   * "teleop" (above): TELEOP practice. The field as staged at the start of a MATCH, robots at
+   * their start poses with 4 POLLEN each, then the 2:00 TELEOP period (match time 0..120 s) with
+   * TELEOP rules and scoring (FLOWERs, GARDENs, NECTAR entry, PARK at the end).
+   */
+  /** The other robots on the field (alliance partner, opponents) and what drives them. */
+  others?: OtherRobot[];
+  /** TELEOP: who enters our alliance's unlocked NECTAR into the LOADING ZONE ("auto": the simulator, a few s after it unlocks; "manual": enterNectar()). */
+  nectarEntry?: "auto" | "manual";
   /** Open environment: STOP is pressed this many seconds after START. */
   maxS?: number;
+  /** The drive team: gamepad input and actions (live, or a recorded list played back). */
+  inputs?: InputSource | null;
+  /** Called before every physics step (live TELEOP: wall-clock pacing, streaming to the viewer). */
+  beforeStep?: ((sim: Simulation) => void) | null;
   /**
    * Camera fidelity (R-V3): "fast" (default) computes detections from geometry; "faithful" renders
    * every frame and runs the real AprilTag detector on it (about 100x slower while tags are in view).
@@ -66,7 +81,24 @@ export interface SimOptions {
   hiveContact?: "physics" | "opening";
 }
 
-type ElementState = "field" | "held" | "flight" | "cell" | "out" | "staged";
+/** A robot other than ours, and its driver (src/sim/bots/). */
+export interface OtherRobot {
+  config: RobotConfig;
+  start: StartPose;
+  role: "partner" | "opponent";
+  label: string;
+  driver: BotDriver;
+}
+
+/** What drives a robot other than ours: called every `periodS`, it reads the field and sets the robot's ports. */
+export interface BotDriver {
+  readonly periodS: number;
+  /** INIT: set the robot up (gates closed...) before the match starts. */
+  init?(sim: Simulation, unit: RobotUnit): void;
+  tick(sim: Simulation, unit: RobotUnit, matchT: number): void;
+}
+
+type ElementState = "field" | "held" | "flight" | "cell" | "out" | "staged" | "flower";
 
 interface Element {
   id: number;
@@ -76,6 +108,12 @@ interface Element {
   cell: { alliance: Alliance; side: CellSide } | null;
   /** Which launcher queue holds it. */
   holder: string | null;
+  /** The FLOWER it is in (index into FLOWER.positions), while in one. */
+  flower: number | null;
+  /** The robot (unit index) holding it, while held. */
+  owner: number;
+  /** The robot (unit index) that launched it, while in flight and after (null: not launched). */
+  shooter: number | null;
   /** Physics time at which a held element reaches its launcher's queue (the sorter's delay). */
   readyAt: number;
   track: Track;
@@ -126,6 +164,23 @@ export interface MatchResult {
   partnerScored: number;
   /** Final robot pose (in, deg). */
   final: { xIn: number; yIn: number; headingDeg: number };
+  /**
+   * TELEOP practice: each alliance's points by kind (Table 10-2) after everything came to rest,
+   * who won, and our robot's part. Absent for AUTO.
+   */
+  teleop?: {
+    alliance: Alliance;
+    red: ReturnType<Simulation["teleopScore"]>["red"];
+    blue: ReturnType<Simulation["teleopScore"]>["blue"];
+    winner: Alliance | "tie";
+    /** Our robot: parked at the end, elements it put into FLOWERs, elements it picked up (from FLOWERs). */
+    park: boolean;
+    flowerPlaced: number;
+    intakes: number;
+    flowerIntakes: number;
+    g410: number;
+    robots: { id: string; label: string; alliance: Alliance; role: string; shots: number; inCell: number; flowerPlaced: number }[];
+  };
   loopHz: number;
   timeline: { t: number; type: string }[];
   /** Camera frames processed, frames with at least one tag, tag detections; faithful: frames rendered. */
@@ -143,6 +198,12 @@ export interface MatchResult {
 }
 
 const AUTO_S = ROBOT_RULES.autoSeconds;
+/** Seconds between elements an intake running out pushes back out (estimate). */
+const OUTTAKE_INTERVAL_S = 0.4;
+/** How long after intake an element can still be pushed back out by running the intake out (estimate). */
+const OUTTAKE_REACH_S = 1.0;
+/** Replay letters for the elements in a FLOWER. */
+const FLOWER_CODE: Record<ElementKind, string> = { pollen: "p", nectarRed: "r", nectarBlue: "b" };
 
 /**
  * Start pose (m, rad) including placement error. `xIn: "wall"` places the robot flush against
@@ -212,6 +273,9 @@ export function robotFootprint(r: RobotConfig, x: number, y: number, h: number):
   return r.shape ? placeOutline(x, y, h, r.shape.footprintIn) : footprint(x, y, h, r.lengthIn, r.widthIn);
 }
 const END_S = ROBOT_RULES.autoSeconds + ROBOT_RULES.transitionSeconds;
+const TELEOP_S = ROBOT_RULES.teleopSeconds;
+/** TELEOP: seconds after the MATCH ends for elements and robots to come to rest before the final assessment (estimate). */
+const SETTLE_S = 3;
 
 /** Where and how fast a shot left, before the launcher's efficiency and spread were applied. */
 export interface LaunchState {
@@ -238,38 +302,56 @@ export class Simulation implements Host {
   readonly costs: CostModel = { loop: 2e-6, check: 5e-5, telemetry: 1e-4 };
   readonly files = new VirtualFiles();
   /** STOP time after START (30 s AUTO in a match, maxS in the open environment). */
-  private readonly autoS: number;
+  private autoS: number;
   /** End of the recorded period after START (AUTO + transition in a match). */
-  private readonly endS: number;
+  private endS: number;
   readonly open: boolean;
+  /** TELEOP practice (SimOptions.environment "teleop"). */
+  readonly teleop: boolean;
+  readonly environment: "match" | "open" | "teleop";
 
   // ---- world
   physics!: PhysicsWorld;
-  robotBody!: RAPIER.RigidBody;
-  private drive!: MecanumDrive;
-  private wheels: WheelState[] = [];
-  private battery!: Battery;
-  private hubs = new Map<string, Hub>();
-  private ports = new Map<string, DevicePort>();
-  private motorUnits = new Map<string, MotorUnit>();
-  private launchers: Launcher[] = [];
-  private freeMotors: { unit: MotorUnit; omega: number; inertia: number }[] = [];
-  private servos: ServoPort[] = [];
-  private imu: ImuPort | null = null;
-  private pinpoint: { port: PinpointPort; est: { x: number; y: number; h: number }; prev: { x: number; y: number; h: number } } | null = null;
-  private cameras: {
-    cfg: CameraConfig;
-    port: CameraPort;
-    nextFrame: number;
-    pending: { publishAt: number; dets: any[]; t: number }[];
-    faithful: FaithfulCamera | null;
-    nextRecordedImage: number;
-  }[] = [];
+  /** Every robot on the field: [0] is ours (the OpMode's), the others are driven by the simulator (src/sim/bots/). */
+  readonly units: RobotUnit[] = [];
+  /** Our robot. */
+  me!: RobotUnit;
+  /** The other robots and their drivers. */
+  private bots: { unit: RobotUnit; other: OtherRobot; next: number }[] = [];
+  get robotBody(): RAPIER.RigidBody {
+    return this.me.body;
+  }
+  private get wheels() {
+    return this.me.wheels;
+  }
+  private get battery() {
+    return this.me.battery;
+  }
+  private get ports() {
+    return this.me.ports;
+  }
+  private get motorUnits() {
+    return this.me.motorUnits;
+  }
+  private get launchers() {
+    return this.me.launchers;
+  }
+  private get imu() {
+    return this.me.imu;
+  }
+  private get pinpoint() {
+    return this.me.pinpoint;
+  }
+  private get cameras(): UnitCamera[] {
+    return this.me.cameras;
+  }
+  private get queueSensors() {
+    return this.me.queueSensors;
+  }
   /** Faithful-camera statistics: frames rendered, frames skipped (no tag could be in view). */
   readonly cameraStats = { frames: 0, withTags: 0, detections: 0, rendered: 0, renderMs: 0, shadowFastWithTags: 0, shadowFastDetections: 0 };
   /** Faithful mode: the fast model evaluated on the same frames (own random stream), for comparison. */
   private rngShadow: Rng | null = null;
-  private intake: { capturing: Map<number, number> } = { capturing: new Map() };
   private elements = new Map<number, Element>();
   private projectiles: Projectile[] = [];
   private hives: Record<Alliance, HiveState>;
@@ -292,6 +374,8 @@ export class Simulation implements Host {
   private channels: Record<string, { unit: string; t: number[]; v: number[] }> = {};
   private camFrames: Replay["camera"] = [];
   private hiveTilt: Replay["hiveTilt"] = { red: { t: [], v: [] }, blue: { t: [], v: [] } };
+  /** What each FLOWER holds over time (FLOWER_CODE letters, bottom first). */
+  private flowerTracks: NonNullable<Replay["flowers"]> = [];
   private scoreSamples: Replay["score"] = [];
   private nextSample = -Infinity;
   private autoSnapshot: { leave: boolean; park: boolean; held: number } | null = null;
@@ -306,7 +390,6 @@ export class Simulation implements Host {
   private startViolations: string[] = [];
   private maxHeld = 0;
   private g407 = { over: false, start: 0, longCounted: false, instances: 0, longInstances: 0, maxHeld: 0 };
-  private queueSensors: { cfg: QueueSensorConfig; port: DistancePort; next: number }[] = [];
   private crash: string | null = null;
   private loopCount = 0;
   private lastLoopCountT = 0;
@@ -325,8 +408,10 @@ export class Simulation implements Host {
     this.rngCode = this.rng.fork("code");
     this.alliance = scenario.start.alliance;
     this.open = opts.environment === "open";
-    this.autoS = this.open ? opts.maxS : AUTO_S;
-    this.endS = this.open ? opts.maxS + 1 : END_S;
+    this.environment = opts.environment;
+    this.teleop = opts.environment === "teleop";
+    this.autoS = this.open ? opts.maxS : this.teleop ? TELEOP_S : AUTO_S;
+    this.endS = this.open ? opts.maxS + 1 : this.teleop ? TELEOP_S + SETTLE_S : END_S;
     this.camNoise = { rangeNoise: scenario.camera.rangeNoise, angleNoiseDeg: scenario.camera.angleNoiseDeg, dropout: scenario.camera.dropout, extraLatency: scenario.camera.extraLatencyS };
     this.hives = {
       red: { alliance: "red", upCell: scenario.hiveUp.red, tilt: restTilt(scenario.hiveUp.red), tipping: null, tips: [] },
@@ -347,6 +432,10 @@ export class Simulation implements Host {
       camera: opts.camera ?? "fast",
       recordFramesFps: opts.recordFramesFps ?? 5,
       hiveContact: opts.hiveContact ?? "physics",
+      others: opts.others ?? [],
+      nectarEntry: opts.nectarEntry ?? "auto",
+      inputs: opts.inputs ?? null,
+      beforeStep: opts.beforeStep ?? null,
     });
     s.build();
     return s;
@@ -358,85 +447,18 @@ export class Simulation implements Host {
     const r = this.robot;
     const sc = this.scenario;
     this.physics = new PhysicsWorld(this.opts.dt, !this.open);
-    this.battery = new Battery(sc.batteryV, r.battery.internalOhm);
-    for (const [name, h] of Object.entries(r.hubs)) {
-      const hub = newHub(name, h.transactionMs / 1000);
-      this.hubs.set(name, hub);
-      // each hub is also a LynxModule / voltage sensor in the hardware map
-      this.ports.set(name === "control" ? "Control Hub" : name === "expansion" ? "Expansion Hub 2" : name, { kind: "voltage", name, hub });
-    }
-    const hub = (n: string) => this.hubs.get(n)!;
-    const variation = (name: string) => sc.motorVariation[name];
-
-    // drivetrain
-    const built = buildDrive(
-      r,
-      (key, name, ticks, rpm) => {
-        const w = r.drivetrain.wheels[key];
-        const port = newMotorPort(name, hub(w.hub), w.port, ticks, rpm);
-        this.ports.set(name, port);
-        return port;
-      },
-      variation,
-      sc.frictionScale,
-    );
-    this.drive = built.drive;
-    this.wheels = built.wheels;
-    for (const w of this.wheels) this.motorUnits.set(w.motor.port.name, w.motor);
-    const L = m(r.lengthIn);
-    const W = m(r.widthIn);
-    const yawInertia = yawInertiaOf(r);
-
-    // other motors
-    const launcherMotors = new Set((r.launchers ?? []).map((l) => l.motor.name));
-    for (const mc of r.motors ?? []) {
-      const ms = motorSpec(mc.model);
-      const port = newMotorPort(mc.name, hub(mc.hub), mc.port, ms.ticksPerRev, ms.freeRpm);
-      this.ports.set(mc.name, port);
-      const unit = new MotorUnit(port, ms, motorScales(mc.calib, variation(mc.name)));
-      this.motorUnits.set(mc.name, unit);
-      if (!launcherMotors.has(mc.name)) this.freeMotors.push({ unit, omega: 0, inertia: 2e-4 + ms.reflectedInertia });
-    }
-    for (const s of r.servos ?? []) {
-      const port = newServoPort(s.name, hub(s.hub), s.port, s.fullTravelS, 0.5);
-      this.ports.set(s.name, port);
-      this.servos.push(port);
-    }
-    for (const c of r.crservos ?? []) this.ports.set(c.name, { kind: "crservo", name: c.name, hub: hub(c.hub), port: c.port, power: 0 });
-    for (const d of r.digital ?? []) this.ports.set(d.name, { kind: "digital", name: d.name, hub: hub(d.hub), mode: "INPUT", state: false });
-    for (const q of r.queueSensors ?? []) {
-      const port: DistancePort = { kind: "distance", name: q.name, hub: hub(q.hub), distanceMm: q.emptyIn * 25.4 };
-      this.ports.set(q.name, port);
-      this.queueSensors.push({ cfg: q, port, next: 0 });
-    }
-    for (const l of r.launchers ?? []) {
-      const gate = this.ports.get(l.gate.servo.name) as ServoPort;
-      // gates start where the robot was set up: assume closed (first value of the closed side)
-      this.launchers.push(new Launcher(l, this.motorUnits.get(l.motor.name)!, gate, sc.launcherSpreadScale, sc.launcherEfficiencyScale));
-    }
-    if (r.imu) {
-      this.imu = { kind: "imu", name: r.imu.name, hub: hub(r.imu.hub), yaw: 0, pitch: 0, roll: 0, yawRate: 0, yawZero: 0, drift: 0, initialized: false };
-      this.ports.set(r.imu.name, this.imu);
-    }
-    if (r.pinpoint) {
-      const pp: PinpointPort = {
-        kind: "pinpoint", name: r.pinpoint.name, hub: hub(r.pinpoint.hub), x: 0, y: 0, h: 0, vx: 0, vy: 0, vh: 0, encX: 0, encY: 0,
-        offsetX: 0, offsetY: 0, ticksPerMm: 19.89436789, dirX: 1, dirY: 1, yawScalar: 1, pendingSet: null, pendingReset: false, status: "READY",
-      };
-      this.ports.set(pp.name, pp);
-      this.pinpoint = { port: pp, est: { x: 0, y: 0, h: 0 }, prev: { x: 0, y: 0, h: 0 } };
-    }
-    for (const c of r.cameras ?? []) {
-      const port: CameraPort = { kind: "camera", name: c.name, width: c.width, height: c.height, streaming: false, detections: [], frameSeq: 0, consumedSeq: 0, aprilTagEnabled: false, framePeriod: 1 / c.fps };
-      this.ports.set(c.name, port);
-      this.cameras.push({ cfg: c, port, nextFrame: 0, pending: [], faithful: null, nextRecordedImage: 0 });
-    }
-
-    // robot body at the start pose
-    const start = this.startPose();
-    const prisms = r.shape?.prisms.map((p) => ({ zLo: m(p.zLoIn), zHi: m(p.zHiIn), poly: p.polyIn.map(([x, y]) => [m(x), m(y)] as [number, number]) }));
-    this.robotBody = this.physics.addRobot(start.x, start.y, start.h, L, W, m(r.heightIn), r.massKg, yawInertia, prisms);
-    if (this.imu) this.imu.yaw = 0; // the IMU's yaw is relative to its power-on orientation
+    const cond = { batteryV: sc.batteryV, frictionScale: sc.frictionScale, motorVariation: sc.motorVariation, launcherSpreadScale: sc.launcherSpreadScale, launcherEfficiencyScale: sc.launcherEfficiencyScale };
+    this.me = new RobotUnit(0, r, this.alliance, "robot", r.name, this.physics, cond, this.startPose());
+    this.units.push(this.me);
+    // the other robots: nominal hardware (no scenario variation), placed exactly at their starts
+    const nominal = { batteryV: 13, frictionScale: 1, motorVariation: {}, launcherSpreadScale: 1, launcherEfficiencyScale: 1 };
+    this.opts.others.forEach((o, k) => {
+      const start = placeStart(o.start, { xIn: 0, yIn: 0, headingDeg: 0 }, o.config, { red: this.hives.red.upCell, blue: this.hives.blue.upCell }, this.open);
+      const u = new RobotUnit(k + 1, o.config, o.start.alliance, `bot${k + 1}`, o.label, this.physics, nominal, start);
+      this.units.push(u);
+      this.bots.push({ unit: u, other: o, next: 0 });
+      o.driver.init?.(this, u);
+    });
 
     if (!this.open) {
       this.stageElements();
@@ -459,7 +481,7 @@ export class Simulation implements Host {
   private startPoseCache: { x: number; y: number; h: number } | null = null;
 
   private newElement(kind: ElementKind, state: ElementState): Element {
-    const el: Element = { id: this.nextElementId++, kind, state, body: null, cell: null, holder: null, readyAt: -Infinity, track: { t: [], p: [] }, lastRec: null, hiddenSince: null };
+    const el: Element = { id: this.nextElementId++, kind, state, body: null, cell: null, holder: null, owner: 0, shooter: null, flower: null, readyAt: -Infinity, track: { t: [], p: [] }, lastRec: null, hiddenSince: null };
     this.elements.set(el.id, el);
     return el;
   }
@@ -468,9 +490,19 @@ export class Simulation implements Host {
   private stageElements(): void {
     const IN = 0.0254;
     const pr = (ELEMENT.pollen.diaIn / 2) * IN;
-    // 4 POLLEN in each FLOWER: stacked in the flower column (not reachable by our model's intake;
-    // they sit in the flower's retrieval stack). Modelled as staged (not physical) for now.
-    for (let i = 0; i < FLOWER.positions.length; i++) for (let k = 0; k < 4; k++) this.newElement("pollen", "staged");
+    // 4 POLLEN in each FLOWER, stacked in its tube: the bottom one sits in the Retrieval Opening,
+    // where an intake can take it (src/sim/simulation.ts stepIntake), and the rest drop down
+    for (let i = 0; i < FLOWER.positions.length; i++) {
+      const a = flowerAxis(i);
+      const f = { x: m(a.x), y: m(a.y), stack: [] as number[] };
+      this.flowers.push(f);
+      for (let k = 0; k < 4; k++) {
+        const el = this.newElement("pollen", "flower");
+        el.flower = i;
+        f.stack.push(el.id);
+        this.hide(el, this.tPhys);
+      }
+    }
     // 4 POLLEN in each GARDEN, in a line from the corner nearest the alliance area, touching the wall
     for (const a of ["red", "blue"] as Alliance[]) {
       const g = ZONES.garden[a];
@@ -496,6 +528,15 @@ export class Simulation implements Host {
     }
     // 5 NECTAR per alliance staged in the alliance area (enter after tips; not on the field in AUTO)
     for (const a of ["red", "blue"] as Alliance[]) for (let k = 0; k < 5; k++) this.newElement(a === "red" ? "nectarRed" : "nectarBlue", "staged");
+    // every other robot is pre-loaded with 4 POLLEN too (10.3.1.A.iv)
+    for (const b of this.bots) {
+      const pl = b.unit.launchers.find((l) => l.cfg.element === "pollen");
+      for (let k = 0; k < 4; k++) {
+        const el = this.newElement("pollen", "held");
+        el.holder = pl?.cfg.name ?? "storage";
+        el.owner = b.unit.index;
+      }
+    }
     for (const x of this.scenario.extraElements ?? []) {
       const el = this.newElement(x.kind, "field");
       el.body = this.physics.addBall(el.id, x.kind, m(x.xIn), m(x.yIn), (ELEMENT[x.kind].diaIn / 2) * 0.0254).body;
@@ -614,21 +655,58 @@ export class Simulation implements Host {
     this.stopActuators();
   }
 
-  private stopActuators(): void {
-    for (const p of this.ports.values()) {
-      if (p.kind === "motor") {
-        p.power = 0;
-        p.velocityCommand = false;
-        p.velocityTarget = 0;
-      } else if (p.kind === "crservo") p.power = 0;
-    }
+  /** Our robot's motors to zero (its code stopped); `all`: every robot's (the period is over). */
+  private stopActuators(all = false): void {
+    for (const u of all ? this.units : [this.me]) u.stopActuators();
   }
 
   /** Runs physics to the end of the AUTO->TELEOP transition (open environment: shortly after the code ends). */
   finishMatch(): void {
-    const end = this.open ? Math.min(this.tStart + this.endS, Math.max(this.tCode, this.tStart) + 0.5) : this.tStart + END_S;
+    const end = this.open ? Math.min(this.tStart + this.endS, Math.max(this.tCode, this.tStart) + 0.5) : this.tStart + this.endS;
     if (this.tCode < end) this.tCode = end;
     this.advance(end);
+  }
+
+  // =============================================================================== drive team (TELEOP)
+
+  /** The OpMode's gamepad1 and gamepad2 (SDK Gamepad objects), which inputs are written into. */
+  private gamepads: Record<string, unknown>[] = [];
+  /** Every input applied, in order (Replay.inputs). */
+  readonly inputLog: InputEvent[] = [];
+
+  /** Physics clock (s): live pacing compares it with the wall clock. */
+  get physicsTime(): number {
+    return this.tPhys;
+  }
+
+  attachGamepads(gamepad1: object, gamepad2: object): void {
+    this.gamepads = [gamepad1 as Record<string, unknown>, gamepad2 as Record<string, unknown>];
+  }
+
+  private applyInputs(tp: number): void {
+    for (const e of this.opts.inputs!.poll(tp, this.mt(tp))) {
+      this.inputLog.push({ tp, t: Math.round(this.mt(tp) * 1e4) / 1e4, ...e });
+      if (e.action === "nectar") {
+        if (this.teleop && Number.isFinite(this.tStart)) this.enterNectar(this.alliance);
+      } else if (e.action === "end") this.endNow(tp);
+      else if (e.pad && e.s) {
+        const gp = this.gamepads[e.pad - 1];
+        if (gp) applyPad(gp, e.s);
+      }
+    }
+  }
+
+  /** The drive team ends the match now (the period ends; elements settle for the usual time). */
+  endNow(tp = this.tPhys): void {
+    if (this.autoSnapshot) return;
+    const m = Number.isFinite(this.tStart) ? Math.max(0, tp - this.tStart) : 0;
+    this.endS = m + (this.endS - this.autoS);
+    this.autoS = m;
+  }
+
+  /** The match's period length (s): AUTO 30, TELEOP 120, or shorter if ended early. */
+  get periodS(): number {
+    return this.autoS;
   }
 
   // =============================================================================== physics loop
@@ -639,51 +717,42 @@ export class Simulation implements Host {
   }
 
   private step(h: number): void {
+    this.opts.beforeStep?.(this);
     const t = this.tPhys + h;
+    if (this.opts.inputs) this.applyInputs(t);
     const matchT = t - this.tStart;
     // AUTO over: the SDK stops the OpMode; actuators go to zero power
     if (matchT >= this.autoS && !this.autoSnapshot) {
       this.autoSnapshot = this.assessAuto();
-      this.stopActuators();
-      this.event(t, "auto_end", { leave: this.autoSnapshot.leave, park: this.autoSnapshot.park, held: this.autoSnapshot.held });
+      this.stopActuators(true);
+      if (this.teleop) {
+        this.teleopParked = this.units.map((u) => this.parked(u));
+        this.event(t, "teleop_end", { park: this.teleopParked[0], held: this.autoSnapshot.held });
+      } else this.event(t, "auto_end", { leave: this.autoSnapshot.leave, park: this.autoSnapshot.park, held: this.autoSnapshot.held });
     }
     const afterAuto = matchT >= this.autoS;
-    if (afterAuto) this.stopActuators();
+    if (afterAuto) this.stopActuators(true);
+    else if (Number.isFinite(this.tStart) && matchT >= 0)
+      for (const b of this.bots)
+        if (t >= b.next) {
+          b.next = t + b.other.driver.periodS;
+          b.other.driver.tick(this, b.unit, matchT);
+        }
 
-    for (const s of this.servos) stepServo(s, h);
-
-    // drivetrain (robot frame)
-    const body = this.robotBody;
-    const lv = body.linvel();
-    const yaw = yawOf(body.rotation());
-    const c = Math.cos(yaw);
-    const s = Math.sin(yaw);
-    const v = { vx: c * lv.x + s * lv.y, vy: -s * lv.x + c * lv.y, w: body.angvel().z };
-    const sub = this.opts.driveSubsteps;
-    for (let k = 0; k < sub; k++) this.drive.step(v, this.battery.voltage, h / sub);
-    body.setLinvel({ x: c * v.vx - s * v.vy, y: s * v.vx + c * v.vy, z: 0 }, true);
-    body.setAngvel({ x: 0, y: 0, z: v.w }, true);
-
-    // other rotors
-    for (const l of this.launchers) l.stepRotor(this.battery.voltage, h);
-    for (const fm of this.freeMotors) {
-      const tau = fm.unit.torque(fm.omega, this.battery.voltage, h);
-      fm.omega += (tau / fm.inertia) * h;
-      fm.unit.integrate(fm.omega, h);
-    }
-    let current = 0;
-    for (const u of this.motorUnits.values()) current += u.batteryCurrent;
-    this.battery.update(Math.max(0, current), h);
-    for (const hub of this.hubs.values()) hub.voltage = this.battery.voltage;
+    for (const u of this.units) u.stepActuators(h, this.opts.driveSubsteps);
 
     this.physics.step();
     this.tPhys = t;
 
     this.updateSensors(h);
-    if (Number.isFinite(this.tStart) && matchT >= 0 && !afterAuto) this.stepMechanisms(h);
+    if (Number.isFinite(this.tStart) && matchT >= 0 && !afterAuto) {
+      this.stepMechanisms(h);
+      if (!this.open) this.stepPlacers(h);
+    }
     this.stepProjectiles(h);
     if (!this.open) {
       if (Number.isFinite(this.tStart) && matchT >= 0) this.stepPartner(t, matchT);
+      if (this.teleop && Number.isFinite(this.tStart) && matchT >= 0) this.stepTeleopField(t, matchT);
       this.stepHives(t);
       this.stepRules(t, matchT);
     }
@@ -844,41 +913,62 @@ export class Simulation implements Host {
   // =============================================================================== mechanisms
 
   /** Elements waiting in a launcher's queue (past the sorter). */
-  private heldBy(holder: string): Element[] {
+  private heldBy(holder: string, u: RobotUnit = this.me): Element[] {
     const out: Element[] = [];
-    for (const e of this.elements.values()) if (e.state === "held" && e.holder === holder && e.readyAt <= this.tPhys) out.push(e);
+    for (const e of this.elements.values()) if (e.state === "held" && e.owner === u.index && e.holder === holder && e.readyAt <= this.tPhys) out.push(e);
     return out;
   }
 
   /** Elements on their way to, or in, a launcher's queue. */
-  private routedTo(holder: string): number {
+  private routedTo(holder: string, u: RobotUnit = this.me): number {
     let n = 0;
-    for (const e of this.elements.values()) if (e.state === "held" && e.holder === holder) n++;
+    for (const e of this.elements.values()) if (e.state === "held" && e.owner === u.index && e.holder === holder) n++;
     return n;
   }
 
-  private heldCount(): number {
+  /** Elements a robot holds (ours by default). */
+  heldCount(u: RobotUnit = this.me): number {
     let n = 0;
-    for (const e of this.elements.values()) if (e.state === "held") n++;
+    for (const e of this.elements.values()) if (e.state === "held" && e.owner === u.index) n++;
     return n;
+  }
+
+  /** Random streams of a robot other than ours (ours keeps the scenario's "shots" and "field" streams). */
+  private unitRng = new Map<number, { shots: Rng; field: Rng }>();
+  private rngsOf(u: RobotUnit): { shots: Rng; field: Rng } {
+    if (u.index === 0) return { shots: this.rngShots, field: this.rngField };
+    let r = this.unitRng.get(u.index);
+    if (!r) this.unitRng.set(u.index, (r = { shots: this.rng.fork(`${u.id}-shots`), field: this.rng.fork(`${u.id}-field`) }));
+    return r;
   }
 
   private stepMechanisms(h: number): void {
-    const body = this.robotBody;
+    for (const u of this.units) if (this.unitActive(u)) this.stepUnitMechanisms(u, h);
+  }
+
+  /** Whether a robot's mechanisms run now (ours: during the period; the others: whenever they are on the field). */
+  private unitActive(_u: RobotUnit): boolean {
+    return true;
+  }
+
+  private stepUnitMechanisms(u: RobotUnit, h: number): void {
+    const body = u.body;
     const p = body.translation();
     const yaw = yawOf(body.rotation());
     const lv = body.linvel();
-    for (const l of this.launchers) {
-      const queue = this.heldBy(l.cfg.name);
-      const shot = l.stepFeed(queue.length > 0, h, this.rngShots);
+    const rng = this.rngsOf(u);
+    const ours = u.index === 0;
+    for (const l of u.launchers) {
+      const queue = this.heldBy(l.cfg.name, u);
+      const shot = l.stepFeed(queue.length > 0, h, rng.shots);
       if (!shot) continue;
       const el = queue[0]!;
       if (shot === "dropped") {
-        this.dropped++;
-        const fx = p.x + Math.cos(yaw) * m(this.robot.lengthIn / 2 + 2);
-        const fy = p.y + Math.sin(yaw) * m(this.robot.lengthIn / 2 + 2);
+        if (ours) this.dropped++;
+        const fx = p.x + Math.cos(yaw) * m(u.cfg.lengthIn / 2 + 2);
+        const fy = p.y + Math.sin(yaw) * m(u.cfg.lengthIn / 2 + 2);
         this.releaseToField(el, fx, fy, m(4), Math.cos(yaw) * 0.3, Math.sin(yaw) * 0.3, 0);
-        this.event(this.tPhys, "drop", { element: el.kind, launcher: l.cfg.name });
+        this.event(this.tPhys, "drop", { element: el.kind, launcher: l.cfg.name, ...(ours ? {} : { robot: u.id }) });
         continue;
       }
       // launch
@@ -891,70 +981,115 @@ export class Simulation implements Host {
       const vel = { x: horiz * Math.cos(dir) + lv.x, y: horiz * Math.sin(dir) + lv.y, z: shot.speed * Math.sin(shot.elevation) };
       el.state = "flight";
       el.holder = null;
+      el.shooter = u.index;
       this.hide(el, this.tPhys);
       const pr = makeProjectile(el.id, el.kind, { x: ex, y: ey, z: shot.ez }, vel, this.tPhys, l.cfg.name, launchSpin(dir, shot.backspin, shot.sidespin));
       this.projectiles.push(pr);
-      this.shotsFired++;
-      this.launches.push({ launcher: l.cfg.name, surface: shot.surface, x: ex, y: ey, z: shot.ez, heading: yaw, vx: lv.x, vy: lv.y });
-      this.shots.push({ id: el.id, t: this.mt(this.tPhys), launcher: l.cfg.name, element: el.kind, path: [], result: "flying" });
-      this.event(this.tPhys, "shot", { element: el.kind, launcher: l.cfg.name, speed: round3(shot.speed), flywheelTps: Math.round(l.omega * l.motor.ticksPerRad * l.cfg.launchSign) });
+      if (ours) {
+        this.shotsFired++;
+        this.launches.push({ launcher: l.cfg.name, surface: shot.surface, x: ex, y: ey, z: shot.ez, heading: yaw, vx: lv.x, vy: lv.y });
+      }
+      this.shots.push({ id: el.id, t: this.mt(this.tPhys), launcher: l.cfg.name, element: el.kind, path: [], result: "flying", ...(ours ? {} : { robot: u.id }) });
+      this.event(this.tPhys, "shot", { element: el.kind, launcher: l.cfg.name, speed: round3(shot.speed), flywheelTps: Math.round(l.omega * l.motor.ticksPerRad * l.cfg.launchSign), ...(ours ? {} : { robot: u.id }) });
     }
-    this.stepIntake(h, p.x, p.y, yaw);
+    this.stepIntake(u, h, p.x, p.y, yaw);
   }
 
-  private stepIntake(h: number, x: number, y: number, yaw: number): void {
-    const ic = this.robot.intake;
+  private stepIntake(u: RobotUnit, h: number, x: number, y: number, yaw: number): void {
+    const ic = u.cfg.intake;
     if (!ic) return;
     // intake runs if the average "in" power is above the threshold
     let power = 0;
     for (const im of ic.motors) {
-      const port = this.ports.get(im.name) as MotorPort;
+      const port = u.ports.get(im.name) as MotorPort;
       power += port.appliedDuty * im.inSign;
     }
     power /= ic.motors.length;
+    if (power <= -ic.minPower) this.stepOuttake(u, h, x, y, yaw);
+    else u.outtakeSince = 0;
     if (power < ic.minPower) {
-      this.intake.capturing.clear();
+      u.capturing.clear();
       return;
     }
+    const ours = u.index === 0;
+    const rngField = this.rngsOf(u).field;
     const c = Math.cos(yaw);
     const s = Math.sin(yaw);
     const z = ic.zone;
+    const inZoneAt = (bx: number, by: number, bz: number) => {
+      const rx = (bx - x) * c + (by - y) * s;
+      const ry = -(bx - x) * s + (by - y) * c;
+      return rx >= m(z.xMinIn) && rx <= m(z.xMaxIn) && ry >= m(z.yMinIn) && ry <= m(z.yMaxIn) && bz < m(6);
+    };
     for (const el of this.elements.values()) {
-      if (el.state !== "field" || !el.body) continue;
-      const bp = el.body.translation();
-      const rx = (bp.x - x) * c + (bp.y - y) * s;
-      const ry = -(bp.x - x) * s + (bp.y - y) * c;
-      const inZone = rx >= m(z.xMinIn) && rx <= m(z.xMaxIn) && ry >= m(z.yMinIn) && ry <= m(z.yMaxIn) && bp.z < m(6);
+      let inZone: boolean;
+      if (el.state === "field" && el.body) {
+        const bp = el.body.translation();
+        inZone = inZoneAt(bp.x, bp.y, bp.z);
+      } else if (el.state === "flower") {
+        // the bottom POLLEN of a FLOWER sits in its retrieval opening, on the floor at the axis
+        const f = this.flowers[el.flower!]!;
+        if (f.stack[0] !== el.id || el.kind !== "pollen") continue;
+        inZone = inZoneAt(f.x, f.y, m(ELEMENT.pollen.diaIn) / 2);
+      } else continue;
       if (!inZone) {
-        this.intake.capturing.delete(el.id);
+        u.capturing.delete(el.id);
         continue;
       }
-      const since = (this.intake.capturing.get(el.id) ?? 0) + h;
-      this.intake.capturing.set(el.id, since);
+      const since = (u.capturing.get(el.id) ?? 0) + h;
+      u.capturing.set(el.id, since);
       if (since < ic.captureTimeS) continue;
-      this.intake.capturing.delete(el.id);
+      u.capturing.delete(el.id);
       const isPollen = el.kind === "pollen";
       const route = isPollen ? ic.routes.pollen : ic.routes.nectar;
       if (!route) continue;
-      const ok = this.rngField.next() < ic.successProb * this.scenario.intakeSuccessScale;
+      const ok = rngField.next() < ic.successProb * (ours ? this.scenario.intakeSuccessScale : 1);
       if (!ok) {
         // failed grab: the element is pushed away from the robot a little (the intake may face back)
         const away = z.xMinIn + z.xMaxIn >= 0 ? 1 : -1;
-        el.body.applyImpulse({ x: away * c * 0.004, y: away * s * 0.004, z: 0 }, true);
+        el.body?.applyImpulse({ x: away * c * 0.004, y: away * s * 0.004, z: 0 }, true);
         continue;
       }
-      if (this.heldCount() >= this.robot.capacity) continue;
+      if (this.heldCount(u) >= u.cfg.capacity) continue;
       // the route (a sorter slope) is full: the element stays at the intake
       const cap = isPollen ? ic.routeCapacity?.pollen : ic.routeCapacity?.nectar;
-      if (cap !== undefined && this.routedTo(route) >= cap) continue;
-      this.physics.removeBody(el.body);
-      el.body = null;
+      if (cap !== undefined && this.routedTo(route, u) >= cap) continue;
+      if (el.state === "flower") this.takeFromFlower(el);
+      else {
+        this.physics.removeBody(el.body!);
+        el.body = null;
+      }
       el.state = "held";
       el.holder = route;
+      el.owner = u.index;
+      el.shooter = null;
       el.readyAt = this.tPhys + (ic.sortDelayS ?? 0);
       this.hide(el, this.tPhys);
-      this.event(this.tPhys, "intake", { element: el.kind });
+      this.event(this.tPhys, "intake", { element: el.kind, ...(ours ? {} : { robot: u.id }), ...(el.flower !== null ? { flower: el.flower } : {}) });
+      el.flower = null;
     }
+  }
+
+  /**
+   * The intake running out (reverse): the element taken in last, if it is still at the intake
+   * (taken under OUTTAKE_REACH_S ago), goes back out of the front, one every 0.4 s (estimates), as
+   * a drive team lets go of a 5th (G407) or an opponent's NECTAR (G408).
+   */
+  private stepOuttake(u: RobotUnit, h: number, x: number, y: number, yaw: number): void {
+    u.outtakeSince += h;
+    if (u.outtakeSince < OUTTAKE_INTERVAL_S) return;
+    let last: Element | null = null;
+    for (const e of this.elements.values()) if (e.state === "held" && e.owner === u.index && (!last || e.readyAt > last.readyAt)) last = e;
+    // only one still at the intake: taken in under OUTTAKE_REACH_S ago (deeper in, the rollers can't reach it)
+    if (!last || this.tPhys - (last.readyAt - (u.cfg.intake!.sortDelayS ?? 0)) > OUTTAKE_REACH_S) return;
+    u.outtakeSince = 0;
+    const z = u.cfg.intake!.zone;
+    const front = m(z.xMaxIn + ELEMENT[last.kind].diaIn / 2 + 0.5);
+    const out = z.xMinIn + z.xMaxIn >= 0 ? 1 : -1;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    this.releaseToField(last, x + c * front * out, y + s * front * out, m(ELEMENT[last.kind].diaIn / 2 + 0.5), c * 0.8 * out, s * 0.8 * out, 0);
+    this.event(this.tPhys, "outtake", { element: last.kind, ...(u.index ? { robot: u.id } : {}) });
   }
 
   private releaseToField(el: Element, x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
@@ -971,7 +1106,7 @@ export class Simulation implements Host {
     const keep: Projectile[] = [];
     for (const pr of this.projectiles) {
       const el = this.elements.get(pr.id)!;
-      const rec = this.shots.find((s) => s.id === pr.id)!;
+      const rec = this.shots.findLast((s) => s.id === pr.id)!;
       const done = pr.episode ? this.stepEpisode(pr, el, rec) : this.stepFlight(pr, el, rec, h);
       if (this.opts.record && (rec.path.length === 0 || this.tPhys - pr.launchedAt >= (rec.path.length / 3) * 0.01)) {
         const q = pr.episode ? pr.episode.world.ball.pos : pr.pos;
@@ -992,6 +1127,7 @@ export class Simulation implements Host {
     const n = 2;
     for (let k = 0; k < n; k++) {
       const prev = stepProjectile(pr, h / n);
+      if (this.shotIntoFlower(pr, el, rec, prev)) return true;
       const cells = this.cellRefs();
       if (nearCells(cells, pr.pos, ZONE_MARGIN)) {
         this.startEpisode(pr, el, this.tPhys - h + ((k + 1) * h) / n);
@@ -1090,7 +1226,7 @@ export class Simulation implements Host {
       el.cell = { alliance: c.alliance, side: c.side };
       rec.result = "cell";
       rec.cell = `${c.alliance}-${c.side}`;
-      if (c.alliance === this.alliance) this.shotsInCell++;
+      if (c.alliance === this.alliance && !rec.robot) this.shotsInCell++;
       this.event(this.tPhys, "cell", { element: el.kind, alliance: c.alliance, cell: c.side, shot: pr.id, speed: Math.round(speed * 100) / 100, ...spinInfo });
       return true;
     }
@@ -1144,11 +1280,15 @@ export class Simulation implements Host {
     const keep: Projectile[] = [];
     for (const pr of this.projectiles) {
       const el = this.elements.get(pr.id)!;
-      const rec = this.shots.find((s) => s.id === pr.id)!;
+      const rec = this.shots.findLast((s) => s.id === pr.id)!;
       let done = false;
       const n = 2;
       for (let k = 0; k < n && !done; k++) {
         const prev = stepProjectile(pr, h / n);
+        if (this.shotIntoFlower(pr, el, rec, prev)) {
+          done = true;
+          break;
+        }
         // cell entry: any raised (up) cell of either hive, not while it is tipping
         for (const a of ["red", "blue"] as Alliance[]) {
           const hv = this.hives[a];
@@ -1159,7 +1299,7 @@ export class Simulation implements Host {
             el.cell = { alliance: a, side: hv.upCell };
             rec.result = "cell";
             rec.cell = `${a}-${hv.upCell}`;
-            if (a === this.alliance) this.shotsInCell++;
+            if (a === this.alliance && !rec.robot) this.shotsInCell++;
             const speed = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z);
             this.event(this.tPhys, "cell", { element: el.kind, alliance: a, cell: hv.upCell, shot: pr.id, speed: Math.round(speed * 100) / 100 });
             this.landed(a, el.kind, speed);
@@ -1246,7 +1386,7 @@ export class Simulation implements Host {
   /** Test support: what became of a shot, and where its element is now. */
   testShotResult(id: number): { result: ShotRecord["result"]; state: string; cell: string | null } {
     const e = this.elements.get(id)!;
-    return { result: this.shots.find((s) => s.id === id)!.result, state: e.state, cell: e.cell ? `${e.cell.alliance}-${e.cell.side}` : null };
+    return { result: this.shots.findLast((s) => s.id === id)!.result, state: e.state, cell: e.cell ? `${e.cell.alliance}-${e.cell.side}` : null };
   }
 
   /** Test support: takes n held elements out of the robot (as if it let go of them). */
@@ -1266,6 +1406,17 @@ export class Simulation implements Host {
       e.state = "out";
       e.cell = null;
     }
+  }
+
+  /** Test support: a new element put into FLOWER i (from above) by robot unitIndex (0 = ours, null = nobody); true if it stayed in. */
+  testPutInFlower(i: number, kind: ElementKind, unitIndex: number | null = 0): boolean {
+    const el = this.newElement(kind, "out");
+    return this.putInFlower(el, i, unitIndex === null ? null : this.units[unitIndex]!);
+  }
+
+  /** Test support: G410 fouls so far, by alliance. */
+  testG410(): Alliance[] {
+    return this.g410.map((g) => g.alliance);
   }
 
   /** Test support: elements the robot holds now. */
@@ -1353,7 +1504,7 @@ export class Simulation implements Host {
         hv.tipping = null;
         hv.tips.push(t);
         const mt = this.mt(t);
-        this.event(t, "tip", { alliance: a, points: mt <= END_S ? POINTS.tip : 0 });
+        this.event(t, "tip", { alliance: a, points: mt <= this.endS ? POINTS.tip : 0 });
       }
     }
   }
@@ -1382,6 +1533,348 @@ export class Simulation implements Host {
       const side_ = (r() - 0.5) * 1.8 + (across / halfW) * 0.4;
       this.releaseToField(e, x, y, p.z - 0.05, ox * out + f.right.x * side_, oy * out + f.right.y * side_, -0.3 - r() * 0.6);
     }
+  }
+
+  // =============================================================================== FLOWERs
+
+  /** The four FLOWERs (axis in m) and the elements stacked in each, bottom first. */
+  private flowers: { x: number; y: number; stack: number[] }[] = [];
+
+  /** Centre heights (m) of the elements stacked in a FLOWER, bottom first: each rests on the one under it. */
+  private flowerHeights(i: number): number[] {
+    let top = 0;
+    return this.flowers[i]!.stack.map((id) => {
+      const r = m(ELEMENT[this.elements.get(id)!.kind].diaIn) / 2;
+      const z = top + r;
+      top = z + r;
+      return z;
+    });
+  }
+
+  /** The intake took a FLOWER's bottom POLLEN out of the Retrieval Opening: the rest drop down. */
+  private takeFromFlower(el: Element): void {
+    const f = this.flowers[el.flower!]!;
+    f.stack = f.stack.filter((id) => id !== el.id);
+  }
+
+  /**
+   * An element goes into the top of FLOWER i (a placer arm or a shot through the top opening). It
+   * lands on the stack; one that would stand above the backstop rolls off the top onto the field.
+   * Before the last 60 s of the MATCH, NECTAR into a FLOWER is G410 (a MAJOR FOUL per NECTAR).
+   */
+  private putInFlower(el: Element, i: number, by: RobotUnit | null): boolean {
+    const f = this.flowers[i]!;
+    const heights = this.flowerHeights(i);
+    const r = m(ELEMENT[el.kind].diaIn) / 2;
+    const top = heights.length ? heights[heights.length - 1]! + m(ELEMENT[this.elements.get(f.stack[f.stack.length - 1]!)!.kind].diaIn) / 2 : 0;
+    const robot = by && by.index !== 0 ? { robot: by.id } : {};
+    if (top + 2 * r > m(FLOWER.topHeightIn + FLOWER.backstopIn)) {
+      // full: it rolls off the top, away from the wall
+      const w = flowerWallDir(i);
+      this.releaseToField(el, f.x - w.x * m(FLOWER.footprintRadiusIn + 1.5), f.y - w.y * m(FLOWER.footprintRadiusIn + 1.5), m(FLOWER.topHeightIn), -w.x * 0.6, -w.y * 0.6, 0);
+      this.event(this.tPhys, "flower_full", { flower: i, element: el.kind, ...robot });
+      return false;
+    }
+    if (el.body) {
+      this.physics.removeBody(el.body);
+      el.body = null;
+    }
+    el.state = "flower";
+    el.flower = i;
+    el.holder = null;
+    f.stack.push(el.id);
+    this.event(this.tPhys, "flower", { flower: i, element: el.kind, ...robot });
+    const alliance = by?.alliance ?? null;
+    if (el.kind !== "pollen" && alliance && !this.inEndgame()) {
+      this.g410.push({ t: this.tPhys, alliance });
+      this.event(this.tPhys, "foul", { rule: "G410", alliance, points: FOULS.major, ...robot });
+    }
+    return true;
+  }
+
+  /** NECTAR placed in a FLOWER before the last 60 s (G410), by alliance. */
+  private g410: { t: number; alliance: Alliance }[] = [];
+
+  /** Whether the last 60 s of the MATCH have begun (TELEOP practice: the last 60 of its 120 s; AUTO never). */
+  inEndgame(): boolean {
+    if (this.environment !== "teleop") return false;
+    return this.mt(this.tPhys) >= ROBOT_RULES.teleopSeconds - ROBOT_RULES.endgameSeconds;
+  }
+
+  /** A shot crossing a FLOWER's top opening going down goes in (the backstop guides it); true if it did. */
+  private shotIntoFlower(pr: Projectile, el: Element, rec: ShotRecord, prev: V3): boolean {
+    const zTop = m(FLOWER.topHeightIn);
+    if (!(prev.z >= zTop && pr.pos.z < zTop)) return false;
+    const k = (prev.z - zTop) / (prev.z - pr.pos.z);
+    const x = prev.x + (pr.pos.x - prev.x) * k;
+    const y = prev.y + (pr.pos.y - prev.y) * k;
+    for (let i = 0; i < this.flowers.length; i++) {
+      const f = this.flowers[i]!;
+      if (Math.hypot(x - f.x, y - f.y) > m(FLOWER.topOpeningDiaIn) / 2) continue;
+      if (this.putInFlower(el, i, el.shooter === null ? this.me : this.units[el.shooter] ?? null)) {
+        rec.result = "flower";
+        rec.cell = `flower-${i}`;
+      } else if (rec.result === "flying") rec.result = "miss";
+      return true;
+    }
+    return false;
+  }
+
+  /** Robots with a FLOWER placer arm put held elements into the FLOWER under its tip. */
+  private stepPlacers(h: number): void {
+    for (const u of this.units) {
+      const pc = u.cfg.flowerPlacer;
+      if (!pc) continue;
+      const servo = u.servoPort(pc.servo);
+      const deployed = !!servo && servo.pwmEnabled && servo.actual >= pc.deployedRange[0] && servo.actual <= pc.deployedRange[1];
+      u.placerSince = deployed ? u.placerSince + h : pc.intervalS;
+      if (!deployed || u.placerSince < pc.intervalS) continue;
+      let el: Element | undefined;
+      for (const q of pc.from) if ((el = this.heldBy(q, u)[0])) break;
+      if (!el) continue;
+      u.placerSince = 0;
+      const p = u.pose();
+      const c = Math.cos(p.h);
+      const s = Math.sin(p.h);
+      const tx = p.x + m(pc.reachIn.xIn) * c - m(pc.reachIn.yIn) * s;
+      const ty = p.y + m(pc.reachIn.xIn) * s + m(pc.reachIn.yIn) * c;
+      const i = this.flowers.findIndex((f) => Math.hypot(tx - f.x, ty - f.y) <= m(pc.toleranceIn ?? 2.5));
+      el.owner = u.index;
+      if (i >= 0) this.putInFlower(el, i, u);
+      else {
+        this.releaseToField(el, tx, ty, m(FLOWER.topHeightIn), 0, 0, 0);
+        this.event(this.tPhys, "drop", { element: el.kind, launcher: "flowerPlacer", ...(u.index ? { robot: u.id } : {}) });
+      }
+    }
+  }
+
+  /**
+   * FLOWER scoring now (10.5.2): an element scores while at least partly between the middle ring
+   * and the top ring. The ALLIANCE with the top-most scoring NECTAR of its colour owns the FLOWER
+   * (2 per scoring element); the one with the bottom-most scoring NECTAR of its colour gets 5.
+   */
+  flowerScores(): { flower: number; owner: Alliance | null; bottom: Alliance | null; scoring: number; points: Record<Alliance, number> }[] {
+    const lo = m(FLOWER.lowerRingIn + FLOWER.retrievalOpeningIn);
+    const hi = m(FLOWER.topHeightIn);
+    return this.flowers.map((f, i) => {
+      const hs = this.flowerHeights(i);
+      const scoring = f.stack
+        .map((id, k) => ({ el: this.elements.get(id)!, z: hs[k]! }))
+        .filter(({ el, z }) => {
+          const r = m(ELEMENT[el.kind].diaIn) / 2;
+          return z + r > lo && z - r < hi;
+        });
+      const nectar = scoring.filter((x) => x.el.kind !== "pollen").map((x) => (x.el.kind === "nectarRed" ? "red" : "blue") as Alliance);
+      const owner = nectar.length ? nectar[nectar.length - 1]! : null;
+      const bottom = nectar.length ? nectar[0]! : null;
+      const points: Record<Alliance, number> = { red: 0, blue: 0 };
+      if (owner) points[owner] += scoring.length * POINTS.flowerElement;
+      if (bottom) points[bottom] += POINTS.flowerBottomNectar;
+      return { flower: i, owner, bottom, scoring: scoring.length, points };
+    });
+  }
+
+  /** GARDEN scoring now (10.5.3): elements at least partly in a GARDEN, 1 each to its ALLIANCE. */
+  gardenScores(): Record<Alliance, number> {
+    const out: Record<Alliance, number> = { red: 0, blue: 0 };
+    for (const e of this.elements.values()) {
+      if (e.state !== "field" || !e.body) continue;
+      const p = e.body.translation();
+      const r = ELEMENT[e.kind].diaIn / 2;
+      const x = p.x / 0.0254;
+      const y = p.y / 0.0254;
+      for (const a of ["red", "blue"] as Alliance[]) {
+        const g = ZONES.garden[a];
+        if (x + r > g.xMin && x - r < g.xMax && y + r > g.yMin && y - r < g.yMax && p.z < m(r * 2 + 1)) out[a] += POINTS.gardenElement;
+      }
+    }
+    return out;
+  }
+
+  // =============================================================================== TELEOP
+
+  /** Robots in their LOADING ZONE when TELEOP ended (unit order), for TELEOP PARK. */
+  private teleopParked: boolean[] | null = null;
+  /** NECTAR each alliance may enter now (unlocked by a TIP, G426.A; all at 60 s left, G426.B; or returned after leaving the field). */
+  private nectarUnlocked: Record<Alliance, number> = { red: 0, blue: 0 };
+  private endgameReleased = false;
+  private nextNectarEntry: Record<Alliance, number> = { red: 0, blue: 0 };
+  private tipsSeen: Record<Alliance, number> = { red: 0, blue: 0 };
+  /** Elements that left the field, by id: when (physics time). */
+  private outSince = new Map<number, number>();
+  private rngNectar: Rng | null = null;
+
+  /** Is a robot at least partly in its alliance's LOADING ZONE? */
+  parked(u: RobotUnit): boolean {
+    const p = u.pose();
+    return polyOverlapsRect(robotFootprint(u.cfg, p.x / 0.0254, p.y / 0.0254, p.h), ZONES.loading[u.alliance]);
+  }
+
+  /** NECTAR an alliance still has in its ALLIANCE AREA. */
+  nectarInAllianceArea(a: Alliance): number {
+    const kind: ElementKind = a === "red" ? "nectarRed" : "nectarBlue";
+    let n = 0;
+    for (const e of this.elements.values()) if (e.state === "staged" && e.kind === kind) n++;
+    return n;
+  }
+
+  /** NECTAR an alliance may enter now (unlocked and still in its ALLIANCE AREA). */
+  nectarReady(a: Alliance): number {
+    return Math.min(this.nectarUnlocked[a], this.nectarInAllianceArea(a));
+  }
+
+  /**
+   * A DRIVE TEAM member enters one of the alliance's NECTAR into its LOADING ZONE (G427: it
+   * touches the TILES there first): it is set down at a free spot in the zone. False if none may
+   * be entered now (G426) or none is left.
+   */
+  enterNectar(a: Alliance): boolean {
+    if (!this.teleop || this.nectarReady(a) <= 0) return false;
+    const kind: ElementKind = a === "red" ? "nectarRed" : "nectarBlue";
+    const el = [...this.elements.values()].find((e) => e.state === "staged" && e.kind === kind);
+    if (!el) return false;
+    this.rngNectar ??= this.rng.fork("nectar-entry");
+    const z = ZONES.loading[a];
+    const r = ELEMENT[kind].diaIn / 2;
+    // a spot in the zone clear of robots and balls (a few tries; else the zone's middle)
+    let at = { x: (z.xMin + z.xMax) / 2, y: (z.yMin + z.yMax) / 2 };
+    for (let k = 0; k < 12; k++) {
+      const c = { x: this.rngNectar.uniform(z.xMin + r, z.xMax - r), y: this.rngNectar.uniform(z.yMin + r, z.yMax - r) };
+      const clearOfRobots = this.units.every((u) => {
+        const p = u.pose();
+        return distPointPoly(c.x, c.y, robotFootprint(u.cfg, p.x / 0.0254, p.y / 0.0254, p.h)) > r + 0.5;
+      });
+      const clearOfBalls = [...this.elements.values()].every((e) => !e.body || Math.hypot(e.body.translation().x / 0.0254 - c.x, e.body.translation().y / 0.0254 - c.y) > r + 1.5);
+      if (clearOfRobots && clearOfBalls) {
+        at = c;
+        break;
+      }
+    }
+    this.nectarUnlocked[a]--;
+    this.releaseToField(el, m(at.x), m(at.y), m(r), 0, 0, 0);
+    this.event(this.tPhys, "nectar_entered", { alliance: a });
+    return true;
+  }
+
+  /** TELEOP field upkeep: NECTAR unlocks and entry, elements that left the field coming back. */
+  private stepTeleopField(t: number, matchT: number): void {
+    for (const a of ["red", "blue"] as Alliance[]) {
+      const tips = this.hives[a].tips.length;
+      if (tips > this.tipsSeen[a]) {
+        this.nectarUnlocked[a] += tips - this.tipsSeen[a];
+        this.tipsSeen[a] = tips;
+        this.event(t, "nectar_unlocked", { alliance: a, ready: this.nectarReady(a) });
+      }
+    }
+    if (!this.endgameReleased && this.inEndgame()) {
+      this.endgameReleased = true;
+      for (const a of ["red", "blue"] as Alliance[]) this.nectarUnlocked[a] = ROBOT_RULES.allianceAreaNectar * 2;
+      this.event(t, "endgame", {});
+    }
+    // the simulator's human players enter unlocked NECTAR a couple of seconds apart (ours too unless manual)
+    if (matchT < this.autoS)
+      for (const a of ["red", "blue"] as Alliance[]) {
+        if (a === this.alliance && this.opts.nectarEntry === "manual") continue;
+        if (this.nectarReady(a) <= 0) {
+          this.nextNectarEntry[a] = Math.max(this.nextNectarEntry[a], t + 2);
+          continue;
+        }
+        if (t >= this.nextNectarEntry[a] && this.enterNectar(a)) this.nextNectarEntry[a] = t + 2;
+      }
+    // 10.8.2: POLLEN that left the field is put back by FIELD STAFF near where it left; NECTAR goes
+    // back to its DRIVE TEAM, who may enter it again at any time (G426)
+    for (const e of this.elements.values()) {
+      if (e.state !== "out") continue;
+      const since = this.outSince.get(e.id);
+      if (since === undefined) {
+        this.outSince.set(e.id, t);
+        continue;
+      }
+      if (t - since < 4) continue;
+      this.outSince.delete(e.id);
+      if (e.kind === "pollen") {
+        const last = e.track.p.length ? { x: e.track.p[e.track.p.length - 7]! / 1000, y: e.track.p[e.track.p.length - 6]! / 1000 } : { x: 0, y: 0 };
+        const lim = m(FIELD.halfIn - 6);
+        this.releaseToField(e, clampAbs(last.x, lim), clampAbs(last.y, lim), m(ELEMENT.pollen.diaIn / 2), 0, 0, 0);
+        this.event(t, "pollen_returned", {});
+      } else {
+        const a: Alliance = e.kind === "nectarRed" ? "red" : "blue";
+        e.state = "staged";
+        this.nectarUnlocked[a]++;
+      }
+    }
+  }
+
+  /**
+   * TELEOP score by alliance as it stands now (Table 10-2): TIPs, elements in the up-facing CELLs,
+   * FLOWERs, GARDENs, TELEOP PARK (once TELEOP has ended), and foul points from the opponent.
+   */
+  teleopScore(): Record<Alliance, { tips: number; cell: number; flower: number; flowerBottom: number; garden: number; park: number; fouls: number; total: number }> {
+    const flowers = this.flowerScores();
+    const garden = this.gardenScores();
+    const other = (a: Alliance): Alliance => (a === "red" ? "blue" : "red");
+    const foulsBy: Record<Alliance, number> = { red: 0, blue: 0 };
+    for (const f of this.g410) foulsBy[f.alliance] += FOULS.major;
+    if (this.g407Strategic()) foulsBy[this.alliance] += FOULS.major;
+    const out = {} as ReturnType<Simulation["teleopScore"]>;
+    for (const a of ["red", "blue"] as Alliance[]) {
+      const hv = this.hives[a];
+      const tips = hv.tips.filter((tt) => this.mt(tt) <= this.endS).length;
+      let cell = 0;
+      for (const e of this.elements.values()) if (e.state === "cell" && e.cell?.alliance === a && e.cell.side === hv.upCell && !hv.tipping) cell++;
+      const flower = flowers.filter((f) => f.owner === a).reduce((s, f) => s + f.scoring * POINTS.flowerElement, 0);
+      const flowerBottom = flowers.filter((f) => f.bottom === a).length * POINTS.flowerBottomNectar;
+      const park = this.teleopParked ? this.units.filter((u, i) => u.alliance === a && this.teleopParked![i]).length * POINTS.teleopPark : 0;
+      const fouls = foulsBy[other(a)];
+      const sc = { tips: tips * POINTS.tip, cell: cell * POINTS.cellElement, flower, flowerBottom, garden: garden[a], park, fouls };
+      out[a] = { ...sc, total: sc.tips + sc.cell + sc.flower + sc.flowerBottom + sc.garden + sc.park + sc.fouls };
+    }
+    return out;
+  }
+
+  // ---- what the other robots' drivers read (src/sim/bots/)
+
+  /** Elements a robot could pick up: on the floor (low and slow) and FLOWER bottoms (POLLEN). */
+  pickable(): { id: number; kind: ElementKind; x: number; y: number; flower: number | null }[] {
+    const out: { id: number; kind: ElementKind; x: number; y: number; flower: number | null }[] = [];
+    for (const e of this.elements.values()) {
+      if (e.state === "field" && e.body) {
+        const p = e.body.translation();
+        if (p.z > m(6)) continue;
+        out.push({ id: e.id, kind: e.kind, x: p.x, y: p.y, flower: null });
+      }
+    }
+    this.flowers.forEach((f, i) => {
+      const b = f.stack[0];
+      if (b !== undefined && this.elements.get(b)!.kind === "pollen") out.push({ id: b, kind: "pollen", x: f.x, y: f.y, flower: i });
+    });
+    return out;
+  }
+
+  /** What each FLOWER holds, bottom first, and its axis (m). */
+  flowerContents(): { x: number; y: number; kinds: ElementKind[] }[] {
+    return this.flowers.map((f) => ({ x: f.x, y: f.y, kinds: f.stack.map((id) => this.elements.get(id)!.kind) }));
+  }
+
+  /** Elements in a robot's launcher queues (past the sorter), by queue name. */
+  queued(u: RobotUnit): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const e of this.elements.values()) if (e.state === "held" && e.owner === u.index && e.readyAt <= this.tPhys && e.holder) out[e.holder] = (out[e.holder] ?? 0) + 1;
+    return out;
+  }
+
+  /** Elements a robot holds, by kind. */
+  heldKinds(u: RobotUnit): Record<ElementKind, number> {
+    const out: Record<ElementKind, number> = { pollen: 0, nectarRed: 0, nectarBlue: 0 };
+    for (const e of this.elements.values()) if (e.state === "held" && e.owner === u.index) out[e.kind]++;
+    return out;
+  }
+
+  /** Any shot in the air now (a robot waiting for its volley to land). */
+  shotsInFlight(u: RobotUnit): number {
+    let n = 0;
+    for (const pr of this.projectiles) if (this.elements.get(pr.id)?.shooter === u.index) n++;
+    return n;
   }
 
   // =============================================================================== rules
@@ -1437,8 +1930,8 @@ export class Simulation implements Host {
     if (held > this.maxHeld) this.maxHeld = held;
     if (held > ROBOT_RULES.controlLimit && !this.violations.includes("G407: controlled more than 4 scoring elements"))
       this.violations.push("G407: controlled more than 4 scoring elements");
-    if (matchT <= AUTO_S) this.trackG407(t, held);
-    if (matchT > AUTO_S) return;
+    if (matchT <= this.autoS) this.trackG407(t, held);
+    if (this.teleop || matchT > AUTO_S) return;
     // AUTO side rule (G402 risk): leaving our side
     if (!this.crossedCenter) {
       const p = this.robotBody.translation();
@@ -1485,6 +1978,7 @@ export class Simulation implements Host {
     const p = b.translation();
     const q = b.rotation();
     pushPose(this.robotTrack, mt, p, q, null);
+    for (const bot of this.bots) pushPose(bot.unit.track, mt, bot.unit.body.translation(), bot.unit.body.rotation(), null);
     for (const el of this.elements.values()) {
       if (!el.body) continue;
       if (el.body.isSleeping() && el.lastRec) continue;
@@ -1509,6 +2003,14 @@ export class Simulation implements Host {
         pushPose(el.track, mt, bp, { w: 1, x: 0, y: 0, z: 0 }, rec);
       });
     }
+    this.flowers.forEach((f, i) => {
+      const kinds = f.stack.map((id) => FLOWER_CODE[this.elements.get(id)!.kind]).join("");
+      const tr = (this.flowerTracks[i] ??= { t: [], kinds: [] });
+      if (tr.kinds[tr.kinds.length - 1] !== kinds) {
+        tr.t.push(mt);
+        tr.kinds.push(kinds);
+      }
+    });
     for (const a of ["red", "blue"] as Alliance[]) {
       const ht = this.hiveTilt[a];
       const v = round3(this.hives[a].tilt);
@@ -1550,6 +2052,10 @@ export class Simulation implements Host {
 
   private liveScore(): { red: number; blue: number } {
     const s = { red: 0, blue: 0 };
+    if (this.teleop) {
+      const sc = this.teleopScore();
+      return { red: sc.red.total, blue: sc.blue.total };
+    }
     for (const a of ["red", "blue"] as Alliance[]) for (const tt of this.hives[a].tips) if (this.mt(tt) <= END_S) s[a] += POINTS.tip;
     if (this.autoSnapshot) s[this.alliance] += (this.autoSnapshot.leave ? POINTS.leave : 0) + (this.autoSnapshot.park ? POINTS.autoPark : 0);
     return s;
@@ -1563,7 +2069,7 @@ export class Simulation implements Host {
     const tips = hv.tips.filter((t) => this.mt(t) <= END_S);
     const p = this.robotBody.translation();
     const h = yawOf(this.robotBody.rotation());
-    const autoPoints = (snap.leave ? POINTS.leave : 0) + (snap.park ? POINTS.autoPark : 0) + tips.length * POINTS.tip;
+    const autoPoints = this.teleop ? 0 : (snap.leave ? POINTS.leave : 0) + (snap.park ? POINTS.autoPark : 0) + tips.length * POINTS.tip;
     const strategic = this.g407Strategic();
     const foulPoints = strategic ? FOULS.major : 0;
     const violations = [...this.violations];
@@ -1576,10 +2082,11 @@ export class Simulation implements Host {
       crashed: this.crash,
       autoPoints,
       foulPoints,
-      score: autoPoints - foulPoints,
+      // TELEOP: our alliance's points (the opponent's fouls included, ours credited to them)
+      score: this.teleop ? this.teleopScore()[this.alliance].total : autoPoints - foulPoints,
       g407: { instances: this.g407.instances, longInstances: this.g407.longInstances, maxHeld: this.g407.maxHeld, strategic: strategic !== null },
-      leave: snap.leave,
-      park: snap.park,
+      leave: !this.teleop && snap.leave,
+      park: this.teleop ? (this.teleopParked?.[0] ?? false) : snap.park,
       tips: tips.length,
       tipTimes: tips.map((t) => round3(this.mt(t))),
       cellElements,
@@ -1597,6 +2104,7 @@ export class Simulation implements Host {
       heldAtAutoEnd: snap.held,
       partnerScored: this.events.filter((e) => e.type === "partner_score").length,
       final: { xIn: round3(p.x / 0.0254), yIn: round3(p.y / 0.0254), headingDeg: round3((h * 180) / Math.PI) },
+      ...(this.teleop ? { teleop: this.teleopResult() } : {}),
       loopHz: runFor > 0.1 ? round3(this.loopCount / runFor) : 0,
       timeline: this.events.filter((e) => ["shot", "cell", "tip", "auto_end", "crash", "opmode_end", "crossed_center", "hive_contact", "intake", "drop", "partner_score", "partner_miss", "tip_start", "bounce_out", "rim_out", "knocked_out"].includes(e.type)).map((e) => ({ t: round3(e.t), type: e.type })),
       ...(this.cameraStats.frames
@@ -1605,26 +2113,42 @@ export class Simulation implements Host {
     };
   }
 
+  private teleopResult(): NonNullable<MatchResult["teleop"]> {
+    const sc = this.teleopScore();
+    const mine = (e: ReplayEvent, id: string) => (id === "robot" ? e.robot === undefined : e.robot === id);
+    const robotsShot = (id: string) => this.shots.filter((x) => (x.robot ?? "robot") === id);
+    return {
+      alliance: this.alliance,
+      red: sc.red,
+      blue: sc.blue,
+      winner: sc.red.total === sc.blue.total ? "tie" : sc.red.total > sc.blue.total ? "red" : "blue",
+      park: this.teleopParked?.[0] ?? false,
+      flowerPlaced: this.events.filter((e) => e.type === "flower" && mine(e, "robot")).length,
+      intakes: this.events.filter((e) => e.type === "intake" && mine(e, "robot")).length,
+      flowerIntakes: this.events.filter((e) => e.type === "intake" && mine(e, "robot") && e.flower !== undefined).length,
+      g410: this.events.filter((e) => e.type === "foul" && e.rule === "G410" && mine(e, "robot")).length,
+      robots: this.bots.map(({ unit: u, other }) => ({
+        id: u.id,
+        label: other.label,
+        alliance: u.alliance,
+        role: other.role,
+        shots: robotsShot(u.id).length,
+        inCell: robotsShot(u.id).filter((x) => x.result === "cell").length,
+        flowerPlaced: this.events.filter((e) => e.type === "flower" && e.robot === u.id).length,
+      })),
+    };
+  }
+
   replay(meta: { opmode: string; javaClass: string; variant?: string }): Replay {
     for (const el of this.elements.values()) if (el.hiddenSince !== null) this.unhide(el, this.tPhys);
-    const objects: SceneObject[] = [
-      { id: "robot", type: "robot", model: this.robot.name, dims: { l: m(this.robot.lengthIn), w: m(this.robot.widthIn), h: m(this.robot.heightIn) }, outline: this.robot.shape?.footprintIn.flatMap(([x, y]) => [m(x), m(y)]), color: this.robot.visual?.color, alliance: this.alliance },
-      { id: "hive-red", type: "hive", model: "hive-red", dims: {}, alliance: "red" },
-      { id: "hive-blue", type: "hive", model: "hive-blue", dims: {}, alliance: "blue" },
-    ];
-    const tracks: Record<string, Track> = { robot: this.robotTrack };
-    for (const el of this.elements.values()) {
-      if (el.track.t.length === 0) continue;
-      const id = `e${el.id}`;
-      objects.push({ id, type: el.kind, model: el.kind, dims: { r: m(ELEMENT[el.kind].diaIn) / 2 }, color: ELEMENT[el.kind].color });
-      tracks[id] = el.track;
-    }
+    const { objects, tracks } = this.scene();
     return {
       version: REPLAY_VERSION,
-      meta: { ...meta, scenario: this.scenario, seed: this.scenario.seed, robot: this.robot.name, createdAt: new Date().toISOString(), durationS: this.open ? Math.round((this.tPhys - this.tStart) * 100) / 100 : END_S, simVersion: SIM_VERSION, environment: this.open ? "open" : "match", cameras: this.robot.cameras?.map((c) => ({ name: c.name, xIn: c.xIn, yIn: c.yIn, zIn: c.zIn, yawDeg: c.yawDeg, pitchDeg: c.pitchDeg, rollDeg: c.rollDeg, width: c.width, height: c.height, fx: c.fx, fy: c.fy, cx: c.cx, cy: c.cy })) },
+      meta: { ...meta, scenario: this.scenario, seed: this.scenario.seed, robot: this.robot.name, createdAt: new Date().toISOString(), durationS: this.open ? Math.round((this.tPhys - this.tStart) * 100) / 100 : Math.round(this.endS * 1000) / 1000, simVersion: SIM_VERSION, environment: this.environment, cameras: this.robot.cameras?.map((c) => ({ name: c.name, xIn: c.xIn, yIn: c.yIn, zIn: c.zIn, yawDeg: c.yawDeg, pitchDeg: c.pitchDeg, rollDeg: c.rollDeg, width: c.width, height: c.height, fx: c.fx, fy: c.fy, cx: c.cx, cy: c.cy })) },
       scene: { field: "biobuzz-2026", objects },
       tracks,
       hiveTilt: this.hiveTilt,
+      flowers: this.flowerTracks,
       ghost: this.ghost ?? undefined,
       planned: this.planned.length ? this.planned : undefined,
       events: this.events.map((e) => ({ ...e, t: Number.isFinite(e.t) ? round3(e.t) : -99 })),
@@ -1634,8 +2158,52 @@ export class Simulation implements Host {
       shots: this.shots,
       score: this.scoreSamples,
       camera: this.camFrames,
+      inputs: this.inputLog.length ? this.inputLog : undefined,
       result: this.result(),
     };
+  }
+
+  /**
+   * The replay as it stands, without copying (live TELEOP streams its growth: src/sim/live.ts).
+   * `hiddenNow`: elements off the field right now (held, flying, scored), since when (match time).
+   */
+  liveState() {
+    const hiddenNow: Record<string, number> = {};
+    for (const el of this.elements.values()) if (el.hiddenSince !== null && el.track.t.length) hiddenNow[`e${el.id}`] = el.hiddenSince;
+    return {
+      ...this.scene(),
+      hiveTilt: this.hiveTilt,
+      flowers: this.flowerTracks,
+      ghost: this.ghost,
+      events: this.events,
+      telemetry: this.telemetryFrames,
+      channels: this.channels,
+      shots: this.shots,
+      score: this.scoreSamples,
+      hiddenNow,
+      matchT: this.mt(this.tPhys),
+      started: Number.isFinite(this.tStart),
+      periodS: this.autoS,
+      endS: this.endS,
+    };
+  }
+
+  private scene(): { objects: SceneObject[]; tracks: Record<string, Track> } {
+    const objects: SceneObject[] = [
+      { id: "robot", type: "robot", model: this.robot.name, dims: { l: m(this.robot.lengthIn), w: m(this.robot.widthIn), h: m(this.robot.heightIn) }, outline: this.robot.shape?.footprintIn.flatMap(([x, y]) => [m(x), m(y)]), color: this.robot.visual?.color, alliance: this.alliance },
+      ...this.bots.map(({ unit: u, other }): SceneObject => ({ id: u.id, type: "robot", model: u.cfg.name, dims: { l: m(u.cfg.lengthIn), w: m(u.cfg.widthIn), h: m(u.cfg.heightIn) }, outline: u.cfg.shape?.footprintIn.flatMap(([x, y]) => [m(x), m(y)]), color: u.cfg.visual?.color, alliance: u.alliance, role: other.role, label: other.label })),
+      { id: "hive-red", type: "hive", model: "hive-red", dims: {}, alliance: "red" },
+      { id: "hive-blue", type: "hive", model: "hive-blue", dims: {}, alliance: "blue" },
+    ];
+    const tracks: Record<string, Track> = { robot: this.robotTrack };
+    for (const bot of this.bots) tracks[bot.unit.id] = bot.unit.track;
+    for (const el of this.elements.values()) {
+      if (el.track.t.length === 0) continue;
+      const id = `e${el.id}`;
+      objects.push({ id, type: el.kind, model: el.kind, dims: { r: m(ELEMENT[el.kind].diaIn) / 2 }, color: ELEMENT[el.kind].color });
+      tracks[id] = el.track;
+    }
+    return { objects, tracks };
   }
 
   /** Planned paths published by robot-side libraries (Pedro port). */

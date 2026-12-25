@@ -104,3 +104,17 @@ i.swatch.shot-miss { border-color: var(--critical); }
 #camera-canvas { cursor: zoom-in; image-rendering: pixelated; }
 body.cam-big main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 340px; }
 #camera-dock { padding: 8px; min-height: 0; overflow: auto; border-left: 1px solid var(--border); }
+
+/* ---- /teleop: TELEOP practice */
+.tele-bar .past { margin-left: auto; }
+.tele-bar input[type="number"] { width: 4.5em; }
+.tele-bar select[id$="-bot"] { max-width: 9em; }
+.drive .hint { color: var(--text-secondary); margin: 0 0 6px; font-size: 12px; }
+.drive table.keys { border-collapse: collapse; font-size: 12px; width: 100%; margin-bottom: 6px; }
+.drive table.keys td { padding: 1px 4px; border-bottom: 1px solid var(--border); }
+.drive table.keys td:first-child { white-space: nowrap; }
+.drive table.keys kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; background: var(--surface-1); }
+.drive table.keys tr.on td { background: rgba(10, 172, 35, 0.18); }
+.drive .pad-slot { color: var(--text-secondary); font-size: 12px; }
+#pad-status { font-weight: 400; color: var(--text-secondary); font-size: 12px; }
+#events li.other { opacity: 0.6; }

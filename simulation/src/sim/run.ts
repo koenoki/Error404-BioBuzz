@@ -128,6 +128,7 @@ export async function runMatch(op: CompiledOpMode, robot: RobotConfig, scenario:
     const inst = new op.ctor();
     (inst as any).$ctor?.();
     inst.$attach();
+    sim.attachGamepads(inst.gamepad1, inst.gamepad2);
     if (inst instanceof LinearOpMode) inst.runOpMode();
     else runIterative(sim, inst);
   } catch (e) {

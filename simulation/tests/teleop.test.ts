@@ -1,0 +1,228 @@
+/**
+ * TELEOP practice (bun sim teleop, the /teleop page): gamepad input reaching the OpMode, recorded
+ * inputs playing a match back exactly, TELEOP scoring (FLOWERs, G410, NECTAR entry, PARK), the
+ * simulator-driven robots, the live delta stream and the /api/teleop endpoints.
+ */
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { Simulation } from "../src/sim/simulation.ts";
+import { loadRobotConfig } from "../src/robot/config.ts";
+import { defaultScenario } from "../src/sim/scenario.ts";
+import { resolveStart } from "../src/sim/starts.ts";
+import { setHost } from "../src/sdk/host.ts";
+import { FOULS, POINTS } from "../src/field/spec.ts";
+import { buildOthers, parseLineup } from "../src/sim/bots/index.ts";
+import { neutralPad, PAD_FIELDS, TimelineInput, type InputEvent, type InputSource } from "../src/sim/gamepad-input.ts";
+import { prepareTeleop, runTeleop } from "../src/cli/teleop.ts";
+import { LiveCursor } from "../src/sim/live.ts";
+
+const ROBOTS = join(import.meta.dir, "../configs/robots");
+const FIXTURE = join(import.meta.dir, "java/teleop/DriveTeleOp.java");
+const tmp = mkdtempSync(join(tmpdir(), "teleop-test-"));
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+let sim: Simulation | null = null;
+afterEach(() => {
+  setHost(null);
+  sim?.free();
+  sim = null;
+});
+
+const pad = (fields: Record<string, number>) => {
+  const s = neutralPad();
+  for (const [k, v] of Object.entries(fields)) s[PAD_FIELDS.indexOf(k as (typeof PAD_FIELDS)[number])] = v;
+  return s;
+};
+const hash = (x: unknown) => createHash("sha1").update(JSON.stringify(x)).digest("hex");
+
+/** Inputs at match times: the source turns them into physics times as they are applied. */
+class AtMatchTimes implements InputSource {
+  private i = 0;
+  constructor(private readonly at: { t: number; e: Omit<InputEvent, "tp" | "t"> }[]) {}
+  poll(_tp: number, matchT: number) {
+    const out = [];
+    while (this.i < this.at.length && this.at[this.i]!.t <= matchT) out.push(this.at[this.i++]!.e);
+    return out;
+  }
+}
+
+describe("lineup", () => {
+  test("parses roles, levels and robots; rejects bad ones", () => {
+    expect(parseLineup("partner:strong,opponent:weak:starter-bot")).toEqual([
+      { role: "partner", level: "strong" },
+      { role: "opponent", level: "weak", robot: "starter-bot" },
+    ]);
+    expect(parseLineup("none")).toEqual([]);
+    expect(() => parseLineup("partner:godlike")).toThrow(/level/);
+    expect(() => parseLineup("referee:weak")).toThrow(/role/);
+  });
+
+  test("the other robots get free starts of their alliance, never ours", () => {
+    const o = buildOthers({ alliance: "red", startName: "red-hive" }, parseLineup("partner:weak,opponent:medium,opponent:strong"), 1, ROBOTS);
+    expect(o.map((x) => [x.role, x.start.alliance, x.label])).toEqual([
+      ["partner", "red", "Partner (weak)"],
+      ["opponent", "blue", "Opponent 1 (medium)"],
+      ["opponent", "blue", "Opponent 2 (strong)"],
+    ]);
+    expect(() => buildOthers({ alliance: "red" }, parseLineup("partner:weak,partner:weak"), 1, ROBOTS)).toThrow(/one alliance partner/);
+  });
+});
+
+describe("TELEOP field and scoring", () => {
+  async function make(others = "") {
+    const robot = loadRobotConfig(join(ROBOTS, "starter-bot.yaml"));
+    const start = resolveStart("red-pos1");
+    sim = await Simulation.create(robot, defaultScenario(start, 1), { environment: "teleop", record: false, others: buildOthers({ alliance: "red", startName: "red-pos1" }, parseLineup(others), 1, ROBOTS), nectarEntry: "manual" });
+    setHost(sim);
+    sim.waitForStart();
+    return sim;
+  }
+
+  test("FLOWER: the top-most NECTAR's alliance owns it, the bottom one gets the bonus; NECTAR before the endgame is G410", async () => {
+    const s = await make();
+    const before = s.flowerScores()[0]!;
+    expect(before.owner).toBeNull(); // 4 POLLEN, no NECTAR
+    expect(s.testPutInFlower(0, "nectarBlue", null)).toBe(true);
+    expect(s.testPutInFlower(0, "nectarRed", 0)).toBe(true); // ours, at 0 s: not the endgame yet
+    expect(s.testG410()).toEqual(["red"]);
+    const f = s.flowerScores()[0]!;
+    expect(f.owner).toBe("red");
+    expect(f.bottom).toBe("blue");
+    expect(f.points.red).toBe(f.scoring * POINTS.flowerElement);
+    expect(f.points.blue).toBe(POINTS.flowerBottomNectar);
+    // a foul's points go to the other alliance
+    expect(s.teleopScore().blue.fouls).toBe(FOULS.major);
+    expect(s.teleopScore().red.fouls).toBe(0);
+  });
+
+  test("a full FLOWER sends the next element off its top", async () => {
+    const s = await make();
+    let kept = 0;
+    for (let k = 0; k < 8; k++) if (s.testPutInFlower(1, "pollen", null)) kept++;
+    expect(kept).toBeGreaterThan(0);
+    expect(kept).toBeLessThan(8);
+  });
+
+  test("NECTAR unlocks with the endgame and our human player enters it (manual); PARK counts at the end", async () => {
+    const s = await make();
+    expect(s.nectarInAllianceArea("red")).toBe(5);
+    expect(s.enterNectar("red")).toBe(false); // nothing unlocked before a TIP or the endgame
+    s.testRunTo(61);
+    expect(s.inEndgame()).toBe(true);
+    expect(s.enterNectar("red")).toBe(true);
+    expect(s.nectarInAllianceArea("red")).toBe(4);
+    s.testRunTo(121);
+    s.codeFinished(null);
+    s.finishMatch();
+    const r = s.result();
+    expect(r.teleop!.red.park).toBe(0); // red-pos1 is not in the LOADING ZONE
+    expect(r.teleop!.blue.total).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("driving", () => {
+  test("gamepad1 drives the TELEOP code; recorded inputs play the match back exactly", async () => {
+    const p = await prepareTeleop({ opmode: FIXTURE, robot: "starter-bot", start: "red-pos1", lineup: "opponent:weak", seed: 3 });
+    const live = new AtMatchTimes([
+      { t: 0.5, e: { pad: 1, s: pad({ left_stick_y: -1 }) } },
+      { t: 2.0, e: { pad: 1, s: pad({ right_stick_x: 0.6 }) } },
+      { t: 2.6, e: { pad: 2, s: pad({ a: 1 }) } },
+      { t: 2.7, e: { pad: 2, s: pad({}) } },
+      { t: 2.8, e: { pad: 1, s: pad({}) } },
+      { t: 3.0, e: { action: "nectar" } },
+      { t: 6.0, e: { action: "end" } },
+    ]);
+    const a = await runTeleop(p, live, { out: join(tmp, "a.replay.json.gz") });
+    expect(a.replay.inputs!.length).toBe(7);
+    expect(a.result.teleop).toBeDefined();
+    expect(a.replay.meta.durationS).toBeCloseTo(9, 1); // ended at 6 s, then 3 s to settle
+    // it drove forward (+x from red-pos1 facing the field) and the code saw gamepad2's A
+    const tr = a.replay.tracks.robot!;
+    const x0 = tr.p[0]! / 1000;
+    const x1 = tr.p[(tr.t.length - 1) * 7]! / 1000;
+    expect(Math.abs(x1 - x0)).toBeGreaterThan(0.5);
+    expect(a.replay.telemetry.at(-1)!.lines.join(" ")).toContain("presses : 1");
+    const p2 = await prepareTeleop({ opmode: FIXTURE, robot: "starter-bot", start: "red-pos1", lineup: "opponent:weak", seed: 3 });
+    const b = await runTeleop(p2, new TimelineInput(a.replay.inputs as InputEvent[]), { out: join(tmp, "b.replay.json.gz") });
+    expect(hash(b.replay.tracks)).toBe(hash(a.replay.tracks));
+    expect(hash(b.replay.shots)).toBe(hash(a.replay.shots));
+    expect(b.result.teleop).toEqual(a.result.teleop);
+  }, 60_000);
+
+  test("live deltas add up to the replay", async () => {
+    const p = await prepareTeleop({ opmode: FIXTURE, robot: "starter-bot", start: "red-pos1", lineup: "partner:medium", seed: 2 });
+    let cursor: LiveCursor | null = null;
+    const acc = new Map<string, number>();
+    let events = 0;
+    let n = 0;
+    const r = await runTeleop(p, new AtMatchTimes([{ t: 4, e: { action: "end" } }]), {
+      out: join(tmp, "c.replay.json.gz"),
+      beforeStep: (s) => {
+        if (n++ % 50) return;
+        cursor ??= new LiveCursor(s);
+        const d = cursor.delta();
+        for (const [id, tr] of Object.entries(d.tracks)) acc.set(id, (acc.get(id) ?? 0) + tr.t.length);
+        events += d.events.length;
+      },
+    });
+    const last = cursor!.delta();
+    for (const [id, tr] of Object.entries(last.tracks)) acc.set(id, (acc.get(id) ?? 0) + tr.t.length);
+    events += last.events.length;
+    for (const [id, tr] of Object.entries(r.replay.tracks)) expect(acc.get(id) ?? 0).toBe(tr.t.length);
+    expect(events).toBe(r.replay.events.length);
+  }, 60_000);
+});
+
+describe("simulator-driven robots", () => {
+  test("a strong opponent scores in its CELL; a whole match with no driver input runs", async () => {
+    const p = await prepareTeleop({ opmode: FIXTURE, robot: "starter-bot", start: "red-pos1", lineup: "opponent:strong", seed: 1 });
+    const r = await runTeleop(p, null, { out: join(tmp, "d.replay.json.gz") });
+    const opp = r.result.teleop!.robots[0]!;
+    expect(opp.label).toBe("Opponent 1 (strong)");
+    expect(opp.shots).toBeGreaterThan(3);
+    expect(opp.inCell).toBeGreaterThan(0);
+    expect(r.result.teleop!.blue.total).toBeGreaterThan(r.result.teleop!.red.total);
+    expect(r.replay.scene.objects.filter((o) => o.type === "robot").length).toBe(2);
+  }, 120_000);
+});
+
+describe("/api/teleop", () => {
+  test("options list TELEOP OpModes, bots and levels; a live match over the WebSocket is saved", async () => {
+    const { startViewer } = await import("../viewer/server.ts");
+    const server = startViewer({ port: 0, hostname: "127.0.0.1", runsDir: tmp });
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+      const o = await (await fetch(`${base}/api/teleop/options`)).json();
+      expect(o.levels.map((l: { name: string }) => l.name)).toEqual(["weak", "medium", "strong"]);
+      expect(o.robots.some((r: { name: string }) => r.name === "practice-bot")).toBe(true);
+      expect(Array.isArray(o.teleops)).toBe(true);
+      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/teleop/live`);
+      const got: string[] = [];
+      const done = new Promise<{ replay: string }>((res, rej) => {
+        ws.onmessage = (e) => {
+          const m = JSON.parse(String(e.data));
+          got.push(m.type);
+          if (m.type === "ready") {
+            ws.send(JSON.stringify({ type: "pad", pad: 1, s: pad({ left_stick_y: -1 }) }));
+            setTimeout(() => ws.send(JSON.stringify({ type: "end" })), 1500);
+          }
+          if (m.type === "done") res(m);
+          if (m.type === "error") rej(new Error(m.message));
+        };
+      });
+      ws.onopen = () => ws.send(JSON.stringify({ type: "start", cfg: { opmode: FIXTURE, robot: "starter-bot", start: "red-pos1", lineup: "none" } }));
+      const m = await done;
+      ws.close();
+      expect(got).toContain("delta");
+      const rp = await (await fetch(`${base}/api/replays/${encodeURIComponent(m.replay)}`)).json();
+      expect(rp.meta.environment).toBe("teleop");
+      expect(rp.inputs.some((i: InputEvent) => i.pad === 1)).toBe(true);
+      expect(rp.inputs.at(-1).action).toBe("end");
+    } finally {
+      server.stop(true);
+    }
+  }, 90_000);
+});

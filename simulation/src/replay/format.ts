@@ -4,7 +4,10 @@
  * events, telemetry, numeric channels and shot paths. The 2D viewer draws it top-down; a 3D
  * viewer can render the same file.
  *
- * Times are match time in seconds: 0 = START, negative during INIT, 30 = end of AUTO.
+ * Times are match time in seconds: 0 = START, negative during INIT, 30 = end of AUTO. A TELEOP
+ * replay (meta.environment "teleop") starts at TELEOP: 0 = its START, 120 = the end of the MATCH.
+ * Every robot is a scene object of type "robot"; the first is ours (the OpMode's, track "robot"),
+ * the others (alliance partner, opponents) carry `role` and `label`.
  * Positions are metres in the field frame (+X toward blue wall, +Y away from audience, +Z up).
  */
 
@@ -21,6 +24,9 @@ export interface SceneObject {
   outline?: number[];
   color?: string;
   alliance?: "red" | "blue";
+  /** Robots other than ours: "partner" or "opponent", and a label such as "Partner (strong)". */
+  role?: "partner" | "opponent";
+  label?: string;
 }
 
 /** A camera on the robot: mount (robot frame, inches, degrees) and pinhole intrinsics (pixels). */
@@ -66,9 +72,11 @@ export interface ShotRecord {
   /** Path samples in mm: [x, y, z, ...] every ~10 ms. */
   path: number[];
   /** cell: settled in a CELL; bounced-out: went into a raised CELL and came back out; rim-out: hit a raised CELL without going in; hive: hit another part of a HIVE. */
-  result: "cell" | "bounced-out" | "rim-out" | "miss" | "hive" | "out" | "flying";
+  result: "cell" | "bounced-out" | "rim-out" | "miss" | "hive" | "out" | "flying" | "flower";
   /** For cell hits: which cell. */
   cell?: string;
+  /** Shots of a robot other than ours: its object id. */
+  robot?: string;
 }
 
 export interface Channel {
@@ -96,7 +104,7 @@ export interface Replay {
     durationS: number;
     simVersion: string;
     /** "open" = empty floor, no match timer (system identification); default "match". */
-    environment?: "match" | "open";
+    environment?: "match" | "open" | "teleop";
     /** The robot's cameras: mount (robot frame, in/deg) and intrinsics at the configured resolution. */
     cameras?: CameraMount[];
     /** The code that ran (src/history/version.ts): its source is kept in runs/sources/<version>/. Absent in older replays. */
@@ -105,11 +113,18 @@ export interface Replay {
     simSha?: string;
     /** Bot config hash. */
     robotSha?: string;
+    /** TELEOP: the other robots (lineup, as `--lineup` takes it) and who entered our NECTAR. */
+    teleop?: { lineup: string; nectarEntry: "auto" | "manual" };
   };
   scene: { field: string; objects: SceneObject[] };
   tracks: Record<string, Track>;
   /** Hive tilt (rad) over time: +0.52 = audience cell up. */
   hiveTilt: Record<"red" | "blue", { t: number[]; v: number[] }>;
+  /**
+   * What each FLOWER (FLOWER.positions order) holds over time, bottom first: "p" POLLEN, "r"/"b"
+   * red/blue NECTAR. Absent in replays from before FLOWERs held their elements (4 POLLEN each).
+   */
+  flowers?: { t: number[]; kinds: string[] }[];
   /** The robot's own pose estimate (odometry / follower), field frame, if available. */
   ghost?: { t: number[]; x: number[]; y: number[]; h: number[]; source: string };
   /**
@@ -137,5 +152,10 @@ export interface Replay {
     /** Faithful camera: the rendered frame at half resolution (base64 grayscale PNG), at the recording rate. */
     image?: string;
   }[];
+  /**
+   * TELEOP: the drive team's inputs (gamepad states and actions, src/sim/gamepad-input.ts), so the
+   * match can be played again against changed code (`bun sim teleop run --inputs`).
+   */
+  inputs?: { tp: number; t: number; pad?: 1 | 2; s?: number[]; action?: "nectar" | "end" }[];
   result: unknown;
 }

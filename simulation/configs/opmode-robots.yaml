@@ -15,3 +15,7 @@ org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenVisionAuto: [starter-bot-
 org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenTwoShooterBotAuto: [two-shooter-bot]
 org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenTwoShooterBotPedroAuto: [two-shooter-bot]
 org.firstinspires.ftc.teamcode.camera.AprilTagWebcamExample: [starter-bot-vision]
+# TELEOP OpModes (bun sim teleop, the viewer's /teleop page)
+org.firstinspires.ftc.teamcode.teleop.TeleOpPosition1HiveUp: [two-shooter-bot]
+org.firstinspires.ftc.teamcode.teleop.UseThisCode: [starter-bot]
+org.firstinspires.ftc.teamcode.teleop.BioBuzzStarterbotTeleopMecanum: [starter-bot]

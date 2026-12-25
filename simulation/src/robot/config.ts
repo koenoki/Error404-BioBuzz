@@ -136,6 +136,25 @@ export interface CameraConfig {
   distortion?: { k1: number; k2: number; p1: number; p2: number; k3: number };
 }
 
+/**
+ * A mechanism that puts held elements into the top of a FLOWER (Competition Manual 9.7, G418.A:
+ * only through the top): an arm on a servo. While the servo is inside `deployedRange` and the
+ * arm's tip (`reachIn`, robot frame) is over a FLOWER's top opening, one element from `from` (a
+ * route/launcher queue name) goes in every `intervalS`. Over no FLOWER it drops the element there.
+ */
+export interface FlowerPlacerConfig {
+  servo: string;
+  /** Hardware-frame servo position range in which the arm is out over the FLOWER. */
+  deployedRange: [number, number];
+  /** Arm tip in the robot frame (in). */
+  reachIn: { xIn: number; yIn: number };
+  /** How far (in) the tip may be from a FLOWER's axis and still place into it. Default 2.5. */
+  toleranceIn?: number;
+  /** Queues it takes from, first non-empty first (e.g. ["nectar", "pollen"]). */
+  from: string[];
+  intervalS: number;
+}
+
 export interface PinpointConfig extends DeviceRef {
   /** Pod positions (in) as goBILDA defines offsets: X pod is sideways offset, Y pod forward offset. */
   xPodOffsetIn: number;
@@ -194,6 +213,8 @@ export interface RobotConfig {
   cameras?: CameraConfig[];
   launchers?: LauncherConfig[];
   intake?: IntakeConfig;
+  /** Puts held elements into the top of a FLOWER (TELEOP: FLOWER scoring). */
+  flowerPlacer?: FlowerPlacerConfig;
   /** Elements the robot can hold in total. */
   capacity: number;
   /**

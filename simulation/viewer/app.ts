@@ -4,7 +4,7 @@
  * cursor. Renders the replay format in src/replay/format.ts.
  */
 import type { Replay, Track } from "../src/replay/format.ts";
-import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, cellFloorOffsetIn, flowerAxis, m, type Alliance, type CellSide } from "../src/field/spec.ts";
+import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, cellFloorOffsetIn, flowerAxis, flowerWallDir, m, type Alliance, type CellSide } from "../src/field/spec.ts";
 import { cellFrame, hivePivot, restTilt } from "../src/field/hive.ts";
 import { openingProfileM, upCellOf } from "../src/field/hiveMesh.ts";
 import { add, cross, dot, norm, scale, sub, v3, type V3 } from "../src/field/geometry.ts";
@@ -238,6 +238,9 @@ let oy = 0;
 /** Area shown (m): the field for matches, the area the robot used for open-floor runs. */
 let view = { cx: 0, cy: 0, size: m(FIELD.sizeIn) };
 const isOpen = () => replay?.meta.environment === "open";
+const isTeleop = () => replay?.meta.environment === "teleop";
+/** Live TELEOP: the period length (the match may be ended early). */
+let teleopPeriodS = 120;
 
 function computeView(r: Replay): void {
   if (r.meta.environment !== "open") {
@@ -582,13 +585,17 @@ const FLOWER_LOOK = {
   pollen: 4,
 } as const;
 
-/** Unit vector (field frame) from a FLOWER's axis toward the wall it stands against. */
-function flowerWallDir(i: number): { x: number; y: number } {
-  const w = FLOWER.positions[i]!.wall;
-  return w === "far" ? { x: 0, y: 1 } : w === "audience" ? { x: 0, y: -1 } : w === "blue" ? { x: 1, y: 0 } : { x: -1, y: 0 };
+const FLOWER_COLOR: Record<string, string> = { p: ELEMENT.pollen.color, r: ELEMENT.nectarRed.color, b: ELEMENT.nectarBlue.color };
+
+/** What FLOWER i holds at t, bottom first ("p", "r", "b"): from the replay, or the 4 POLLEN of the staging. */
+function flowerKinds(i: number, t: number): string {
+  const f = replay?.flowers?.[i];
+  if (!f || !f.t.length) return "p".repeat(FLOWER_LOOK.pollen);
+  const k = idx(f.t, t);
+  return f.kinds[Math.max(0, k)] ?? "";
 }
 
-function drawFlower(i: number): void {
+function drawFlower(i: number, kinds: string): void {
   const a = flowerAxis(i);
   const x = m(a.x);
   const y = m(a.y);
@@ -628,8 +635,13 @@ function drawFlower(i: number): void {
     ctx.lineTo(...P(px, py, tube0));
   }
   ctx.stroke();
-  // the POLLEN stack, bottom first (higher is nearer the camera, from above and tilted alike)
-  for (let k = 0; k < FLOWER_LOOK.pollen; k++) restingBall(v3(x, y, plate + rBall + k * 2 * rBall), rBall, ELEMENT.pollen.color);
+  // the stack, bottom first (higher is nearer the camera, from above and tilted alike)
+  let zk = plate;
+  for (const c of kinds) {
+    const r = c === "p" ? rBall : m(ELEMENT.nectarRed.diaIn) / 2;
+    restingBall(v3(x, y, zk + r), r, FLOWER_COLOR[c] ?? ELEMENT.pollen.color);
+    zk += 2 * r;
+  }
   // the tube, clear: the stack shows through it
   screen();
   spoly(cylinderOutline(x, y, rTube, tube0, rTop, top));
@@ -944,7 +956,8 @@ function draw(): void {
   if (!isOpen()) {
     for (let i = 0; i < FLOWER.positions.length; i++) {
       const a = flowerAxis(i);
-      add(0, depth(m(a.x), m(a.y), m(FLOWER.topHeightIn) / 2), () => drawFlower(i));
+      const kinds = flowerKinds(i, t);
+      add(0, depth(m(a.x), m(a.y), m(FLOWER.topHeightIn) / 2), () => drawFlower(i, kinds));
     }
     addHiveFrame(add);
     for (const a of ["red", "blue"] as Alliance[]) addHive(a, t, add);
@@ -962,11 +975,12 @@ function draw(): void {
 }
 
 function addReplayItems(replay: Replay, t: number, add: (order: number, d: number, paint: () => void) => void, onFloor: number): void {
-  const robotObj = replay.scene.objects.find((o) => o.type === "robot")!;
+  const robotObj = replay.scene.objects.find((o) => o.type === "robot");
+  if (!robotObj) return; // a live match before its first sample
   const allianceColor = css(robotObj.alliance === "blue" ? "--blue" : "--red");
   // trail
   const rt = replay.tracks.robot!;
-  if ($<HTMLInputElement>("opt-trail").checked) add(1, onFloor, () => {
+  if ($<HTMLInputElement>("opt-trail").checked && rt.t.length) add(1, onFloor, () => {
     ground(0);
     ctx.strokeStyle = allianceColor;
     ctx.globalAlpha = 0.5;
@@ -1077,9 +1091,32 @@ function addReplayItems(replay: Replay, t: number, add: (order: number, d: numbe
     });
   }
   // robot
-  const rp = poseAt(rt, Math.max(t, rt.t[0]!));
+  const rp = rt.t.length ? poseAt(rt, Math.max(t, rt.t[0]!)) : null;
   const h = robotObj.dims.h ?? 0.35;
   if (rp) add(5, depth(rp.x, rp.y, h / 2), () => drawRobot(rp.x, rp.y, rp.yaw, robotObj.dims.l!, robotObj.dims.w!, h, "rgba(74,79,87,0.85)", allianceColor, robotObj.outline));
+  // the other robots (alliance partner, opponents): their alliance's colour, lighter, with a label
+  for (const o of replay.scene.objects) {
+    if (o.type !== "robot" || o.id === "robot") continue;
+    const tr = replay.tracks[o.id];
+    if (!tr?.t.length) continue;
+    const op = poseAt(tr, Math.max(t, tr.t[0]!));
+    if (!op) continue;
+    const oh = o.dims.h ?? 0.35;
+    const stroke = css(o.alliance === "blue" ? "--blue" : "--red");
+    add(5, depth(op.x, op.y, oh / 2), () => {
+      drawRobot(op.x, op.y, op.yaw, o.dims.l!, o.dims.w!, oh, o.alliance === "blue" ? "rgba(42,91,212,0.35)" : "rgba(212,42,42,0.35)", stroke, o.outline);
+      screen();
+      const [lx, ly] = P(op.x, op.y, oh);
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#fff";
+      ctx.strokeStyle = "rgba(0,0,0,0.7)";
+      ctx.lineWidth = 3;
+      const label = o.label ?? o.id;
+      ctx.strokeText(label, lx, ly - Math.max(14, (o.dims.l! / 2) * ppm) - 2);
+      ctx.fillText(label, lx, ly - Math.max(14, (o.dims.l! / 2) * ppm) - 2);
+    });
+  }
 }
 
 // ------------------------------------------------------------------ side panel
@@ -1087,8 +1124,15 @@ function addReplayItems(replay: Replay, t: number, add: (order: number, d: numbe
 function updatePanel(): void {
   if (!replay) return;
   const t = now;
-  $("clock").textContent = t < 0 ? `INIT` : `${t.toFixed(1)} s`;
-  $("phase").textContent = t < 0 ? "waiting for START" : isOpen() ? "" : t <= 30 ? "AUTO" : t <= 38 ? "transition" : "";
+  if (isTeleop()) {
+    const period = (replay.result as any)?.teleop ? replay.meta.durationS - 3 : teleopPeriodS;
+    const left = Math.max(0, period - t);
+    $("clock").textContent = t < 0 ? "INIT" : `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`;
+    $("phase").textContent = t < 0 ? "waiting for START" : t > period ? "match over" : left <= 60 ? "TELEOP · endgame" : "TELEOP";
+  } else {
+    $("clock").textContent = t < 0 ? `INIT` : `${t.toFixed(1)} s`;
+    $("phase").textContent = t < 0 ? "waiting for START" : isOpen() ? "" : t <= 30 ? "AUTO" : t <= 38 ? "transition" : "";
+  }
   $("time-label").textContent = `${t.toFixed(2)} s`;
   $<HTMLInputElement>("slider").value = String(t);
   const si = idx(times(replay.score), t);
@@ -1327,9 +1371,17 @@ function renderResult(): void {
     return dd;
   };
   // which run this is (the bar shows only the start, points and time)
-  row("autonomous", meta.javaClass.split(".").pop() ?? meta.javaClass).classList.add("clip");
+  if (!r) {
+    // live, before the end
+    row(isTeleop() ? "TELEOP" : "autonomous", meta.javaClass.split(".").pop() ?? meta.javaClass).classList.add("clip");
+    row("bot", meta.robot ?? "?");
+    if (meta.teleop) row("others", meta.teleop.lineup || "none").classList.add("clip");
+    return;
+  }
+  row(isTeleop() ? "TELEOP" : "autonomous", meta.javaClass.split(".").pop() ?? meta.javaClass).classList.add("clip");
   row("bot", meta.robot ?? "?");
   row("start / seed", `${String((meta.scenario as any)?.id ?? "?")} / ${meta.seed}`);
+  if (meta.teleop) row("others", meta.teleop.lineup || "none").classList.add("clip");
   if (meta.code) {
     const cur = runOpts?.opmodes.find((o) => o.fqn === meta.javaClass)?.version;
     const dd = row("code version", `${meta.code.version.slice(0, 8)}${cur ? (cur === meta.code.version ? " (current)" : " (older)") : ""}${meta.code.dirty ? " · uncommitted" : ""}`);
@@ -1344,6 +1396,21 @@ function renderResult(): void {
       row("tolerance", `max(${s.tolerance.in} in, ${s.tolerance.pct}%) / max(${s.tolerance.deg} deg, ${s.tolerance.pct}%)`);
     } else row("loop rate", `${Math.round(r.loopHz)} Hz`);
     if (r.crashed) row("crashed", r.crashed.split("\n")[0], true);
+    return;
+  }
+  if (isTeleop() && r?.teleop) {
+    const tr = r.teleop;
+    const me = tr.alliance as "red" | "blue";
+    row("result", tr.winner === "tie" ? `tie ${tr.red.total} : ${tr.blue.total}` : `${tr.winner} wins ${tr.red.total} : ${tr.blue.total}`);
+    for (const a of ["red", "blue"] as const) {
+      const sc = tr[a];
+      row(`${a}${a === me ? " (us)" : ""}`, `TIP ${sc.tips} · CELL ${sc.cell} · FLOWER ${sc.flower}+${sc.flowerBottom} · GARDEN ${sc.garden} · PARK ${sc.park}${sc.fouls ? ` · their fouls +${sc.fouls}` : ""}`).classList.add("clip");
+    }
+    row("our robot", `${r.shotsFired} shots, ${r.shotsInCell} in our CELL, ${tr.intakes} intakes (${tr.flowerIntakes} from FLOWERs), ${tr.flowerPlaced} into FLOWERs, PARK ${tr.park ? "yes" : "no"}`).classList.add("clip");
+    if (tr.g410) row("G410", `${tr.g410} NECTAR into a FLOWER before the endgame`, true);
+    for (const b of tr.robots) row(b.label, `${b.shots} shots, ${b.inCell} in CELL, ${b.flowerPlaced} into FLOWERs`).classList.add("clip");
+    if (r.crashed) row("crashed", r.crashed.split("\n")[0], true);
+    for (const v of r.violations ?? []) row("rule", v, true);
     return;
   }
   row("AUTO points", String(r.autoPoints));
@@ -1369,6 +1436,16 @@ const EVENT_LABEL: Record<string, string> = {
   tip_start: "HIVE tipping",
   tip: "HIVE tipped",
   auto_end: "AUTO over",
+  teleop_end: "TELEOP over",
+  endgame: "endgame (last 60 s)",
+  nectar_unlocked: "NECTAR unlocked",
+  nectar_entered: "NECTAR entered",
+  pollen_returned: "POLLEN returned",
+  flower: "into FLOWER",
+  flower_full: "FLOWER full",
+  outtake: "outtake",
+  foul: "FOUL",
+  knocked_out: "knocked out",
   opmode_end: "OpMode ended",
   crash: "CRASH",
   crossed_center: "crossed center",
@@ -1377,16 +1454,22 @@ const EVENT_LABEL: Record<string, string> = {
 };
 
 function renderEvents(): void {
+  $("events").innerHTML = "";
+  appendEvents(replay!.events);
+}
+
+function appendEvents(events: Replay["events"]): void {
   const ol = $("events");
-  ol.innerHTML = "";
-  for (const e of replay!.events) {
+  for (const e of events) {
     if (e.t < -50) continue;
     const li = document.createElement("li");
     li.dataset.t = String(e.t);
     const extra =
       e.type === "shot" ? ` ${e.element} @ ${Number(e.speed).toFixed(1)} m/s` : e.type === "cell" || e.type === "tip" ? ` ${e.alliance}` : e.type === "crash" ? ` ${e.message}` : e.type === "test" ? ` ${e.name}` : "";
     li.innerHTML = `<span class="t">${e.t.toFixed(2)}</span><span></span>`;
-    li.lastElementChild!.textContent = (EVENT_LABEL[e.type] ?? e.type) + extra;
+    const who = typeof e.robot === "string" ? (replay!.scene.objects.find((o) => o.id === e.robot)?.label ?? e.robot) : "";
+    li.lastElementChild!.textContent = (EVENT_LABEL[e.type] ?? e.type) + extra + (who ? ` · ${who}` : "");
+    if (who) li.classList.add("other");
     li.onclick = () => seek(e.t);
     ol.append(li);
   }
@@ -1620,7 +1703,10 @@ let last = performance.now();
 function tick(ts: number): void {
   const dt = (ts - last) / 1000;
   last = ts;
-  if (playing && replay) {
+  if (live && replay) {
+    if (live.follow) now = tMax;
+    draw();
+  } else if (playing && replay) {
     now += dt * speed;
     if (now >= tMax) {
       now = tMax;
@@ -1644,7 +1730,8 @@ $<HTMLSelectElement>("replay-select").onchange = (e) => void loadByName((e.targe
 for (const id of ["opt-paths", "opt-trail", "opt-ghost", "opt-camera", "opt-overlay"]) $(id).onchange = draw;
 window.addEventListener("resize", draw);
 window.addEventListener("keydown", (e) => {
-  if ((e.target as HTMLElement).tagName === "SELECT") return;
+  if ((e.target as HTMLElement).tagName === "SELECT" || (e.target as HTMLElement).tagName === "INPUT") return;
+  if (onTeleopPage) return; // the keys drive the robot there
   if (e.key === " ") {
     e.preventDefault();
     setPlaying(!playing);
@@ -1893,5 +1980,127 @@ async function setupRunBar(): Promise<void> {
   }
 }
 
+// ------------------------------------------------------------------ live (the /teleop page drives this)
+
+const onTeleopPage = document.body.classList.contains("teleop");
+/** A live match on screen: the replay grows as the match runs; follow = the cursor stays at its newest time. */
+let live: { follow: boolean; chartsAt: number } | null = null;
+
+type LiveDelta = import("../src/sim/live.ts").LiveDelta;
+
+/** Starts drawing a live match: an empty replay that liveAppend fills. */
+function liveBegin(meta: Partial<Replay["meta"]>): void {
+  const r: Replay = {
+    version: 1,
+    meta: { opmode: "", javaClass: "", scenario: null, seed: 1, robot: "", createdAt: "", durationS: 123, simVersion: "", environment: "teleop", ...meta },
+    scene: { field: "biobuzz-2026", objects: [] },
+    tracks: { robot: { t: [], p: [] } },
+    hiveTilt: { red: { t: [], v: [] }, blue: { t: [], v: [] } },
+    flowers: [],
+    events: [],
+    telemetry: [],
+    log: [],
+    channels: {},
+    shots: [],
+    score: [],
+    camera: [],
+    result: null,
+  };
+  live = { follow: true, chartsAt: 0 };
+  teleopPeriodS = 120;
+  setReplay(r);
+  tMax = tMin;
+}
+
+function liveAppend(d: LiveDelta): void {
+  const r = replay;
+  if (!r || !live) return;
+  if (d.objects) r.scene.objects = d.objects;
+  for (const [id, x] of Object.entries(d.tracks)) {
+    const tr = (r.tracks[id] ??= { t: [], p: [] });
+    for (const v of x.t) tr.t.push(v);
+    for (const v of x.p) tr.p.push(v);
+    if (x.hidden) (tr.hidden ??= []).push(...x.hidden);
+  }
+  // open hidden intervals: replaced on every delta
+  for (const tr of Object.values(r.tracks)) if (tr.hidden?.length) tr.hidden = tr.hidden.filter(([, b]) => b < 1e9);
+  for (const [id, since] of Object.entries(d.hiddenNow)) (r.tracks[id]!.hidden ??= []).push([since, 1e9]);
+  for (const a of ["red", "blue"] as const) {
+    r.hiveTilt[a].t.push(...d.hiveTilt[a].t);
+    r.hiveTilt[a].v.push(...d.hiveTilt[a].v);
+  }
+  d.flowers.forEach((f, i) => {
+    const g = (r.flowers![i] ??= { t: [], kinds: [] });
+    g.t.push(...f.t);
+    g.kinds.push(...f.kinds);
+  });
+  if (d.ghost) {
+    if (!r.ghost || r.ghost.source !== d.ghost.source) r.ghost = { t: [], x: [], y: [], h: [], source: d.ghost.source };
+    for (const k of ["t", "x", "y", "h"] as const) r.ghost[k].push(...d.ghost[k]);
+  }
+  // lists looked up through times() get new arrays (its cache is per array)
+  if (d.events.length) {
+    r.events = r.events.concat(d.events);
+    appendEvents(d.events);
+  }
+  if (d.telemetry.length) r.telemetry = r.telemetry.concat(d.telemetry);
+  if (d.score.length) r.score = r.score.concat(d.score);
+  for (const [k, ch] of Object.entries(d.channels)) {
+    const c = (r.channels[k] ??= { unit: ch.unit, t: [], v: [] });
+    c.t = c.t.concat(ch.t);
+    c.v = c.v.concat(ch.v);
+  }
+  r.shots.splice(d.shotsFrom, Infinity, ...d.shots);
+  $("toggle-paths").hidden = r.shots.length === 0;
+  teleopPeriodS = d.periodS;
+  r.meta.durationS = d.endS;
+  tMax = Math.max(tMax, d.t);
+  const slider = $<HTMLInputElement>("slider");
+  slider.max = String(tMax);
+  // charts: rebuilt now and then (their background is drawn once)
+  const wall = performance.now();
+  if (wall - live.chartsAt > 1000) {
+    live.chartsAt = wall;
+    setupCharts();
+  }
+}
+
+/** The match is over: show its saved replay (whole result) in place of the live one. */
+async function liveFinish(name: string | null): Promise<void> {
+  live = null;
+  if (name) {
+    const r = (await (await fetch(`/api/replays/${encodeURIComponent(name)}`)).json()) as Replay;
+    const t = now;
+    setReplay(r);
+    loadedName = name;
+    seek(Math.min(t, tMax));
+  } else draw();
+}
+
+/** For the /teleop page (viewer/teleop.ts). */
+export const viewer = {
+  liveBegin,
+  liveAppend,
+  liveFinish,
+  isLive: () => live !== null,
+  setFollow(f: boolean) {
+    if (live) live.follow = f;
+  },
+  open: async (name: string) => {
+    live = null;
+    await loadByName(name);
+  },
+  clear: () => {
+    live = null;
+    clearReplay();
+  },
+  setPlaying: (p: boolean) => setPlaying(p),
+  seekBy: (dt: number) => seek(now + dt),
+};
+
+$<HTMLInputElement>("slider").addEventListener("input", () => {
+  if (live) live.follow = Number($<HTMLInputElement>("slider").value) >= tMax - 0.05;
+});
+
 requestAnimationFrame(tick);
-setupRunBar();
+if (!onTeleopPage) setupRunBar();

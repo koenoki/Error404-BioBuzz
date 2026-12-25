@@ -13,6 +13,7 @@ Bun (each `.html` pulls its `.ts` and `.css`); no separate build step, no framew
 | `/` | `home.*` | Cards for each simulation from `/api/sims` (`sims/registry.ts`). |
 | `/autos` | `autos.*` | Per bot: each auto's code versions, scores on `train`, Score / Details / run a version. |
 | `/match` | `index.html`, `app.ts`, `camera-view.ts`, `style.css` | Replay viewer (top/3D view, camera panel, telemetry, events, charts) + Bot → Auto → Past run / Simulate bar. `?replay=<file>&t=&cam=big&zoom=&at=`. |
+| `/teleop` | `teleop.html`, `teleop.ts` (+ `app.ts`, `style.css`) | TELEOP practice: settings bar (TELEOP, bot, start, partner/opponent levels and bots, NECTAR entry, seed), keyboard / Gamepad API → `gamepad1/2` over a WebSocket, live field from `app.ts` (`viewer.liveBegin/liveAppend/liveFinish`: a replay that grows), past TELEOP matches. `app.ts` skips the match run bar and its playback keys when `body.teleop`. |
 | `/dashboard` | `dashboard.*` | Optimization: progress, leaderboard with diffs, per-scenario runs. |
 | `/launcher` | `launchers.*` | Every launcher design with its latest reliability report. |
 | `/launcher/design?design=` | `launcher.*` | One launcher: studies (report, sweep, angles), saved runs, parts. |
@@ -27,6 +28,9 @@ Route modules per simulation, merged in `server.ts`:
   writes the replay to `runs/`, records `match_runs`).
 - `sims/autos-api.ts`: `/api/autos/*` (options, list, runs, diff, source, score jobs).
 - `sims/launcher-api.ts`: `/api/launcher/*` (designs, starts, runs, report/sweep/angles jobs).
+- `sims/teleop-api.ts`: `/api/teleop/options`, and the WebSocket `/api/teleop/live` (upgraded in the
+  server's `fetch`): one live match per connection, run in a worker (`src/cli/teleop-worker.ts`);
+  the page's pad state goes to the worker through a SharedArrayBuffer (`src/cli/teleop-live.ts`).
 
 Long-running work (scoring a version, launcher studies) runs as in-memory **jobs**; pages poll
 `.../jobs`. Data comes from `runs/results.sqlite` (via `src/batch/*`) and files in `runs/`.
@@ -38,5 +42,8 @@ Write `<page>.html/.ts/.css`, import the HTML in `server.ts` and add its route; 
 `sims/<id>-api.ts` and spread its routes into the server; add/extend the entry in
 `sims/registry.ts` so the home page links it. Document user-facing behaviour in `../README.md`.
 
-Tests: `tests/match-api.test.ts`, `tests/autos.test.ts`, `tests/camera-view.test.ts` (API/data
+`app.ts` draws every robot of a replay (scene objects of type `robot`: the first is ours, the
+others in their alliance colour with their label) and each FLOWER's contents from `replay.flowers`.
+
+Tests: `tests/match-api.test.ts`, `tests/autos.test.ts`, `tests/camera-view.test.ts`, `tests/teleop.test.ts` (API/data
 level; there are no browser tests — check pages by running `bun sim view`).

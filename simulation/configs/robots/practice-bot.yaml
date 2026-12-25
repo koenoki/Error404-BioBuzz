@@ -1,0 +1,24 @@
+# The simulator's stand-in robot for alliance partners and opponents in TELEOP practice (FTC
+# Tele-Ops page, `bun sim teleop`): goBILDA's starter bot (launchers, dual intake) plus a FLOWER arm,
+# so it can play every part of the game. Not any real team's robot.
+#
+# FLOWER arm (estimate, a plausible design): a servo swings an arm up over the FLOWER's top
+# opening (21.5 in) in front of the robot; with the robot's front against the FLOWER, its tip is
+# over the FLOWER's axis. While it is out, it drops the NECTAR (else POLLEN) it holds in.
+extends: starter-bot.yaml
+name: practice-bot
+description: starter bot + a FLOWER arm, driven by the simulator for partners and opponents (TELEOP practice)
+
+servos:
+  - { name: flower_arm, hub: control, port: 2, fullTravelS: 0.5 }   # (estimate)
+
+flowerPlacer:
+  servo: flower_arm
+  deployedRange: [0.6, 1.0]
+  reachIn: { xIn: 12.0, yIn: 0 }
+  toleranceIn: 2.5
+  from: [nectar, pollen]
+  intervalS: 0.6
+
+visual:
+  color: "#5a5f66"

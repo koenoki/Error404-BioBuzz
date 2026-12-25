@@ -1,7 +1,8 @@
-# BIOBUZZ autonomous simulator
+# BIOBUZZ simulator
 
-Runs the team's Java autonomous OpModes in a physics simulation of the BIOBUZZ field, to test and
-optimize them without the robot. See `../doc/simulation/PLAN.md` for the plan and
+Runs the team's Java OpModes in a physics simulation of the BIOBUZZ field, without the robot:
+autonomous OpModes (test and optimize them), TELEOP OpModes (drive the robot with the keyboard or a
+gamepad, with simulated partner and opponent robots), and launcher designs. See `../doc/simulation/PLAN.md` for the plan and
 `../doc/simulation/PHASE0-SPIKE.md` for the design.
 
 ## Setup
@@ -30,13 +31,14 @@ bun sim view                                  # viewer at http://127.0.0.1:5173/
 
 `make view` (from the repository root) checks every autonomous in TeamCode (`bun sim check`: which
 ones do not translate, which are not assigned to a bot yet; TeamCode is only read) and opens the
-home page, where you pick a simulation. `make view SIM=match` or `SIM=launcher` goes straight to one.
+home page, where you pick a simulation. `make view SIM=match`, `SIM=teleop` or `SIM=launcher` goes straight to one.
 New and changed autos need no import step: every run translates the Java as it is on disk (cached
 in `generated/`), and the match page lists TeamCode's autos each time it loads.
 
-`bun sim view` opens a home page listing the simulations: the **FTC match** (autos at `/autos`,
-replays at `/match`, optimization dashboard at `/dashboard`) and the **launcher design** simulator
-(launchers at `/launcher`, one launcher at `/launcher/design?design=<name>`).
+`bun sim view` opens a home page listing the simulations: 1. the **FTC match** (autos at `/autos`,
+replays at `/match`, optimization dashboard at `/dashboard`), 2. **FTC TELEOP practice** (`/teleop`,
+see [TELEOP practice](#teleop-practice)) and 3. the **launcher design** simulator (launchers at
+`/launcher`, one launcher at `/launcher/design?design=<name>`).
 
 **Which version of an auto is best: the Autos page** (`/autos`, the FTC match card's first link).
 Pick a bot; each auto written for it (and each with no bot set) lists its code versions, current
@@ -255,9 +257,69 @@ height, give the simulator its shape: stacked convex prisms for collisions, the 
 for the rules (zones, wall contact) and the viewer, and an OBJ mesh. How to take the photos and
 check the result: [doc/simulation/ROBOT-FROM-PHOTOS.md](../doc/simulation/ROBOT-FROM-PHOTOS.md).
 
+## TELEOP practice
+
+The second simulation: a 2:00 TELEOP on the same field, physics and rules as the autos, with our
+robot running a TELEOP OpMode from TeamCode (or a variant) and driven by you, and up to three other
+robots driven by the simulator.
+
+```sh
+make view SIM=teleop                     # or bun sim view, then FTC TELEOP practice
+bun sim teleop list                      # TELEOP OpModes (and TELEOP variants) and their bots
+bun sim teleop run TeleOpPosition1HiveUp --inputs runs/<a saved TELEOP match>.replay.json.gz
+bun sim teleop run TeleOpPosition1HiveUp --lineup partner:weak,opponent:strong,opponent:strong
+```
+
+On the `/teleop` page pick the TELEOP OpMode, our bot and its start, the **partner** and up to two
+**opponents** (each a level, weak / medium / strong, and a bot: `practice-bot` by default), and who
+enters our NECTAR, then **Start match**. The OpMode is translated and run like an auto; START
+comes a second after its INIT. The keys are the gamepad (the page lists them):
+
+| Keys | gamepad1 |
+|---|---|
+| W A S D | left stick (W = forward: `left_stick_y` -1) |
+| ← → / ↑ ↓ | right stick x (turn) / y |
+| Q / E | left / right bumper |
+| Z or Shift / C or Space | left / right trigger |
+| K L J I | A B X Y |
+| T G F H | dpad up, down, left, right |
+| Enter / Backspace, V / N | start / back, left / right stick button |
+| R | our human player enters a NECTAR (NECTAR entry: manual) |
+| P / Esc | pause / end the match now |
+
+A controller plugged into the computer (browser Gamepad API) works too: the first is gamepad1, the
+second gamepad2; "Keyboard is" makes the keyboard gamepad2 instead. The match runs at real speed;
+the field, telemetry, events and charts are the match viewer's. When it ends (or on Esc), the
+replay is saved under `runs/` **with every input**, and opens as a past match.
+
+**Fixing or extending TELEOP code.** A saved match is a test case: change the TELEOP's Java (in
+TeamCode, or in a copy: `bun sim variant new MyTeleOp --from TeleOpPosition1HiveUp`, then edit
+`variants/MyTeleOp/...`), then `bun sim teleop run MyTeleOp --inputs runs/<that match>` drives the
+new code with exactly the same inputs (same lineup, start and seed unless given): the same code
+gives the same match to the millisecond, so what changed is the code's doing. A TELEOP shows up on
+the page for the bots listed for it in `configs/opmode-robots.yaml` (others are offered too, under
+"written for other bots").
+
+**The other robots** (`src/sim/bots/`) collect POLLEN (floor, GARDENs, the bottom of FLOWERs), shoot
+it one ball at a time into their alliance's raised CELL from a spot in front of it (aimed with the
+match's own ball flight), take NECTAR to a FLOWER once the last 60 s begin and PARK at the end;
+they plan paths around the HIVE legs, FLOWERs and each other. The level sets their top speed, aim
+and flywheel errors, how many they shoot at a time, how long they hesitate, and whether they do
+FLOWERs and PARK (weak does neither): a strong opponent alone scores about 120 points, a medium
+one about 85, a weak one about 50. `practice-bot` is the starter bot with a FLOWER arm.
+
+**TELEOP scoring** (Competition Manual 10.5): TIPs (20), elements left in the up-facing CELL (2),
+FLOWERs (2 per element between the middle and top rings for the ALLIANCE whose NECTAR is top-most,
+5 for the bottom-most NECTAR's), GARDENs (1), PARK in the LOADING ZONE at the end (5); fouls
+(G410 NECTAR into a FLOWER before the last 60 s, G407) go to the other alliance. Each alliance's 5
+NECTAR unlock one per TIP of its HIVE and all at 60 s left (G426) and are entered into its LOADING
+ZONE by its human player; POLLEN that leaves the field comes back near where it left (10.8.2).
+FLOWERs start with 4 POLLEN, take elements only from the top and give POLLEN only from the bottom
+(G418).
+
 ## Launcher design
 
-A second simulation: a launcher from its Onshape CAD and materials, the ball squeezed by the
+The third simulation: a launcher from its Onshape CAD and materials, the ball squeezed by the
 flywheel (soft contact, friction, spin), its flight and the HIVE CELL's rim, as a hit rate against
 flywheel speed, calibrated against the real launcher. Design files are in `configs/launchers/`
 (generated examples until the CAD arrives). Servos the CAD leaves out (a back wall set for NECTAR
@@ -330,7 +392,9 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
 - `src/physics/`, `src/mechanisms/`, `src/sensors/`, `src/field/`: the simulation (`src/physics/` is
   shared by both simulations: motors, materials, ball contact and flight)
 - `src/launcher/`, `src/cad/`, `configs/launchers/`: the launcher design simulator and CAD loaders
-- `src/sim/`: simulator, scenarios, match runner
+- `src/sim/`: simulator, scenarios, match runner; `src/sim/bots/`: the simulator-driven robots of
+  TELEOP practice; `gamepad-input.ts`, `live.ts`: driver input and the live stream (`src/cli/teleop*.ts`
+  runs TELEOP matches, headless or live in a worker)
 - `src/batch/`: scenario sets, parallel runner, results DB, metrics, variants (`src/cli/batch.ts` has the commands); `autos.ts`: the Autos page's data; `launcher-runs.ts`: the launcher run history (versions, reuse, the Launchers page's data)
 - `src/history/`: code versions and stored sources (`version.ts`), `bun sim check` (`check.ts`); not
   part of the simulator version, so editing them does not put scores out of date
@@ -344,7 +408,7 @@ robot. The procedure is in `../doc/simulation/CALIBRATION.md`.
   (`apriltag/`) and stb_image (`stb_image/`, photo decoding). The `.wasm` files are committed, so
   only changing them needs zig
 - `viewer/`: browser viewer (served by `bun sim view`): home page, autos, match replays, dashboard,
-  launchers (`launchers.*`) and one launcher (`launcher.*`); `viewer/sims/registry.ts` lists the simulations
+  TELEOP practice (`teleop.*`), launchers (`launchers.*`) and one launcher (`launcher.*`); `viewer/sims/registry.ts` lists the simulations
 - `src/libs/`: third-party Java libraries the simulator fetches and translates (Pedro Pathing)
 - `tests/`: tests (`bun test`); `tests/java/equiv/` holds the Java equivalence cases, `tests/java/pedro/`
   and `tests/java/vision/` example OpModes
