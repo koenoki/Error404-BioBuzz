@@ -20,18 +20,26 @@ subdirectories have their own `AGENTS.md` with more detail:
 ## What this is
 
 An FTC (FIRST Tech Challenge) simulator for the game **BIOBUZZ**, written in TypeScript
-on **Bun** (no JVM). It has two simulations:
+on **Bun** (no JVM). It has three simulations:
 
 1. **FTC match (autonomous).** Takes the team's real Java OpModes from
    `../TeamCode/src/main/java`, *translates* them to TypeScript, and runs them against a simulated
    FTC SDK attached to a physics simulation of the field (30 s AUTO period). Produces a result
    (points, fouls, events) and a replay. Used to test autos, and to optimize them over seeded
    scenario sets (variants, batches, leaderboard).
-2. **Launcher design.** Simulates one launcher from its Onshape CAD (3MF/GLB/STL) and material
+2. **FTC TELEOP practice.** The same field, physics, rules and translated OpModes, with a TELEOP
+   OpMode on our robot driven live from the browser (keyboard / Gamepad API → `gamepad1/2`), and an
+   alliance partner and opponents driven by the simulator (`src/sim/bots/`, levels weak/medium/strong).
+   The match runs in a worker paced to the wall clock (`src/cli/teleop-worker.ts`); its inputs are
+   saved in the replay, so `bun sim teleop run <OpMode> --inputs <replay>` replays the same driving
+   against changed code. TELEOP is `SimOptions.environment: "teleop"` of the same `Simulation` —
+   never a separate copy of field or physics code.
+3. **Launcher design.** Simulates one launcher from its Onshape CAD (3MF/GLB/STL) and material
    choices: flywheel squeezes a ball (soft contact), flight with drag and Magnus lift, the HIVE
    CELL's rim. Answers "what flywheel speed, how reliable".
 
-Both share `src/physics/` and `src/field/` (materials, ball specs, aero, motor model, CELL contact).
+All share `src/physics/` and `src/field/` (materials, ball specs, aero, motor model, CELL contact);
+the match and TELEOP share all of `src/sim/` too.
 
 ## Hard rules
 
@@ -174,6 +182,10 @@ A batch/score is reused only when all of its keys match; the UI marks stale ones
   `Simulation.stepRules`/`assessAuto`/`result()`; tests in `tests/rules.test.ts`.
 - **Physics change** → `src/physics/AGENTS.md`; remember it changes `simVersion()` (all scores go stale).
 - **New viewer page or API** → `viewer/AGENTS.md`.
+- **TELEOP**: a TELEOP OpMode needs its bot in `configs/opmode-robots.yaml` to be offered first on
+  `/teleop`; bot behaviour (levels, tactics) is `src/sim/bots/driver.ts` (`SKILLS`); TELEOP scoring
+  and the field's TELEOP rules are `Simulation.stepTeleopField` / `teleopScore` (tests:
+  `tests/teleop.test.ts`). Design: `../doc/simulation/TELEOP.md`.
 - **Optimization workflow** (batch, variant, promote, export) → `src/batch/AGENTS.md` and
   `../doc/simulation/OPTIMIZING.md`.
 - **Launcher design question** → `src/launcher/AGENTS.md`, `../doc/simulation/LAUNCHER-SIM.md`.

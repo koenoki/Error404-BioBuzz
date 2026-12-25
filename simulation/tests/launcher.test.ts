@@ -231,6 +231,6 @@ describe("viewer registry", () => {
   test("simulations have unique ids and a main page", () => {
     expect(new Set(SIMULATIONS.map((s) => s.id)).size).toBe(SIMULATIONS.length);
     for (const s of SIMULATIONS) expect(s.pages[0]!.href.startsWith("/")).toBe(true);
-    expect(SIMULATIONS.map((s) => s.id)).toEqual(["match", "launcher"]);
+    expect(SIMULATIONS.map((s) => s.id)).toEqual(["match", "teleop", "launcher"]); // the order the home page shows them
   });
 });

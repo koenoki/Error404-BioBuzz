@@ -1,4 +1,4 @@
-.PHONY: list claude codex codex-yolo git-terminal view view-match view-launcher awake-30 awake-60
+.PHONY: list claude codex codex-yolo git-terminal view view-match view-teleop view-launcher awake-30 awake-60
 
 list: ## list all available make commands
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -8,7 +8,7 @@ SIM_DIR := simulation
 PORT    ?= 5173
 HOST    ?= 127.0.0.1
 SIM     ?=
-# make view opens the home page (pick FTC match or launcher there). SIM=match|launcher opens that page
+# make view opens the home page (pick FTC match, TELEOP or launcher there). SIM=match|teleop|launcher opens that page
 # directly; BOT=two-shooter-bot AUTO=SimHiveGardenTwoShooterBotAuto opens the match viewer and runs it.
 BOT     ?=
 AUTO    ?=
@@ -57,14 +57,15 @@ awake-60: ## keep the Mac awake for 60 minutes (caffeinate, in the background)
 git-terminal: ## show current branch in the zsh prompt, add git completion, aliases and git defaults
 	./tools/shell/install-git-terminal.sh
 
-view: $(BUN) ## open the simulator in the browser: the home page picks FTC match or launcher (SIM, BOT, AUTO, PORT, HOST)
+view: $(BUN) ## open the simulator in the browser: the home page picks FTC match, TELEOP or launcher (SIM, BOT, AUTO, PORT, HOST)
 	@sim="$(SIM)"; \
 	if [ -z "$$sim" ] && [ -n "$(BOT)$(AUTO)" ]; then sim=match; fi; \
 	case "$$sim" in \
 		match)    path=/match;; \
+		teleop)   path=/teleop;; \
 		launcher) path=/launcher;; \
 		"")       path=/;; \
-		*) echo "unknown SIM='$$sim' (use match or launcher, or leave it out for the home page)"; exit 2;; \
+		*) echo "unknown SIM='$$sim' (use match, teleop or launcher, or leave it out for the home page)"; exit 2;; \
 	esac; \
 	[ -d $(SIM_DIR)/node_modules ] || (cd $(SIM_DIR) && $(BUN) install --frozen-lockfile) || exit 1; \
 	if ! ls $(SIM_DIR)/runs/*.replay.json.gz >/dev/null 2>&1; then \
@@ -96,6 +97,9 @@ view: $(BUN) ## open the simulator in the browser: the home page picks FTC match
 
 view-match: ## view the FTC match replays in the browser
 	@$(MAKE) --no-print-directory view SIM=match
+
+view-teleop: ## drive our robot in a TELEOP practice match in the browser
+	@$(MAKE) --no-print-directory view SIM=teleop
 
 view-launcher: ## view the launcher design simulation in the browser
 	@$(MAKE) --no-print-directory view SIM=launcher

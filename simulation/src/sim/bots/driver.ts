@@ -44,8 +44,8 @@ export interface Skill {
 }
 
 export const SKILLS: Record<BotLevel, Skill> = {
-  weak: { maxPower: 0.45, aimDeg: 3, speedPct: 0.04, carry: 2, pauseS: 1.2, flowers: false, parkMarginS: 0 },
-  medium: { maxPower: 0.7, aimDeg: 1.2, speedPct: 0.02, carry: 3, pauseS: 0.5, flowers: true, parkMarginS: 6 },
+  weak: { maxPower: 0.45, aimDeg: 4, speedPct: 0.05, carry: 2, pauseS: 1.2, flowers: false, parkMarginS: 0 },
+  medium: { maxPower: 0.7, aimDeg: 1.5, speedPct: 0.025, carry: 3, pauseS: 0.5, flowers: true, parkMarginS: 6 },
   strong: { maxPower: 0.95, aimDeg: 0.4, speedPct: 0.008, carry: 4, pauseS: 0.15, flowers: true, parkMarginS: 5 },
 };
 
@@ -59,7 +59,6 @@ type Task =
 /** Element ids each robot is going for, per match, so two robots don't chase one ball. */
 const claims = new WeakMap<Simulation, Map<number, number>>();
 
-const DEBUG = !!process.env.BOT_DEBUG;
 const other = (a: Alliance): Alliance => (a === "red" ? "blue" : "red");
 const nectarOf = (a: Alliance): ElementKind => (a === "red" ? "nectarRed" : "nectarBlue");
 
@@ -79,6 +78,9 @@ export class FieldBot implements BotDriver {
   private aimErr = 0;
   private speedErr = 1;
   private sinceGate = 0;
+  /** Shooting: settled on the spot (a looser tolerance holds it there). */
+  private settled = false;
+  private volleySpeedErr = 1;
   /** While the gate is open for one ball: the queue count when it opened. */
   private gateOpenFor: number | null = null;
 
@@ -162,7 +164,9 @@ export class FieldBot implements BotDriver {
         break;
       }
       case "shoot": {
-        const arrived = this.driveTo(sim, u, t, xIn, yIn, p.h, task.x, task.y, task.heading + this.aimErr, 1, false, 1.5, 1.5);
+        // once settled on the spot it stays settled within a looser tolerance (no hunting between shots)
+        const arrived = this.driveTo(sim, u, t, xIn, yIn, p.h, task.x, task.y, task.heading + this.aimErr, 1, false, this.settled ? 3 : 1.5, this.settled ? 2.5 : 1.5);
+        this.settled = arrived;
         const l = u.launchers.find((q) => q.cfg.name === task.launcher)!;
         this.flywheel(u, l.cfg, task.tps * this.speedErr);
         const q = sim.queued(u)[task.launcher] ?? 0;
@@ -179,6 +183,8 @@ export class FieldBot implements BotDriver {
         } else if (ready && q > 0 && this.sinceGate > l.cfg.feedIntervalS) {
           this.gateOpenFor = q;
           this.sinceGate = 0;
+          // the next ball: a new error on top of this volley's (the driver's hand is not steady)
+          this.speedErr = this.volleySpeedErr * (1 + this.rng.gauss() * this.skill.speedPct * 0.5);
         }
         this.gate(u, l.cfg, this.gateOpenFor !== null);
         intake = 1; // the robot's rollers carry balls up to the gate
@@ -227,10 +233,6 @@ export class FieldBot implements BotDriver {
       if (!cm) claims.set(sim, (cm = new Map()));
       cm.set(task.id, u.index);
     }
-    if (DEBUG) {
-      const p = u.pose();
-      console.error(`[${u.id} ${sim.matchTime().toFixed(1)}] ${task.kind} ${JSON.stringify({ ...task, kind: undefined })} at ${(p.x / m(1)).toFixed(0)},${(p.y / m(1)).toFixed(0)} held ${sim.heldCount(u)}`);
-    }
     this.task = task;
     this.path = [];
     this.nextPlan = 0;
@@ -259,7 +261,8 @@ export class FieldBot implements BotDriver {
         const s = this.shootingSpot(sim, u, pollenLauncher.cfg, xIn, yIn);
         if (s) {
           this.aimErr = (this.rng.gauss() * this.skill.aimDeg * Math.PI) / 180;
-          this.speedErr = 1 + this.rng.gauss() * this.skill.speedPct;
+          this.volleySpeedErr = this.speedErr = 1 + this.rng.gauss() * this.skill.speedPct;
+          this.settled = false;
           return this.setAndReturn({ kind: "shoot", ...s }, sim, u);
         }
       }
@@ -379,7 +382,7 @@ export class FieldBot implements BotDriver {
       this.command(u, h, Math.cos(this.backoffDir) * 0.35, Math.sin(this.backoffDir) * 0.35, 0);
       return false;
     }
-    if (Math.hypot(x - this.stuck.x, y - this.stuck.y) > 2 || dist < tolIn) this.stuck = { x, y, t };
+    if (Math.hypot(x - this.stuck.x, y - this.stuck.y) > 2 || dist < tolIn * 3) this.stuck = { x, y, t };
     else if (t - this.stuck.t > 1.5) {
       this.backoffDir = Math.atan2(y - gy, x - gx) + (this.rng.next() - 0.5) * 2;
       this.backoffUntil = t + 0.5;
@@ -413,10 +416,14 @@ export class FieldBot implements BotDriver {
     const d = Math.hypot(tx - x, ty - y);
     const final = tx === gx && ty === gy;
     // speed: full on the way, slowing over the last 20 in
-    const v = Math.min(1, final ? dist / 20 + 0.08 : 1) * this.skill.maxPower * speed;
+    // (at least 0.18: less does not overcome the drive's friction, and it would stall short of the spot)
+    const v = Math.max(Math.min(0.18, (dist / tolIn) * 0.1), Math.min(1, final ? dist / 20 + 0.08 : 1) * this.skill.maxPower * speed);
     const vx = d > 1e-6 ? ((tx - x) / d) * v : 0;
     const vy = d > 1e-6 ? ((ty - y) / d) * v : 0;
-    this.command(u, h, vx, vy, Math.max(-0.6, Math.min(0.6, herr * 1.6)) * Math.max(0.5, this.skill.maxPower));
+    // turning: at least 0.08 while off by more than the tolerance (less does not turn the robot)
+    let turn = Math.max(-0.6, Math.min(0.6, herr * 1.6)) * Math.max(0.5, this.skill.maxPower);
+    if (Math.abs(herr) > (tolDeg * Math.PI) / 180) turn = Math.sign(herr) * Math.max(0.08, Math.abs(turn));
+    this.command(u, h, vx, vy, turn);
     return false;
   }
 

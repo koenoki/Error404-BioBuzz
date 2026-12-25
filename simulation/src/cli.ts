@@ -6,6 +6,13 @@
  *   bun sim translate <OpMode>           translate only; report errors
  *   bun sim check                        every autonomous: does it translate, which bots run it (make view runs it)
  *   bun sim run <OpMode> [options]       run one match, write a replay, print the result
+ *   bun sim teleop list                  TELEOP OpModes (and TELEOP variants) and their bots
+ *   bun sim teleop run <OpMode|variant> [--robot R] [--start S] [--lineup L] [--seed N]
+ *                      [--nectar auto|manual] [--inputs <replay>] [--out file] [--json]
+ *                                        a TELEOP practice match, headless; --inputs plays a session
+ *                                        recorded on the viewer's /teleop page against the code as it is
+ *                                        now. --lineup: partner:strong,opponent:medium,opponent:weak (robot
+ *                                        optional: partner:weak:starter-bot; "none" = empty field)
  *   bun sim view [--port 5173]           viewer in the browser: every simulation (match replays, launcher design)
  *   bun sim starts                       named start poses
  *   bun sim sysid run|fit|overlay ...    system identification (doc/simulation/CALIBRATION.md)
@@ -241,6 +248,8 @@ async function main(): Promise<void> {
       return cmdRun(rest);
     case "view":
       return cmdView(rest);
+    case "teleop":
+      return (await import("./cli/teleop.ts")).cmdTeleop(rest);
     case "sysid":
       return (await import("./cli/sysid.ts")).cmdSysid(rest);
     case "shots":

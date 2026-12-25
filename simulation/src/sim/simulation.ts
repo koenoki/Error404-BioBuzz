@@ -26,6 +26,7 @@ import { FaithfulCamera } from "../vision/faithful.ts";
 import { encodeGrayPng } from "../vision/png.ts";
 import { Rng } from "./rng.ts";
 import { RobotUnit, type UnitCamera } from "./robot-unit.ts";
+import { applyPad, type InputEvent, type InputSource } from "./gamepad-input.ts";
 import type { Scenario, StartPose } from "./scenario.ts";
 import type { Replay, ReplayEvent, SceneObject, ShotRecord, Track } from "../replay/format.ts";
 import { REPLAY_VERSION } from "../replay/format.ts";
@@ -60,6 +61,10 @@ export interface SimOptions {
   nectarEntry?: "auto" | "manual";
   /** Open environment: STOP is pressed this many seconds after START. */
   maxS?: number;
+  /** The drive team: gamepad input and actions (live, or a recorded list played back). */
+  inputs?: InputSource | null;
+  /** Called before every physics step (live TELEOP: wall-clock pacing, streaming to the viewer). */
+  beforeStep?: ((sim: Simulation) => void) | null;
   /**
    * Camera fidelity (R-V3): "fast" (default) computes detections from geometry; "faithful" renders
    * every frame and runs the real AprilTag detector on it (about 100x slower while tags are in view).
@@ -297,9 +302,9 @@ export class Simulation implements Host {
   readonly costs: CostModel = { loop: 2e-6, check: 5e-5, telemetry: 1e-4 };
   readonly files = new VirtualFiles();
   /** STOP time after START (30 s AUTO in a match, maxS in the open environment). */
-  private readonly autoS: number;
+  private autoS: number;
   /** End of the recorded period after START (AUTO + transition in a match). */
-  private readonly endS: number;
+  private endS: number;
   readonly open: boolean;
   /** TELEOP practice (SimOptions.environment "teleop"). */
   readonly teleop: boolean;
@@ -429,6 +434,8 @@ export class Simulation implements Host {
       hiveContact: opts.hiveContact ?? "physics",
       others: opts.others ?? [],
       nectarEntry: opts.nectarEntry ?? "auto",
+      inputs: opts.inputs ?? null,
+      beforeStep: opts.beforeStep ?? null,
     });
     s.build();
     return s;
@@ -660,6 +667,48 @@ export class Simulation implements Host {
     this.advance(end);
   }
 
+  // =============================================================================== drive team (TELEOP)
+
+  /** The OpMode's gamepad1 and gamepad2 (SDK Gamepad objects), which inputs are written into. */
+  private gamepads: Record<string, unknown>[] = [];
+  /** Every input applied, in order (Replay.inputs). */
+  readonly inputLog: InputEvent[] = [];
+
+  /** Physics clock (s): live pacing compares it with the wall clock. */
+  get physicsTime(): number {
+    return this.tPhys;
+  }
+
+  attachGamepads(gamepad1: object, gamepad2: object): void {
+    this.gamepads = [gamepad1 as Record<string, unknown>, gamepad2 as Record<string, unknown>];
+  }
+
+  private applyInputs(tp: number): void {
+    for (const e of this.opts.inputs!.poll(tp, this.mt(tp))) {
+      this.inputLog.push({ tp, t: Math.round(this.mt(tp) * 1e4) / 1e4, ...e });
+      if (e.action === "nectar") {
+        if (this.teleop && Number.isFinite(this.tStart)) this.enterNectar(this.alliance);
+      } else if (e.action === "end") this.endNow(tp);
+      else if (e.pad && e.s) {
+        const gp = this.gamepads[e.pad - 1];
+        if (gp) applyPad(gp, e.s);
+      }
+    }
+  }
+
+  /** The drive team ends the match now (the period ends; elements settle for the usual time). */
+  endNow(tp = this.tPhys): void {
+    if (this.autoSnapshot) return;
+    const m = Number.isFinite(this.tStart) ? Math.max(0, tp - this.tStart) : 0;
+    this.endS = m + (this.endS - this.autoS);
+    this.autoS = m;
+  }
+
+  /** The match's period length (s): AUTO 30, TELEOP 120, or shorter if ended early. */
+  get periodS(): number {
+    return this.autoS;
+  }
+
   // =============================================================================== physics loop
 
   private advance(target: number): void {
@@ -668,7 +717,9 @@ export class Simulation implements Host {
   }
 
   private step(h: number): void {
+    this.opts.beforeStep?.(this);
     const t = this.tPhys + h;
+    if (this.opts.inputs) this.applyInputs(t);
     const matchT = t - this.tStart;
     // AUTO over: the SDK stops the OpMode; actuators go to zero power
     if (matchT >= this.autoS && !this.autoSnapshot) {
@@ -1175,7 +1226,7 @@ export class Simulation implements Host {
       el.cell = { alliance: c.alliance, side: c.side };
       rec.result = "cell";
       rec.cell = `${c.alliance}-${c.side}`;
-      if (c.alliance === this.alliance) this.shotsInCell++;
+      if (c.alliance === this.alliance && !rec.robot) this.shotsInCell++;
       this.event(this.tPhys, "cell", { element: el.kind, alliance: c.alliance, cell: c.side, shot: pr.id, speed: Math.round(speed * 100) / 100, ...spinInfo });
       return true;
     }
@@ -1248,7 +1299,7 @@ export class Simulation implements Host {
             el.cell = { alliance: a, side: hv.upCell };
             rec.result = "cell";
             rec.cell = `${a}-${hv.upCell}`;
-            if (a === this.alliance) this.shotsInCell++;
+            if (a === this.alliance && !rec.robot) this.shotsInCell++;
             const speed = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z);
             this.event(this.tPhys, "cell", { element: el.kind, alliance: a, cell: hv.upCell, shot: pr.id, speed: Math.round(speed * 100) / 100 });
             this.landed(a, el.kind, speed);
@@ -1355,6 +1406,17 @@ export class Simulation implements Host {
       e.state = "out";
       e.cell = null;
     }
+  }
+
+  /** Test support: a new element put into FLOWER i (from above) by robot unitIndex (0 = ours, null = nobody); true if it stayed in. */
+  testPutInFlower(i: number, kind: ElementKind, unitIndex: number | null = 0): boolean {
+    const el = this.newElement(kind, "out");
+    return this.putInFlower(el, i, unitIndex === null ? null : this.units[unitIndex]!);
+  }
+
+  /** Test support: G410 fouls so far, by alliance. */
+  testG410(): Alliance[] {
+    return this.g410.map((g) => g.alliance);
   }
 
   /** Test support: elements the robot holds now. */
@@ -2079,6 +2141,54 @@ export class Simulation implements Host {
 
   replay(meta: { opmode: string; javaClass: string; variant?: string }): Replay {
     for (const el of this.elements.values()) if (el.hiddenSince !== null) this.unhide(el, this.tPhys);
+    const { objects, tracks } = this.scene();
+    return {
+      version: REPLAY_VERSION,
+      meta: { ...meta, scenario: this.scenario, seed: this.scenario.seed, robot: this.robot.name, createdAt: new Date().toISOString(), durationS: this.open ? Math.round((this.tPhys - this.tStart) * 100) / 100 : Math.round(this.endS * 1000) / 1000, simVersion: SIM_VERSION, environment: this.environment, cameras: this.robot.cameras?.map((c) => ({ name: c.name, xIn: c.xIn, yIn: c.yIn, zIn: c.zIn, yawDeg: c.yawDeg, pitchDeg: c.pitchDeg, rollDeg: c.rollDeg, width: c.width, height: c.height, fx: c.fx, fy: c.fy, cx: c.cx, cy: c.cy })) },
+      scene: { field: "biobuzz-2026", objects },
+      tracks,
+      hiveTilt: this.hiveTilt,
+      flowers: this.flowerTracks,
+      ghost: this.ghost ?? undefined,
+      planned: this.planned.length ? this.planned : undefined,
+      events: this.events.map((e) => ({ ...e, t: Number.isFinite(e.t) ? round3(e.t) : -99 })),
+      telemetry: this.telemetryFrames.map((f) => ({ t: round3(f.t), lines: f.lines })),
+      log: this.logs,
+      channels: this.channels,
+      shots: this.shots,
+      score: this.scoreSamples,
+      camera: this.camFrames,
+      inputs: this.inputLog.length ? this.inputLog : undefined,
+      result: this.result(),
+    };
+  }
+
+  /**
+   * The replay as it stands, without copying (live TELEOP streams its growth: src/sim/live.ts).
+   * `hiddenNow`: elements off the field right now (held, flying, scored), since when (match time).
+   */
+  liveState() {
+    const hiddenNow: Record<string, number> = {};
+    for (const el of this.elements.values()) if (el.hiddenSince !== null && el.track.t.length) hiddenNow[`e${el.id}`] = el.hiddenSince;
+    return {
+      ...this.scene(),
+      hiveTilt: this.hiveTilt,
+      flowers: this.flowerTracks,
+      ghost: this.ghost,
+      events: this.events,
+      telemetry: this.telemetryFrames,
+      channels: this.channels,
+      shots: this.shots,
+      score: this.scoreSamples,
+      hiddenNow,
+      matchT: this.mt(this.tPhys),
+      started: Number.isFinite(this.tStart),
+      periodS: this.autoS,
+      endS: this.endS,
+    };
+  }
+
+  private scene(): { objects: SceneObject[]; tracks: Record<string, Track> } {
     const objects: SceneObject[] = [
       { id: "robot", type: "robot", model: this.robot.name, dims: { l: m(this.robot.lengthIn), w: m(this.robot.widthIn), h: m(this.robot.heightIn) }, outline: this.robot.shape?.footprintIn.flatMap(([x, y]) => [m(x), m(y)]), color: this.robot.visual?.color, alliance: this.alliance },
       ...this.bots.map(({ unit: u, other }): SceneObject => ({ id: u.id, type: "robot", model: u.cfg.name, dims: { l: m(u.cfg.lengthIn), w: m(u.cfg.widthIn), h: m(u.cfg.heightIn) }, outline: u.cfg.shape?.footprintIn.flatMap(([x, y]) => [m(x), m(y)]), color: u.cfg.visual?.color, alliance: u.alliance, role: other.role, label: other.label })),
@@ -2093,24 +2203,7 @@ export class Simulation implements Host {
       objects.push({ id, type: el.kind, model: el.kind, dims: { r: m(ELEMENT[el.kind].diaIn) / 2 }, color: ELEMENT[el.kind].color });
       tracks[id] = el.track;
     }
-    return {
-      version: REPLAY_VERSION,
-      meta: { ...meta, scenario: this.scenario, seed: this.scenario.seed, robot: this.robot.name, createdAt: new Date().toISOString(), durationS: this.open ? Math.round((this.tPhys - this.tStart) * 100) / 100 : this.endS, simVersion: SIM_VERSION, environment: this.environment, cameras: this.robot.cameras?.map((c) => ({ name: c.name, xIn: c.xIn, yIn: c.yIn, zIn: c.zIn, yawDeg: c.yawDeg, pitchDeg: c.pitchDeg, rollDeg: c.rollDeg, width: c.width, height: c.height, fx: c.fx, fy: c.fy, cx: c.cx, cy: c.cy })) },
-      scene: { field: "biobuzz-2026", objects },
-      tracks,
-      hiveTilt: this.hiveTilt,
-      flowers: this.flowerTracks,
-      ghost: this.ghost ?? undefined,
-      planned: this.planned.length ? this.planned : undefined,
-      events: this.events.map((e) => ({ ...e, t: Number.isFinite(e.t) ? round3(e.t) : -99 })),
-      telemetry: this.telemetryFrames.map((f) => ({ t: round3(f.t), lines: f.lines })),
-      log: this.logs,
-      channels: this.channels,
-      shots: this.shots,
-      score: this.scoreSamples,
-      camera: this.camFrames,
-      result: this.result(),
-    };
+    return { objects, tracks };
   }
 
   /** Planned paths published by robot-side libraries (Pedro port). */

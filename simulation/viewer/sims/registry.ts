@@ -32,6 +32,13 @@ export const SIMULATIONS: SimEntry[] = [
     cli: "bun sim run <OpMode> · bun sim batch <variant>",
   },
   {
+    id: "teleop",
+    title: "FTC TELEOP practice",
+    summary: "Drive our robot through a 2:00 TELEOP with the keyboard or a gamepad, running the team's TELEOP code, with an alliance partner and opponents the simulator drives (weak, medium or strong). Every match is saved with its inputs, to re-run against fixed or new code.",
+    pages: [{ label: "TELEOP", href: "/teleop" }],
+    cli: "bun sim teleop run <OpMode> --inputs <replay>",
+  },
+  {
     id: "launcher",
     title: "Launcher design",
     summary: "Simulates a launcher from its CAD and materials: the ball squeezed by the flywheel, its flight, and the HIVE CELL. Success rate against flywheel speed, calibrated against the real launcher.",

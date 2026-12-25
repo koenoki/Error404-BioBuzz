@@ -113,6 +113,8 @@ export interface Replay {
     simSha?: string;
     /** Bot config hash. */
     robotSha?: string;
+    /** TELEOP: the other robots (lineup, as `--lineup` takes it) and who entered our NECTAR. */
+    teleop?: { lineup: string; nectarEntry: "auto" | "manual" };
   };
   scene: { field: string; objects: SceneObject[] };
   tracks: Record<string, Track>;
@@ -150,5 +152,10 @@ export interface Replay {
     /** Faithful camera: the rendered frame at half resolution (base64 grayscale PNG), at the recording rate. */
     image?: string;
   }[];
+  /**
+   * TELEOP: the drive team's inputs (gamepad states and actions, src/sim/gamepad-input.ts), so the
+   * match can be played again against changed code (`bun sim teleop run --inputs`).
+   */
+  inputs?: { tp: number; t: number; pad?: 1 | 2; s?: number[]; action?: "nectar" | "end" }[];
   result: unknown;
 }

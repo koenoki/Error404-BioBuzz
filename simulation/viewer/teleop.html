@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BIOBUZZ sim TELEOP</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body class="match teleop">
+    <!-- TELEOP practice: pick the TELEOP code, our bot and start, who else is on the field, then
+         drive with the keyboard (or a gamepad). Each match is saved with its inputs: re-run it
+         against changed code with `bun sim teleop run <OpMode> --inputs <replay>`. -->
+    <form id="tele-bar" class="run-bar tele-bar">
+      <a class="home" href="/" title="All simulations">BIOBUZZ sim</a>
+      <label>TELEOP <select id="tele-opmode" aria-label="TELEOP OpMode"></select></label>
+      <label>Bot <select id="tele-robot" aria-label="Our bot"></select></label>
+      <label title="Where our robot starts">Start <select id="tele-start" aria-label="Start pose"></select></label>
+      <span class="step" title="The other robots, driven by the simulator: how well they play, and which bot">
+        <label>Partner <select id="tele-partner" aria-label="Alliance partner level"></select></label><select id="tele-partner-bot" aria-label="Alliance partner bot"></select>
+        <label>Opponents <select id="tele-opp1" aria-label="Opponent 1 level"></select></label><select id="tele-opp1-bot" aria-label="Opponent 1 bot"></select>
+        <select id="tele-opp2" aria-label="Opponent 2 level"></select><select id="tele-opp2-bot" aria-label="Opponent 2 bot"></select>
+      </span>
+      <label title="Our human player enters NECTAR into the LOADING ZONE: the simulator does it as soon as NECTAR unlocks (auto), or you press R (manual)">NECTAR <select id="tele-nectar" aria-label="NECTAR entry"><option value="auto">auto</option><option value="manual">manual (R)</option></select></label>
+      <label title="Seed: the same seed and the same driving give the same match">Seed <input id="tele-seed" type="number" min="1" value="1" aria-label="Seed" /></label>
+      <button id="tele-go" type="submit">▶ Start match</button>
+      <button id="tele-pause" type="button" hidden title="Pause (P)">❚❚ Pause</button>
+      <button id="tele-end" type="button" hidden title="End the match now (Esc); it is saved">■ End</button>
+      <span id="run-status" role="status"></span>
+      <label class="past" title="Saved TELEOP matches, newest first">Past match <select id="replay-select" aria-label="Past match"></select></label>
+    </form>
+    <main>
+      <section class="field-wrap">
+        <canvas id="field" aria-label="Field, from above or tilted"></canvas>
+        <div class="toggles">
+          <label id="toggle-paths"><input type="checkbox" id="opt-paths" checked /> shot paths <span class="shot-key"><i class="swatch shot-in"></i>in <i class="swatch shot-out"></i>came out <i class="swatch shot-miss"></i>missed</span></label>
+          <label><input type="checkbox" id="opt-trail" checked /> robot trail</label>
+          <label><input type="checkbox" id="opt-ghost" checked /> <i class="swatch dash ghost"></i><span id="ghost-label">odometry ghost</span></label>
+          <label id="overlay-toggle" hidden><input type="checkbox" id="opt-overlay" checked /> <i class="swatch real"></i><span id="overlay-label">real robot</span></label>
+          <label id="toggle-camera"><input type="checkbox" id="opt-camera" checked /> camera view</label>
+          <span class="view-pick" title="Drag the field to tilt and turn it; double-click it for the top view">
+            View <button type="button" id="view-top" aria-pressed="true">top</button><button type="button" id="view-3d" aria-pressed="false">3D</button>
+          </span>
+        </div>
+      </section>
+      <section id="camera-dock" hidden></section>
+      <aside>
+        <div class="clock"><span id="clock">–</span><span id="phase"></span></div>
+        <div class="score" id="score"><span class="red" id="score-red">0</span><span class="sep">:</span><span class="blue" id="score-blue">0</span></div>
+        <div id="drive" class="drive">
+          <h3>Driving <span id="pad-status"></span></h3>
+          <p id="drive-hint" class="hint">Start a match, then drive with the keys below (the field must have focus: click it if keys do nothing).</p>
+          <table class="keys" id="keys"></table>
+          <label class="pad-slot" title="Which gamepad the keyboard is">Keyboard is <select id="kbd-pad"><option value="1">gamepad1</option><option value="2">gamepad2</option></select></label>
+        </div>
+        <h3>Result</h3>
+        <dl id="result"></dl>
+        <div id="camera-panel" hidden>
+          <h3>Camera <span id="camera-mode"></span>
+            <span class="cam-tools">
+              <select id="camera-source" aria-label="Camera picture" hidden>
+                <option value="live">live view</option>
+                <option value="recorded">recorded frames</option>
+              </select>
+              <label title="Outline the tags the robot code decoded (green) and readable-looking tags in view it did not (grey)"><input type="checkbox" id="camera-overlay" checked /> detections</label>
+              <button id="camera-expand" title="Large camera view">⤢</button>
+            </span>
+          </h3>
+          <canvas id="camera-canvas" aria-label="Camera view with tag detections" title="Scroll to zoom into the sensor pixels, drag to pan, double-click to reset"></canvas>
+          <div id="camera-info"></div>
+        </div>
+        <h3>Telemetry</h3>
+        <pre id="telemetry"></pre>
+        <h3>Events</h3>
+        <ol id="events"></ol>
+      </aside>
+    </main>
+    <footer>
+      <div class="transport">
+        <button id="play" title="Play/pause (space)">▶</button>
+        <select id="speed" aria-label="Speed">
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+        <div class="slider-wrap">
+          <input id="slider" type="range" min="0" max="1" step="0.001" value="0" aria-label="Match time" />
+          <div id="markers"></div>
+        </div>
+        <span id="time-label">0.00 s</span>
+      </div>
+      <div class="charts">
+        <figure><figcaption>Flywheel speed (ticks/s)</figcaption><select id="fly-pick" aria-label="Launcher" hidden></select><div class="legend" id="fly-legend"></div><canvas id="chart-fly"></canvas></figure>
+        <figure><figcaption>Battery (V)</figcaption><div class="legend" id="batt-legend"></div><canvas id="chart-batt"></canvas></figure>
+      </div>
+      <div id="tooltip" role="tooltip" hidden></div>
+    </footer>
+    <script type="module" src="./teleop.ts"></script>
+  </body>
+</html>
