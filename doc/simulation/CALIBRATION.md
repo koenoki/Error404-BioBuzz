@@ -168,6 +168,16 @@ crossings stay in. The NECTAR launcher has no data yet and was scaled by the sam
 `two-shooter-bot.yaml` (underhand, topspin ratio -0.8, `--fit angle`): POLLEN hood angle 66.2 deg, 92 % stay
 in; NECTAR (`--like pollen`) 65.3 deg, but only 72 % stay in, so 70 % needs 97 % of crossings.
 
+The fit's one assumption (the shots are centred on the opening) holds only for the code the team
+actually tuned and saw score. On 2026-12-24 the robot showed the first fit's reference shots were
+not centred: with the gate left open the balls went through back to back and many fell short, and a
+first shot fired from rest as soon as the flywheel read 90 % fell short too. The POLLEN launcher was
+re-fitted on 2026-12-25 from `SimHiveGardenTwoShooterBotPedroAuto` (one ball at a time, flywheel
+recovered to 90 % of 1200 ticks/s, first shot after 2 s of spin-up), at an assumed 70 %:
+hood angle 63.7 deg, spread 1.75 % speed and 0.84 deg, 81 % of crossings stay in. A shot fired from
+rest (about 7 % slower) now misses, as on the robot. The NECTAR launcher still has the first fit:
+nothing has fired NECTAR on the robot yet. Replace the 70 % with the measured rate of this code.
+
 ## Trying it without the robot
 
 The simulator can run the same OpMode, which is how the pipeline is tested

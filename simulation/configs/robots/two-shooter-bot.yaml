@@ -49,13 +49,20 @@ capacity: 12
 launchers:
   - name: pollen
     # The ball rolls between the wheel and the ramp, so its centre leaves at about half the
-    # wheel's surface speed (less a little slip): efficiency 0.48. The launch angle was then
-    # fitted so the team's code scores 70 % from red-hive (bun sim shots rate --fit angle).
+    # wheel's surface speed (less a little slip): efficiency 0.48. The launch angle is then
+    # fitted so that shots are centred on the CELL opening from red-hive (bun sim shots rate --fit angle).
+    # Re-fitted 2026-12-25 from SimHiveGardenTwoShooterBotPedroAuto (one ball at a time, flywheel
+    # recovered to 90 % of 1200 ticks/s before each, first shot after 2 s of spin-up), at 70 %.
+    # The first fit (66.2 deg) centred the team's original code: gate left open, balls back to
+    # back, each one leaving slower than the last. On the robot those back-to-back shots, and a
+    # first shot fired from rest as soon as the flywheel read 90 %, fell short, so they were not
+    # centred: the slower shots the old fit aimed at the opening flew long at full speed.
+    # The 70 % is an assumption (the team's earlier 60-80 %) until measured with this code.
     exitEfficiency: 0.48        # (estimate) underhand: half the surface speed, a little slip
-    hoodAngleDeg: 66.2          # fitted: 70 % from red-hive at 1225 ticks/s (shots rate --fit angle; topspin drops it)
+    hoodAngleDeg: 63.7          # fitted: 70 % from red-hive with the Pedro auto (shots rate --fit angle; topspin drops it)
     exit: { xIn: -7.5, yIn: 7.0, zIn: 9.5, yawDeg: 180 }  # right corner seen looking out of the shooter side (same field spot as before the frame flip)
     feedIntervalS: 0.28
-    spread: { speedPct: 2.52, angleDeg: 1.21 }   # fitted with the angle (92 % of crossings stay in)
+    spread: { speedPct: 1.75, angleDeg: 0.84 }   # fitted with the angle (81 % of crossings stay in)
     # (estimate) rolling on the ramp under the wheel: topspin with surface speed = exit speed (-1),
     # less some slip. Measure it with the launcher simulator (bun sim launcher) once the CAD is in.
     spin: { backspinRatio: -0.8, spreadPct: 10 }

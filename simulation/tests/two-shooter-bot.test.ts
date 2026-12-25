@@ -199,18 +199,20 @@ describe("BallCounter (fixture, sensors not on the robot yet) in a match", () =>
 });
 
 describe("Pedro Pathing on two-shooter-bot", () => {
-  test("SimHiveGardenTwoShooterBotPedroAuto fires both volleys at speed, parks and leaves from red-hive", async () => {
+  test("SimHiveGardenTwoShooterBotPedroAuto tips, parks and leaves from red-hive", async () => {
     const op = await compileOpMode("org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenTwoShooterBotPedroAuto");
     const r = await runMatch(op, twoShooterBot, defaultScenario(resolveStart("red-hive"), 1), { record: true });
     expect(r.result.crashed).toBeNull();
-    // No TIP check: on the robot the first shot, fired as soon as the flywheel read 90 % from rest,
-    // fell short, so the auto now lets the flywheel spin longer first. In the simulator (launcher
-    // not calibrated to the robot's shots yet) that slower shot landed in the CELL and the faster
-    // one tips less often (5 of 12 seeds against 9). Check what the robot showed instead: the
-    // first shot leaves as fast as the rest, and the intake feeds the second volley.
+    expect(r.result.tips).toBeGreaterThan(0);
+    // On the robot the first shot, fired as soon as the flywheel read 90 % from rest, fell short:
+    // the auto lets the flywheel spin longer, so the first shot leaves as fast as the rest
+    // (the launch angle is fitted to those full-speed shots), and the intake feeds the second volley.
     const shots = r.replay!.events.filter((e: any) => e.type === "shot");
     expect(shots.length).toBeGreaterThanOrEqual(6);
-    expect((shots[0] as any).flywheelTps).toBeGreaterThan(1070);
+    // the first shot (from rest) leaves within 3 % of the flywheel speed of the volley's other shots
+    const rest = shots.slice(1, 4).map((e: any) => e.flywheelTps as number);
+    const others = rest.reduce((a, b) => a + b, 0) / rest.length;
+    expect((shots[0] as any).flywheelTps).toBeGreaterThan(others * 0.97);
     expect(r.result.maxHeld).toBeLessThanOrEqual(4); // no ball counting: the GARDEN and the POLLEN slope keep it at 4
     expect(r.result.g407.instances).toBe(0);
     expect(r.result.park).toBe(true);
