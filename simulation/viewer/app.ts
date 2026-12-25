@@ -3,12 +3,13 @@
  * elements, shots, HIVE state, telemetry, events, and channel charts, all driven by one match-time
  * cursor. Renders the replay format in src/replay/format.ts.
  */
-import type { Replay, Track } from "../src/replay/format.ts";
-import { FIELD, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, cellFloorOffsetIn, flowerAxis, flowerWallDir, m, type Alliance, type CellSide } from "../src/field/spec.ts";
+import type { Replay, SceneObject, Track } from "../src/replay/format.ts";
+import { FIELD, ROBOT_RULES, FLOWER, HIVE, ZONES, APRILTAG, ELEMENT, cellFloorOffsetIn, flowerAxis, flowerWallDir, m, type Alliance, type CellSide } from "../src/field/spec.ts";
 import { cellFrame, hivePivot, restTilt } from "../src/field/hive.ts";
 import { openingProfileM, upCellOf } from "../src/field/hiveMesh.ts";
 import { add, cross, dot, norm, scale, sub, v3, type V3 } from "../src/field/geometry.ts";
 import type { CameraMount } from "../src/replay/format.ts";
+import { BALL_COLOR, BALL_KINDS, heldAt, heldTotal, idx, statusAt, type BotStatus, type Held } from "./bot-status.ts";
 import { buildCameraFrame, decodable, paintCameraFrame, type Ball, type CameraFrame, type TagImages } from "./camera-view.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -194,19 +195,6 @@ function setReplay(r: Replay): void {
 }
 
 // ------------------------------------------------------------------ sampling
-
-function idx(ts: number[], t: number): number {
-  // last index with ts[i] <= t
-  let lo = 0;
-  let hi = ts.length - 1;
-  if (hi < 0 || t < ts[0]!) return -1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (ts[mid]! <= t) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo;
-}
 
 /** Interpolated pose (m, yaw rad) from a track, or null when hidden / not yet present. */
 function poseAt(tr: Track, t: number): { x: number; y: number; z: number; yaw: number } | null {
@@ -919,6 +907,138 @@ function drawRobot(x: number, y: number, yaw: number, l: number, w: number, h: n
   drawRobotShape(x, y, yaw, l, w, fill, stroke, false, outline);
 }
 
+const STATE_COLOR = { off: "#6b7078", slowing: "#6b7078", spinning: "#f0a020", ready: "#17c93a", firing: "#17c93a", reverse: "#e76624" } as const;
+
+/**
+ * Our robot's mechanisms on its top: chevrons at the intake running inward (green) or outward
+ * (orange), a bar beyond it while the FLOWER ramp is down, and a ring at each launcher that fills as
+ * the flywheel spins up (amber), turns green when ready and points out where it fires.
+ */
+function drawMechanisms(p: { x: number; y: number; yaw: number }, o: SceneObject, st: BotStatus, h: number, t: number): void {
+  const mech = o.mechanisms!;
+  ground(tilted() ? h : 0);
+  ctx.save();
+  ctx.translate(X(p.x), Y(p.y));
+  ctx.rotate(-p.yaw);
+  // robot +x is canvas +x, robot +y is canvas -y
+  if (mech.intake) {
+    const z = mech.intake;
+    const front = z.x0 + z.x1 >= 0 ? 1 : -1;
+    const edge = front * (o.dims.l! / 2) * ppm;
+    const w = (z.y1 - z.y0) * ppm;
+    const top = -z.y1 * ppm;
+    const len = m(4) * ppm;
+    if (st.intake === "in" || st.intake === "out") {
+      const color = st.intake === "in" ? STATE_COLOR.ready : STATE_COLOR.reverse;
+      const move = st.intake === "in" ? -front : front; // canvas x direction the elements go
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.min(edge, edge + front * len), top, len, w);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(2, 0.012 * ppm);
+      const a = Math.min(len / 3, w / 10);
+      const phase = (((t * 2.5) % 1) + 1) % 1;
+      const cx = edge + (front * len) / 2 + move * (phase - 0.5) * (len - 2 * a);
+      ctx.beginPath();
+      for (let k = 0; k < 4; k++) {
+        const cy = top + (w * (k + 0.5)) / 4;
+        ctx.moveTo(cx - move * a, cy - 1.3 * a);
+        ctx.lineTo(cx + move * a, cy);
+        ctx.lineTo(cx - move * a, cy + 1.3 * a);
+      }
+      ctx.stroke();
+    }
+    if (st.ramp === "down") {
+      ctx.strokeStyle = "#35c4e8";
+      ctx.lineWidth = Math.max(3, 0.025 * ppm);
+      ctx.beginPath();
+      ctx.moveTo(edge + front * len * 1.15, top);
+      ctx.lineTo(edge + front * len * 1.15, top + w);
+      ctx.stroke();
+    }
+  }
+  mech.launchers.forEach((l, i) => {
+    const s = st.launchers[i]!;
+    const r = Math.max(5, m(1.7) * ppm);
+    const cx = l.x * ppm;
+    const cy = -l.y * ppm;
+    ctx.fillStyle = "#1b1d21";
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, 0.014 * ppm);
+    ctx.strokeStyle = STATE_COLOR.off;
+    ctx.stroke();
+    if (s.state !== "off" && s.state !== "slowing") {
+      ctx.strokeStyle = STATE_COLOR[s.state];
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (s.state === "spinning" ? Math.min(1, s.frac) : 1));
+      ctx.stroke();
+    }
+    if (s.state === "ready" || s.state === "firing") {
+      ctx.fillStyle = STATE_COLOR.ready;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (s.state === "firing") {
+      // an arrow the way it fires
+      const ux = Math.cos(l.yaw);
+      const uy = -Math.sin(l.yaw);
+      const at = (d: number, side: number): [number, number] => [cx + ux * d - uy * side, cy + uy * d + ux * side];
+      ctx.beginPath();
+      ctx.moveTo(...at(r * 3, 0));
+      ctx.lineTo(...at(r * 1.5, r));
+      ctx.lineTo(...at(r * 1.5, -r));
+      ctx.closePath();
+      ctx.fill();
+    }
+  });
+  ctx.restore();
+}
+
+/** The elements our robot holds, on it: how many (orange over the control limit, G407), and each as a ball. */
+function drawHeld(p: { x: number; y: number }, o: SceneObject, held: Held, h: number): void {
+  screen();
+  const n = heldTotal(held);
+  const size = Math.min(o.dims.l!, o.dims.w!) * ppm;
+  const [cx, cy] = P(p.x, p.y, tilted() ? h : 0);
+  const font = Math.max(12, size * 0.24);
+  const rows: string[][] = [];
+  const PER_ROW = 6;
+  for (const kinds of [["pollen"], ["nectarRed", "nectarBlue"]] as (typeof BALL_KINDS)[]) {
+    const balls = kinds.flatMap((k) => new Array<string>(held[k]).fill(BALL_COLOR[k]));
+    for (let i = 0; i < balls.length; i += PER_ROW) rows.push(balls.slice(i, i + PER_ROW));
+  }
+  const r = Math.max(2.5, size * 0.06);
+  const pitch = 2.3 * r;
+  const height = font + rows.length * pitch;
+  const y0 = cy - height / 2;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `700 ${font}px system-ui, sans-serif`;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = font * 0.22;
+  ctx.strokeStyle = "rgba(0,0,0,0.8)";
+  ctx.fillStyle = n > ROBOT_RULES.controlLimit ? "#ff9d3c" : "#fff";
+  ctx.strokeText(String(n), cx, y0 + font / 2);
+  ctx.fillText(String(n), cx, y0 + font / 2);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "#000";
+  rows.forEach((row, i) =>
+    row.forEach((color, k) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(cx + (k - (row.length - 1) / 2) * pitch, y0 + font + (i + 0.5) * pitch, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }),
+  );
+  ctx.restore();
+}
+
 /** A ball at its height; a shadow under it when the view is tilted and it is off the floor. */
 function drawBall(x: number, y: number, z: number, r: number, fill: string, stroke: string | null, rPx: number): void {
   if (tilted() && z > r * 1.5) {
@@ -1097,7 +1217,14 @@ function addReplayItems(replay: Replay, t: number, add: (order: number, d: numbe
   // robot
   const rp = rt.t.length ? poseAt(rt, Math.max(t, rt.t[0]!)) : null;
   const h = robotObj.dims.h ?? 0.35;
-  if (rp) add(5, depth(rp.x, rp.y, h / 2), () => drawRobot(rp.x, rp.y, rp.yaw, robotObj.dims.l!, robotObj.dims.w!, h, "rgba(74,79,87,0.85)", allianceColor, robotObj.outline));
+  if (rp) add(5, depth(rp.x, rp.y, h / 2), () => {
+    drawRobot(rp.x, rp.y, rp.yaw, robotObj.dims.l!, robotObj.dims.w!, h, "rgba(74,79,87,0.85)", allianceColor, robotObj.outline);
+    // driving: what each mechanism does, on the robot itself (the strip above the field says it in words)
+    const st = isTeleop() ? statusAt(replay, robotObj, t) : null;
+    if (st) drawMechanisms(rp, robotObj, st, h, t);
+    const held = heldAt(replay, t);
+    if (held) drawHeld(rp, robotObj, held, h);
+  });
   // the other robots (alliance partner, opponents): their alliance's colour, lighter, with a label
   for (const o of replay.scene.objects) {
     if (o.type !== "robot" || o.id === "robot") continue;
@@ -1152,6 +1279,7 @@ function updatePanel(): void {
   $("telemetry").textContent = ti >= 0 ? replay.telemetry[ti]!.lines.join("\n") : "";
   for (const li of $("events").children) (li as HTMLElement).classList.toggle("past", Number((li as HTMLElement).dataset.t) <= t);
   renderScoreboard(t);
+  onPanel?.(replay, t);
   drawCamera(t);
 }
 
@@ -2182,8 +2310,14 @@ async function liveFinish(name: string | null): Promise<void> {
   } else draw();
 }
 
+/** Called on every draw with the replay and the time shown (the /teleop page's status strip). */
+let onPanel: ((r: Replay, t: number) => void) | null = null;
+
 /** For the /teleop page (viewer/teleop.ts). */
 export const viewer = {
+  onPanel(f: (r: Replay, t: number) => void) {
+    onPanel = f;
+  },
   liveBegin,
   liveAppend,
   liveFinish,

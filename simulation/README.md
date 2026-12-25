@@ -295,6 +295,25 @@ comes a second after its INIT. The keys are the gamepad (the page lists them):
 | R | our human player enters a NECTAR (NECTAR entry: manual) |
 | P / Esc | pause / end now |
 
+**What the robot is doing.** Whether a key starts a motor once or runs it only while held is up to
+the TELEOP's code: in TeleOpPosition1HiveUp the intake is on/off (E in, Q out; the same key again
+stops it), a launcher runs only while its trigger is held (C / Space POLLEN, Z / Shift NECTAR), and
+the FLOWER ramp stays where the last press put it. The strip above the field shows each mechanism's
+state now and the key that changes it, and the key table says what each key does in this TELEOP:
+
+| Tile | Shows | On the robot |
+|---|---|---|
+| Balls in the robot | how many, each as a ball; orange over 4 (G407) | the number and the balls |
+| Intake | IN, OUT or OFF | chevrons running in (green) or out (orange) |
+| POLLEN / NECTAR shooter | OFF, SPIN-UP %, READY (90 % of its target), SHOOTING (gate open), EMPTY (gate open, nothing to shoot), SLOWING | a ring that fills (amber), turns green when ready, with an arrow while the gate is open |
+| FLOWER ramp | UP or DOWN | a light blue bar in front of the intake |
+| Drive motors | each wheel's power in %, forward or backward | |
+
+The states come from the simulated robot, not from the keys. The key hints come from
+`configs/teleop-controls.yaml`; a TELEOP not listed there shows its state without them. The balls on
+the robot are shown for autonomous runs too (`/match`), also for runs saved before this was added.
+The real two-shooter-bot has no sensors that count balls: its driver does not get this number.
+
 **Scoreboard** (match mode). Beside the field, the match's scoreboard follows the clock (live, and when a saved
 match is replayed): each alliance's points by kind (TIP, CELL, FLOWER, Bottom NECTAR, GARDEN, PARK,
 foul points from the other alliance) and total, how many of its robots are in the LOADING ZONE

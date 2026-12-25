@@ -1,7 +1,7 @@
 /**
  * /api/teleop/...: TELEOP sessions (practice or match) from the /teleop and /teleop/field pages.
  *
- *   GET  /api/teleop/options   { teleops: [{ fqn, name, disabled, robots, variant }], robots: [{ name, description }],
+ *   GET  /api/teleop/options   { teleops: [{ fqn, name, disabled, robots, variant, controls }], robots: [{ name, description }],
  *                                starts: [{ name, description, alliance }], levels: [{ name, ... }], defaultLineup }
  *   WS   /api/teleop/live      one live match per connection. Client → server (JSON):
  *                                { type: "start", cfg: { opmode, mode?: "match"|"practice", robot?, start?, lineup?, seed?, nectarEntry? } }
