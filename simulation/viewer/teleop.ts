@@ -11,12 +11,16 @@
  * when it ends, its saved replay opens.
  */
 import { viewer } from "./app.ts";
+import { BALL_COLOR, BALL_KINDS, heldAt, heldTotal, statusAt, type LauncherStatus } from "./bot-status.ts";
+import { ROBOT_RULES } from "../src/field/spec.ts";
+import type { Replay } from "../src/replay/format.ts";
+import type { ControlHint } from "../src/sim/starts.ts";
 import { PAD_AXES, PAD_BUTTONS, PAD_SIZE } from "../src/sim/gamepad-input.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 interface Options {
-  teleops: { fqn: string; name: string; disabled: boolean; robots: string[]; variant: boolean }[];
+  teleops: { fqn: string; name: string; disabled: boolean; robots: string[]; variant: boolean; controls: Record<string, ControlHint> | null }[];
   robots: { name: string; description: string }[];
   starts: { name: string; description: string; alliance: string }[];
   levels: { name: string; maxPower: number; aimDeg: number; carry: number; flowers: boolean }[];
@@ -92,6 +96,80 @@ function merge(a: number[], b: number[]): number[] {
   return a.map((v, i) => (Math.abs(b[i]!) > Math.abs(v) ? b[i]! : v));
 }
 
+// ------------------------------------------------------------------ what the robot is doing (status strip)
+
+/** The chosen TELEOP's controls (configs/teleop-controls.yaml), or {} when it is not listed. */
+const controls = (): Record<string, ControlHint> => opts?.teleops.find((x) => teleopValue(x) === pick.opmode || x.fqn === pick.opmode)?.controls ?? {};
+const padIndex = (f: string): number => (AX as Record<string, number>)[f] ?? (BT as Record<string, number>)[f] ?? -1;
+
+const actionLabel = (a: string): string =>
+  a === "intakeIn" ? "intake in" : a === "intakeOut" ? "intake out" : a === "rampDown" ? "FLOWER ramp down" : a === "rampUp" ? "FLOWER ramp up" : `shoot ${a.replace("launch.", "").toUpperCase()}`;
+
+/** For the key table: what a pad field does in this TELEOP, e.g. "intake in (on/off)". */
+function whatItDoes(field: number): string {
+  return Object.entries(controls())
+    .filter(([, c]) => c.inputs.some((f) => padIndex(f) === field))
+    .map(([a, c]) => `${actionLabel(a)}${c.how === "toggle" ? " (on/off)" : c.how === "hold" ? " (hold)" : ""}`)
+    .join(", ");
+}
+
+/** The key hint of an action: "press E to start", "press E again to stop", "hold C"; "" when unknown. */
+function hint(action: string, verb: string, on = false): string {
+  const c = controls()[action];
+  if (!c) return "";
+  const keys = c.inputs.map((f) => KEYMAP.find((k) => k.field === padIndex(f))?.keys[0]).filter((k): k is string => !!k);
+  const title = c.inputs.map((f) => f.replaceAll("_", " ")).join(" or ");
+  const kbd = `<span title="gamepad: ${title}">${keys.map((k) => `<kbd>${keyName(k)}</kbd>`).join(" or ")}</span>`;
+  if (c.how === "hold") return on ? `let go of ${kbd} to stop` : `hold ${kbd} ${verb}`;
+  if (c.how === "toggle" && on) return `on until you press ${kbd} again`;
+  return `press ${kbd} ${verb}`;
+}
+
+function launcherTile(l: LauncherStatus, ballsLeft: number): string {
+  const act = `launch.${l.name}`;
+  const pct = Math.min(100, Math.round(l.frac * 100));
+  const [cls, word] =
+    l.state === "off" ? ["off", "OFF"]
+    : l.state === "slowing" ? ["off", "SLOWING"]
+    : l.state === "reverse" ? ["warn", "REVERSE"]
+    : l.state === "spinning" ? ["wait", `SPIN-UP ${pct}%`]
+    : l.state === "ready" ? ["on", "READY"]
+    : ballsLeft ? ["on", "SHOOTING"] : ["wait", "EMPTY"];
+  const on = l.state !== "off" && l.state !== "slowing";
+  const title = `flywheel ${Math.round(l.tps)} of ${Math.round(l.targetTps)} ticks/s, gate ${l.state === "firing" ? "open" : "closed"}`;
+  return tile(cls, `${l.name.toUpperCase()} shooter`, word, hint(act, "to shoot", on), title, `<span class="bar"><i style="width:${on ? pct : 0}%"></i></span>`);
+}
+
+function tile(cls: string, name: string, word: string, how: string, title = "", extra = ""): string {
+  return `<div class="tile ${cls}"${title ? ` title="${title}"` : ""}><span class="name">${name}</span><strong><i class="lamp"></i>${word}</strong>${extra}<span class="how">${how}</span></div>`;
+}
+
+let statusHtml = "";
+/** Our robot now: elements held, intake, launchers, FLOWER ramp and drive, each with its key. */
+function renderStatus(r: Replay, t: number): void {
+  const robot = r.scene.objects.find((o) => o.id === "robot");
+  const st = statusAt(r, robot, t);
+  const held = heldAt(r, t);
+  const el = $("bot-status");
+  el.hidden = !st || !held;
+  if (!st || !held) return;
+  const n = heldTotal(held);
+  const over = n > ROBOT_RULES.controlLimit;
+  const balls = BALL_KINDS.flatMap((k) => new Array<string>(held[k]).fill(`<i style="background:${BALL_COLOR[k]}"></i>`)).join("");
+  const nectar = held.nectarRed + held.nectarBlue;
+  const html = [
+    tile(`balls ${over ? "warn" : ""}`, "Balls in the robot", `${n}<small> of ${robot!.mechanisms!.capacity}</small>`, over ? `over ${ROBOT_RULES.controlLimit}: G407 risk` : `${held.pollen} POLLEN, ${nectar} NECTAR`, `Holds ${held.pollen} POLLEN and ${nectar} NECTAR. Controlling more than ${ROBOT_RULES.controlLimit} can be a G407 foul.`, `<span class="held">${balls}</span>`),
+    st.intake === null ? ""
+    : st.intake === "in" ? tile("on", "Intake", "IN", hint("intakeIn", "to start", true))
+    : st.intake === "out" ? tile("warn", "Intake", "OUT", hint("intakeOut", "to push out", true))
+    : tile("off", "Intake", "OFF", [hint("intakeIn", "in"), hint("intakeOut", "out")].filter(Boolean).join(", ")),
+    ...st.launchers.map((l) => launcherTile(l, robot!.mechanisms!.launchers.find((x) => x.name === l.name)!.element === "pollen" ? held.pollen : nectar)),
+    st.ramp === null ? "" : st.ramp === "down" ? tile("ramp", "FLOWER ramp", "DOWN", hint("rampUp", "to raise")) : tile("off", "FLOWER ramp", "UP", hint("rampDown", "to lower")),
+    tile(st.drive.some((v) => Math.abs(v) > 0.05) ? "on" : "off", "Drive motors", `<span class="wheels">${st.drive.map((v) => `<b>${Math.abs(v) <= 0.05 ? "0" : `${v > 0 ? "↑" : "↓"}${Math.round(Math.abs(v) * 100)}`}</b>`).join("")}</span>`, "", "Power of each wheel motor in %, ↑ forward, ↓ backward, as seen from above with the front up"),
+  ].join("");
+  if (html !== statusHtml) el.innerHTML = statusHtml = html;
+}
+
 function renderKeys(): void {
   const t = $("keys");
   t.innerHTML = "";
@@ -100,6 +178,12 @@ function renderKeys(): void {
     tr.dataset.keys = k.keys.join(" ");
     tr.innerHTML = `<td>${k.keys.map((c) => `<kbd>${keyName(c)}</kbd>`).join(" ")}</td><td></td>`;
     tr.lastElementChild!.textContent = k.label;
+    const does = whatItDoes(k.field);
+    if (does) {
+      const b = document.createElement("b");
+      b.textContent = does;
+      tr.lastElementChild!.append(b);
+    }
     t.append(tr);
   }
   for (const a of ACTIONS) {
@@ -374,6 +458,8 @@ async function setup(): Promise<void> {
   const m = q.get("mode") ?? shown?.meta.teleop?.mode ?? (shown ? "match" : "practice");
   setMode(m === "match" ? "match" : "practice");
   showPick();
+  renderKeys(); // again, now with what the keys do in this TELEOP
+  viewer.onPanel(renderStatus);
   for (const b of document.querySelectorAll<HTMLButtonElement>(".mode-pick button"))
     b.onclick = () => {
       if (running) return;

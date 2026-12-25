@@ -48,7 +48,13 @@ breakdown from `score[].detail`, penalties from `foul` events, and "points award
 consecutive samples (`pointLog`).
 
 `app.ts` draws every robot of a replay (scene objects of type `robot`: the first is ours, the
-others in their alliance colour with their label) and each FLOWER's contents from `replay.flowers`.
+others in their alliance colour with their label), on ours the elements it holds (`drawHeld`, AUTO and
+TELEOP) and in TELEOP its mechanisms' state (`drawMechanisms`), and each FLOWER's contents from `replay.flowers`.
 
-Tests: `tests/match-api.test.ts`, `tests/autos.test.ts`, `tests/camera-view.test.ts`, `tests/teleop.test.ts` (API/data
+`bot-status.ts` (no DOM) reads what our robot holds and does at a time from the replay: `heldAt`
+(channels `held.*`, or events in older replays) and `statusAt` (`intake`, `gateOpen.*`, `ramp`,
+`flywheel*`, `power.*` with `SceneObject.mechanisms`). `teleop.ts` `renderStatus` shows it in the strip
+above the field, with key hints from `/api/teleop/options` `controls`.
+
+Tests: `tests/teleop-controls.test.ts`, `tests/match-api.test.ts`, `tests/autos.test.ts`, `tests/camera-view.test.ts`, `tests/teleop.test.ts` (API/data
 level; there are no browser tests — check pages by running `bun sim view`).

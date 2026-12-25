@@ -185,7 +185,7 @@ A batch/score is reused only when all of its keys match; the UI marks stale ones
 - **Physics change** → `src/physics/AGENTS.md`; remember it changes `simVersion()` (all scores go stale).
 - **New viewer page or API** → `viewer/AGENTS.md`.
 - **TELEOP**: a TELEOP OpMode needs its bot in `configs/opmode-robots.yaml` to be offered first on
-  `/teleop`; bot behaviour (levels, tactics) is `src/sim/bots/driver.ts` (`SKILLS`); TELEOP scoring
+  `/teleop`, and its buttons in `configs/teleop-controls.yaml` for the key hints; bot behaviour (levels, tactics) is `src/sim/bots/driver.ts` (`SKILLS`); TELEOP scoring
   and the field's TELEOP rules are `Simulation.stepTeleopField` / `teleopScore` (tests:
   `tests/teleop.test.ts`). Design: `../doc/simulation/TELEOP.md`.
 - **Optimization workflow** (batch, variant, promote, export) → `src/batch/AGENTS.md` and

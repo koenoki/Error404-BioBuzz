@@ -27,6 +27,22 @@ export interface SceneObject {
   /** Robots other than ours: "partner" or "opponent", and a label such as "Partner (strong)". */
   role?: "partner" | "opponent";
   label?: string;
+  /** Our robot: its mechanisms, for showing their state (viewer/bot-status.ts). Absent in older replays. */
+  mechanisms?: RobotMechanisms;
+}
+
+/** Where a robot's mechanisms are (robot frame, m) and which channels tell their state. */
+export interface RobotMechanisms {
+  /** Most elements it holds. */
+  capacity: number;
+  /** Capture zone, and the power (channel "intake", + = in) from which it moves elements. */
+  intake?: { x0: number; x1: number; y0: number; y1: number; minPower: number };
+  /** Channels flywheel.<name>, flywheelTarget.<name>, gateOpen.<name>; x, y, yaw (rad): where and which way it fires. */
+  launchers: { name: string; element: "pollen" | "nectar"; x: number; y: number; yaw: number }[];
+  /** It has a FLOWER ramp (channel "ramp": 1 = down). */
+  ramp: boolean;
+  /** Channels power.<name>, times sign: + = forward. Left front, right front, left back, right back. */
+  drive: { name: string; sign: number }[];
 }
 
 /** A camera on the robot: mount (robot frame, inches, degrees) and pinhole intrinsics (pixels). */
@@ -79,6 +95,10 @@ export interface ShotRecord {
   robot?: string;
 }
 
+/**
+ * A quantity over time. Sampled channels have a value per replay sample; state channels (held.pollen,
+ * held.nectarRed, held.nectarBlue, intake, gateOpen.<launcher>, ramp) only one per change.
+ */
 export interface Channel {
   unit: string;
   t: number[];

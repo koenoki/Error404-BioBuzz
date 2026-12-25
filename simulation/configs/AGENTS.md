@@ -12,6 +12,7 @@ ones came from (date, who, how) — the existing files do this; keep doing it.
 | `robots/*.fitted.yaml` | Calibrated overrides written by `bun sim sysid fit` (extend the base). | same |
 | `robots/photos/` | Photo specs for `bun sim robot-from-photos` (`TEMPLATE.yaml`). | `src/robot/fromPhotos.ts` |
 | `opmode-robots.yaml` | OpMode FQN → list of bots it is written for (first = default `--robot`). Autos not listed are not offered for a bot in the viewer; TELEOP OpModes not listed are offered on `/teleop` only under "written for other bots". | `src/sim/starts.ts` |
+| `teleop-controls.yaml` | TELEOP OpMode FQN → what each button does (action, gamepad1 fields, toggle / hold / press): key hints on `/teleop/field` only. `tests/teleop-controls.test.ts` checks it against the Java. | `src/sim/starts.ts` `controlsFor` |
 | `opmodes.yaml` | OpMode FQN → default start name. | `src/sim/starts.ts` |
 | `starts.yaml` | Named start poses (`red-hive`, `blue-hive`, `red-pos1`, …): alliance, `xIn`/`yIn` (number or `wall`), heading (deg or `aim:<alliance>`). Blue = red with x, y negated. | `src/sim/starts.ts`, launcher sim |
 | `scenarios/*.yaml` | Scenario sets: `name`, `seed`, `count`, `starts`, ranges `[lo, hi]` (uniform) and `{ sigma: ... }` (Gaussian) for every scenario parameter; `heldout: true` for held-out sets. `train` (48), `heldout`, `partner`, `partner-heldout`. | `src/batch/scenarios.ts` |

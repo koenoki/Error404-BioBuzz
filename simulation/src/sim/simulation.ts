@@ -28,7 +28,7 @@ import { Rng } from "./rng.ts";
 import { RobotUnit, type UnitCamera } from "./robot-unit.ts";
 import { applyPad, type InputEvent, type InputSource } from "./gamepad-input.ts";
 import type { Scenario, StartPose } from "./scenario.ts";
-import type { Replay, ReplayEvent, ScoreSample, SceneObject, ShotRecord, Track } from "../replay/format.ts";
+import type { Replay, ReplayEvent, ScoreSample, SceneObject, RobotMechanisms, ShotRecord, Track } from "../replay/format.ts";
 import { REPLAY_VERSION } from "../replay/format.ts";
 
 export const SIM_VERSION = "0.1.0";
@@ -1006,16 +1006,19 @@ export class Simulation implements Host {
     this.stepIntake(u, h, p.x, p.y, yaw);
   }
 
+  /** Average power of a robot's intake motors, + = pulling elements in. */
+  private intakePower(u: RobotUnit): number {
+    const motors = u.cfg.intake?.motors ?? [];
+    let power = 0;
+    for (const im of motors) power += (u.ports.get(im.name) as MotorPort).appliedDuty * im.inSign;
+    return motors.length ? power / motors.length : 0;
+  }
+
   private stepIntake(u: RobotUnit, h: number, x: number, y: number, yaw: number): void {
     const ic = u.cfg.intake;
     if (!ic) return;
     // intake runs if the average "in" power is above the threshold
-    let power = 0;
-    for (const im of ic.motors) {
-      const port = u.ports.get(im.name) as MotorPort;
-      power += port.appliedDuty * im.inSign;
-    }
-    power /= ic.motors.length;
+    const power = this.intakePower(u);
     if (power <= -ic.minPower) this.stepOuttake(u, h, x, y, yaw);
     else u.outtakeSince = 0;
     if (power < ic.minPower) {
@@ -2066,6 +2069,17 @@ export class Simulation implements Host {
       ch(`flywheelTarget.${l.cfg.name}`, "ticks/s", port.velocityCommand ? port.velocityTarget * l.cfg.launchSign : port.power * ((port.maxRpm * port.ticksPerRev) / 60) * 0.85 * l.cfg.launchSign);
       ch(`gate.${l.cfg.name}`, "pos", l.gate.actual);
     }
+    // our robot's state, for the driver: written only when it changes
+    const state = (name: string, unit: string, v: number) => {
+      const c = (this.channels[name] ??= { unit, t: [], v: [] });
+      if (c.v[c.v.length - 1] === v) return;
+      c.t.push(mt);
+      c.v.push(v);
+    };
+    for (const [kind, n] of Object.entries(this.heldKinds(this.me))) state(`held.${kind}`, "elements", n);
+    if (this.robot.intake) state("intake", "power", Math.round(this.intakePower(this.me) * 20) / 20);
+    for (const l of this.launchers) state(`gateOpen.${l.cfg.name}`, "open", l.gateOpen() ? 1 : 0);
+    if (this.robot.intake?.flowerPickup?.servos?.length) state("ramp", "down", this.canPickFromFlower(this.me) ? 1 : 0);
     if (this.pinpoint) {
       this.ghost ??= { t: [], x: [], y: [], h: [], source: "pinpoint" };
       // pinpoint pose is relative to where it was reset; map it into the field using the start pose
@@ -2234,9 +2248,23 @@ export class Simulation implements Host {
     };
   }
 
+  /** Our robot's mechanisms, for the viewer (their state is in the channels). */
+  private mechanisms(): RobotMechanisms {
+    const r = this.robot;
+    const z = r.intake?.zone;
+    const w = r.drivetrain.wheels;
+    return {
+      capacity: r.capacity,
+      intake: z && { x0: m(z.xMinIn), x1: m(z.xMaxIn), y0: m(z.yMinIn), y1: m(z.yMaxIn), minPower: r.intake!.minPower },
+      launchers: (r.launchers ?? []).map((l) => ({ name: l.name, element: l.element, x: m(l.exit.xIn), y: m(l.exit.yIn), yaw: (l.exit.yawDeg * Math.PI) / 180 })),
+      ramp: !!r.intake?.flowerPickup?.servos?.length,
+      drive: [w.leftFront, w.rightFront, w.leftBack, w.rightBack].map((x) => ({ name: x.name, sign: x.forwardSign })),
+    };
+  }
+
   private scene(): { objects: SceneObject[]; tracks: Record<string, Track> } {
     const objects: SceneObject[] = [
-      { id: "robot", type: "robot", model: this.robot.name, dims: { l: m(this.robot.lengthIn), w: m(this.robot.widthIn), h: m(this.robot.heightIn) }, outline: this.robot.shape?.footprintIn.flatMap(([x, y]) => [m(x), m(y)]), color: this.robot.visual?.color, alliance: this.alliance },
+      { id: "robot", type: "robot", model: this.robot.name, dims: { l: m(this.robot.lengthIn), w: m(this.robot.widthIn), h: m(this.robot.heightIn) }, outline: this.robot.shape?.footprintIn.flatMap(([x, y]) => [m(x), m(y)]), color: this.robot.visual?.color, alliance: this.alliance, mechanisms: this.mechanisms() },
       ...this.bots.map(({ unit: u, other }): SceneObject => ({ id: u.id, type: "robot", model: u.cfg.name, dims: { l: m(u.cfg.lengthIn), w: m(u.cfg.widthIn), h: m(u.cfg.heightIn) }, outline: u.cfg.shape?.footprintIn.flatMap(([x, y]) => [m(x), m(y)]), color: u.cfg.visual?.color, alliance: u.alliance, role: other.role, label: other.label })),
       { id: "hive-red", type: "hive", model: "hive-red", dims: {}, alliance: "red" },
       { id: "hive-blue", type: "hive", model: "hive-blue", dims: {}, alliance: "blue" },

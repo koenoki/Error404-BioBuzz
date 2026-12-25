@@ -30,6 +30,19 @@ export function robotsFor(opmodeFqn: string, path = join(CONFIGS, "opmode-robots
   return v == null ? [] : Array.isArray(v) ? v : [v];
 }
 
+/** What a driver's button does in a TELEOP OpMode: gamepad1 fields (any of them), and how it works. */
+export interface ControlHint {
+  inputs: string[];
+  how: "toggle" | "hold" | "press";
+}
+
+/** The TELEOP controls of an OpMode by action (configs/teleop-controls.yaml); null if not listed. */
+export function controlsFor(opmodeFqn: string, path = join(CONFIGS, "teleop-controls.yaml")): Record<string, ControlHint> | null {
+  if (!existsSync(path)) return null;
+  const m = Bun.YAML.parse(readFileSync(path, "utf8")) as Record<string, Record<string, ControlHint>> | null;
+  return m?.[opmodeFqn] ?? null;
+}
+
 /**
  * Resolves a start given as a name from starts.yaml or inline as "alliance,x,y,heading"
  * (x or y may be "wall"; heading may be "aim:red").

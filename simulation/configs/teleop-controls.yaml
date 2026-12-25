@@ -1,0 +1,29 @@
+# What the driver's buttons do in each TELEOP OpMode, for the key hints on the viewer's
+# /teleop/field page (robot status strip and key table). Only a description of the Java, for people:
+# nothing in the simulation reads it, and the state shown always comes from the simulated robot.
+# tests/teleop-controls.test.ts presses these buttons on the real OpModes, so an entry that no
+# longer matches the code fails there. An OpMode not listed shows its state without key hints.
+#
+# <OpMode FQN>:
+#   <action>: { inputs: [<gamepad1 fields, any of them>], how: toggle | hold | press }
+# Actions: intakeIn, intakeOut, launch.<launcher name>, rampDown, rampUp.
+#   toggle  press once to start, press again to stop
+#   hold    runs only while held
+#   press   press once; it stays there until another action moves it
+org.firstinspires.ftc.teamcode.teleop.TeleOpPosition1HiveUp:
+  intakeIn:      { inputs: [right_bumper], how: toggle }
+  intakeOut:     { inputs: [left_bumper], how: toggle }
+  launch.pollen: { inputs: [right_trigger], how: hold }
+  launch.nectar: { inputs: [left_trigger], how: hold }
+  rampDown:      { inputs: [dpad_down, b], how: press }
+  rampUp:        { inputs: [dpad_up, y], how: press }
+org.firstinspires.ftc.teamcode.teleop.UseThisCode:
+  intakeIn:      { inputs: [left_bumper], how: toggle }
+  intakeOut:     { inputs: [right_bumper], how: toggle }
+  launch.pollen: { inputs: [right_trigger], how: hold }
+  launch.nectar: { inputs: [left_trigger], how: hold }
+org.firstinspires.ftc.teamcode.teleop.BioBuzzStarterbotTeleopMecanum:
+  intakeIn:      { inputs: [left_bumper], how: hold }
+  intakeOut:     { inputs: [right_bumper], how: hold }
+  launch.pollen: { inputs: [right_trigger], how: toggle }
+  launch.nectar: { inputs: [left_trigger], how: toggle }

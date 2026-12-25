@@ -143,3 +143,29 @@ body.practice .match-only, body.practice .score { display: none; }
 .scoreboard b.up { color: var(--good); }
 .scoreboard b.down { color: var(--critical); }
 .scoreboard p.none { margin: 0; font-size: 12px; color: var(--text-secondary); }
+
+/* what our robot is doing now: one tile per mechanism, lamp and word the same colour as on the robot */
+.bot-status { display: flex; gap: 6px; width: 100%; padding-bottom: 6px; }
+.bot-status .tile { --c: #8b9098; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 4px 8px 5px; border: 1px solid var(--border); border-top: 3px solid var(--c); border-radius: 5px; background: var(--surface-1); }
+.bot-status .tile.on { --c: #17c93a; background: rgba(23, 201, 58, 0.12); }
+.bot-status .tile.wait { --c: #f0a020; background: rgba(240, 160, 32, 0.12); }
+.bot-status .tile.warn { --c: #ff9d3c; background: rgba(231, 102, 36, 0.16); }
+.bot-status .tile.ramp { --c: #35c4e8; background: rgba(53, 196, 232, 0.12); }
+.bot-status .name { font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bot-status strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; line-height: 1.25; color: var(--c); font-variant-numeric: tabular-nums; }
+.bot-status .balls strong { font-size: 20px; line-height: 1; color: var(--text-primary); }
+.bot-status .balls.warn strong { color: var(--c); }
+.bot-status small { font-size: 11px; font-weight: 400; color: var(--text-secondary); }
+.bot-status .lamp { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); margin-right: 5px; }
+.bot-status .off .lamp { background: none; border: 2px solid var(--c); }
+.bot-status .balls .lamp, .bot-status .tile:last-child .lamp { display: none; }
+.bot-status .bar { height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
+.bot-status .bar i { display: block; height: 100%; background: var(--c); }
+.bot-status .held { display: flex; gap: 2px; height: 11px; }
+.bot-status .held i { flex: 0 1 11px; min-width: 3px; height: 11px; border-radius: 50%; border: 1px solid #000; }
+.bot-status .wheels { display: inline-grid; grid-template-columns: auto auto; gap: 0 12px; font-size: 13px; line-height: 1.2; }
+.bot-status .wheels b { min-width: 2.8em; text-align: right; }
+.bot-status .how { font-size: 11px; color: var(--text-secondary); margin-top: auto; min-height: 1.5em; }
+.bot-status kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; background: var(--surface-2); color: var(--text-primary); }
+.drive table.keys b { display: block; font-weight: 600; color: var(--text-primary); }
+.drive table.keys td:last-child { color: var(--text-secondary); }

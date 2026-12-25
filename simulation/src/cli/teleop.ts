@@ -21,7 +21,7 @@ import { compileOpMode, runMatch, SIM_ROOT, TranslationFailed, type CompiledOpMo
 import { listOpModes } from "../sim/opmodes.ts";
 import { resolveVariant, VARIANTS_DIR } from "../batch/variants.ts";
 import { defaultScenario } from "../sim/scenario.ts";
-import { defaultStartFor, resolveStart, robotsFor } from "../sim/starts.ts";
+import { defaultStartFor, resolveStart, robotsFor, controlsFor, type ControlHint } from "../sim/starts.ts";
 import { loadRobotConfig, type RobotConfig } from "../robot/config.ts";
 import { buildOthers, parseLineup } from "../sim/bots/index.ts";
 import { TimelineInput, type InputEvent, type InputSource } from "../sim/gamepad-input.ts";
@@ -61,23 +61,25 @@ export interface PreparedTeleop {
 }
 
 /** The TELEOP OpModes in TeamCode, and TELEOP variants. */
-export function listTeleOps(): { fqn: string; name: string; disabled: boolean; robots: string[]; variant: boolean }[] {
+export function listTeleOps(): { fqn: string; name: string; disabled: boolean; robots: string[]; variant: boolean; controls: Record<string, ControlHint> | null }[] {
   const out = listOpModes()
     .filter((o) => o.kind === "teleop" && !o.fqn.includes(".sysid."))
-    .map((o) => ({ fqn: o.fqn, name: o.name, disabled: o.disabled, robots: robotsFor(o.fqn), variant: false }));
+    .map((o) => ({ fqn: o.fqn, name: o.name, disabled: o.disabled, robots: robotsFor(o.fqn), variant: false, controls: controlsFor(o.fqn) }));
   for (const v of listOpModes(existsSync(VARIANTS_DIR) ? [VARIANTS_DIR] : []))
     if (v.kind === "teleop") {
       // variants/<Name>/org/...: the variant's name is its class name
       const name = v.fqn.split(".").pop()!;
       const fqn = v.fqn.slice(v.fqn.indexOf(".") + 1);
       let robots: string[] = [];
+      let controls: Record<string, ControlHint> | null = null;
       try {
         const rv = resolveVariant(name);
         robots = robotsFor(rv.fqn).length ? robotsFor(rv.fqn) : robotsFor(rv.base ?? "");
+        controls = controlsFor(rv.fqn) ?? controlsFor(rv.base ?? "");
       } catch {
         continue;
       }
-      out.push({ fqn, name: `${v.name} (variant)`, disabled: false, robots, variant: true });
+      out.push({ fqn, name: `${v.name} (variant)`, disabled: false, robots, variant: true, controls });
     }
   return out;
 }
