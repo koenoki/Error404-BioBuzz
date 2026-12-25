@@ -72,6 +72,12 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
     public final int POLLEN_TARGET_VELOCITY = 1200;
     public final double POLLEN_MIN_GATE_VELOCITY = POLLEN_TARGET_VELOCITY * 0.90;
     public final double POLLEN_SPINUP_MAX_S = 2.0;   // open the gate anyway after this long
+    // The first shot of a volley waits until the flywheel has been spinning at least this long, not
+    // only until it reads 90 %: on the robot the first preload shot, fired as soon as the flywheel
+    // got to 90 % from rest, fell short of the HIVE (the wheel is still accelerating and has no
+    // stored speed to spare). The second volley spins up on the drive back, so it does not wait.
+    public final double POLLEN_FIRST_SHOT_SPIN_S = 2.0;   // (estimate)
+    private final ElapsedTime spinTime = new ElapsedTime();   // since the flywheel was last started
     // One ball at a time. The gate opens and stays open until the flywheel speed dips by
     // POLLEN_DIP_TPS (a ball went through: it takes energy from the wheel), or POLLEN_OPEN_MAX_S
     // passes (no ball came); then it closes and opens again only once the flywheel is back to
@@ -199,6 +205,7 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         // 1. shoot the preload from the start, where the team's velocity is tuned. The intake rollers
         // carry the balls up to the gate, so they run during every volley (nothing lies near the start).
         pollenLauncher.setVelocity(POLLEN_TARGET_VELOCITY);
+        spinTime.reset();
         intakeOn = true;
         fireVolley();
         intakeOff();
@@ -218,6 +225,7 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
         // the GARDEN balls up the slope to the gate (on the robot, with the intake stopped here,
         // only 1 ball reached the gate). The route back passes no other balls.
         pollenLauncher.setVelocity(POLLEN_TARGET_VELOCITY);
+        spinTime.reset();
         go(START_X, START_Y + WALL_APPROACH_IN);
         forwardToWall();
         follower.hold(follower.pose());
@@ -408,8 +416,10 @@ public class SimHiveGardenTwoShooterBotPedroAuto extends LinearOpMode {
             double need = POLLEN_RECOVER_VELOCITY;
             double maxWait = opening == 0 ? POLLEN_SPINUP_MAX_S : POLLEN_RECOVER_MAX_S;
             ElapsedTime wait = new ElapsedTime();
-            while (opModeIsActive() && matchTime.seconds() < volleyDeadlineS && wait.seconds() < maxWait
-                    && (pollenLauncher.getVelocity() < need || (opening > 0 && wait.seconds() < POLLEN_SHOT_GAP_S))) {
+            while (opModeIsActive() && matchTime.seconds() < volleyDeadlineS
+                    && ((opening == 0 && spinTime.seconds() < POLLEN_FIRST_SHOT_SPIN_S)
+                        || (wait.seconds() < maxWait
+                            && (pollenLauncher.getVelocity() < need || (opening > 0 && wait.seconds() < POLLEN_SHOT_GAP_S))))) {
                 follower.update();
                 serviceIntake();
                 telemetry.addData("Autonomous Step", opening == 0 ? "Spinning up" : "Recovering speed");
