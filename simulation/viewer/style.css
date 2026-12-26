@@ -120,6 +120,8 @@ body.practice .match-only, body.practice .score { display: none; }
 .tele-bar input[type="number"] { width: 4.5em; }
 .tele-bar select[id$="-bot"] { max-width: 9em; }
 .drive .hint { color: var(--text-secondary); margin: 0 0 6px; font-size: 12px; }
+.drive #keys h4, .drive #keys summary { font-size: 12px; font-weight: 600; color: var(--text-primary); margin: 8px 0 2px; }
+.drive #keys summary { cursor: pointer; color: var(--text-secondary); }
 .drive table.keys { border-collapse: collapse; font-size: 12px; width: 100%; margin-bottom: 6px; }
 .drive table.keys td { padding: 1px 4px; border-bottom: 1px solid var(--border); }
 .drive table.keys td:first-child { white-space: nowrap; }

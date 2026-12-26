@@ -11,11 +11,11 @@
  * when it ends, its saved replay opens.
  */
 import { viewer } from "./app.ts";
-import { BALL_COLOR, BALL_KINDS, heldAt, heldTotal, statusAt, type LauncherStatus } from "./bot-status.ts";
+import { BALL_COLOR, BALL_KINDS, heldAt, heldTotal, KEY_GROUPS, keyGroup, statusAt, type LauncherStatus } from "./bot-status.ts";
 import { ROBOT_RULES } from "../src/field/spec.ts";
 import type { Replay } from "../src/replay/format.ts";
 import type { ControlHint } from "../src/sim/starts.ts";
-import { PAD_AXES, PAD_BUTTONS, PAD_SIZE } from "../src/sim/gamepad-input.ts";
+import { PAD_AXES, PAD_BUTTONS, PAD_FIELDS, PAD_SIZE } from "../src/sim/gamepad-input.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -170,33 +170,45 @@ function renderStatus(r: Replay, t: number): void {
   if (html !== statusHtml) el.innerHTML = statusHtml = html;
 }
 
-function renderKeys(): void {
-  const t = $("keys");
-  t.innerHTML = "";
-  for (const k of KEYMAP) {
-    const tr = document.createElement("tr");
-    tr.dataset.keys = k.keys.join(" ");
-    tr.innerHTML = `<td>${k.keys.map((c) => `<kbd>${keyName(c)}</kbd>`).join(" ")}</td><td></td>`;
-    tr.lastElementChild!.textContent = k.label;
-    const does = whatItDoes(k.field);
-    if (does) {
-      const b = document.createElement("b");
-      b.textContent = does;
-      tr.lastElementChild!.append(b);
-    }
-    t.append(tr);
+function keyRow(keys: string[], label: string, does = ""): HTMLTableRowElement {
+  const tr = document.createElement("tr");
+  tr.dataset.keys = keys.join(" ");
+  tr.innerHTML = `<td>${keys.map((c) => `<kbd>${keyName(c)}</kbd>`).join(" ")}</td><td></td>`;
+  tr.lastElementChild!.textContent = label;
+  if (does) {
+    const b = document.createElement("b");
+    b.textContent = does;
+    tr.lastElementChild!.append(b);
   }
-  for (const a of ACTIONS) {
-    const tr = document.createElement("tr");
-    tr.dataset.keys = a.key;
-    tr.innerHTML = `<td><kbd>${keyName(a.key)}</kbd></td><td></td>`;
-    tr.lastElementChild!.textContent = a.label;
-    t.append(tr);
+  return tr;
+}
+
+/** The key table: driving, intake and shooting, then the other keys folded away. */
+function renderKeys(): void {
+  const el = $("keys");
+  el.innerHTML = "";
+  const c = controls();
+  const placed = KEYMAP.map((k) => ({ k, ...keyGroup(PAD_FIELDS[k.field]!, c) }));
+  const listed = Object.keys(c).length > 0;
+  for (const { group, title } of KEY_GROUPS) {
+    const rows = placed.filter((p) => p.group === group).sort((a, b) => a.order - b.order).map(({ k }) => keyRow(k.keys, k.label, whatItDoes(k.field)));
+    if (group === "other") rows.push(...ACTIONS.map((a) => keyRow([a.key], a.label)));
+    if (!rows.length) continue;
+    const box = document.createElement(group === "other" ? "details" : "section");
+    // a TELEOP without key hints has its buttons here: show them
+    if (box instanceof HTMLDetailsElement) box.open = !listed;
+    const head = document.createElement(group === "other" ? "summary" : "h4");
+    head.textContent = title;
+    const table = document.createElement("table");
+    table.className = "keys";
+    table.append(...rows);
+    box.append(head, table);
+    el.append(box);
   }
 }
 
 function showKeys(): void {
-  for (const tr of $("keys").children) (tr as HTMLElement).classList.toggle("on", ((tr as HTMLElement).dataset.keys ?? "").split(" ").some((c) => down.has(c)));
+  for (const tr of $("keys").querySelectorAll<HTMLElement>("tr[data-keys]")) tr.classList.toggle("on", tr.dataset.keys!.split(" ").some((c) => down.has(c)));
 }
 
 // ------------------------------------------------------------------ the session

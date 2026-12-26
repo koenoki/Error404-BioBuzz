@@ -299,7 +299,8 @@ comes a second after its INIT. The keys are the gamepad (the page lists them):
 the TELEOP's code: in TeleOpPosition1HiveUp the intake is on/off (E in, Q out; the same key again
 stops it), a launcher runs only while its trigger is held (C / Space POLLEN, Z / Shift NECTAR), and
 the FLOWER ramp stays where the last press put it. The strip above the field shows each mechanism's
-state now and the key that changes it, and the key table says what each key does in this TELEOP:
+state now and the key that changes it, and the key table says what each key does in this TELEOP,
+grouped into Driving, Intake (with the FLOWER ramp) and Shooting; the rest are folded under Other keys:
 
 | Tile | Shows | On the robot |
 |---|---|---|

@@ -54,7 +54,8 @@ TELEOP) and in TELEOP its mechanisms' state (`drawMechanisms`), and each FLOWER'
 `bot-status.ts` (no DOM) reads what our robot holds and does at a time from the replay: `heldAt`
 (channels `held.*`, or events in older replays) and `statusAt` (`intake`, `gateOpen.*`, `ramp`,
 `flywheel*`, `power.*` with `SceneObject.mechanisms`). `teleop.ts` `renderStatus` shows it in the strip
-above the field, with key hints from `/api/teleop/options` `controls`.
+above the field, with key hints from `/api/teleop/options` `controls`; `renderKeys` lists the keys under
+Driving, Intake and Shooting (`keyGroup`), the rest folded under Other keys.
 
 Tests: `tests/teleop-controls.test.ts`, `tests/match-api.test.ts`, `tests/autos.test.ts`, `tests/camera-view.test.ts`, `tests/teleop.test.ts` (API/data
 level; there are no browser tests — check pages by running `bun sim view`).
