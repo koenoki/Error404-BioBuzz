@@ -278,17 +278,20 @@ describe("POLLEN from the autos' launch spot (two-shooter-bot, the team's TeleOp
     return runTeleop(p, new AtMatchTimes([{ t: 0.3, e: { pad: 1, s: pad({ right_trigger: 1 }) } }, { t: 6, e: { action: "end" } }]), { out: join(tmp, `volley${seed}.replay.json.gz`), beforeStep });
   };
 
-  test("some go in, not all: the gate stays open, so the balls leave below full speed", async () => {
+  test("about half go in: the gate waits for 98 % of the flywheel speed before each ball", async () => {
     let fired = 0;
     let inCell = 0;
     for (const seed of [1, 2, 3, 4, 5, 6]) {
       const r = await volley(seed);
+      // one at a time, each after the flywheel is back to speed (0.3 s apart with the gate left open)
+      const t = r.replay.shots.map((s) => s.t);
+      for (let i = 1; i < t.length; i++) expect(t[i]! - t[i - 1]!).toBeGreaterThan(0.4);
       fired += r.result.shotsFired;
       inCell += r.result.shotsInCell;
     }
     expect(fired).toBe(24);
-    expect(inCell).toBeGreaterThanOrEqual(3); // none did with the launch angle at 63.7 deg
-    expect(inCell).toBeLessThan(18); // on the robot many back-to-back shots fall short
+    expect(inCell).toBeGreaterThanOrEqual(8); // 10 of 48 over 12 seeds with the gate opened at 90 % and left open
+    expect(inCell).toBeLessThan(20); // many arrive after the HIVE has tipped
   }, 120_000);
 
   test("live: a launched ball is reported in the air until it lands, with its whole path", async () => {
@@ -304,7 +307,8 @@ describe("POLLEN from the autos' launch spot (two-shooter-bot, the team's TeleOp
       flewWithResult += d.flying.filter((i) => shots[i]!.result !== "flying").length;
       return d;
     };
-    const r = await volley(1, (s) => {
+    // seed 3: a ball bounces off the rim
+    const r = await volley(3, (s) => {
       if (n++ % 8) return;
       cursor ??= new LiveCursor(s);
       take();

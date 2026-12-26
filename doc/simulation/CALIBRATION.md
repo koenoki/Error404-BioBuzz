@@ -192,7 +192,9 @@ chosen by hand to agree with all three observations (same spread, not a `shots r
 | behind it, gate held open (team's autos / TeleOp) | 1130-1142 / 1112-1123 | 43-56 % / 28-40 % |
 
 The TeleOp is lower than the autos because it also takes up to 50 ticks/s off its 1200 target as the
-battery voltage goes from 12 to 14.5 V. Counting makes and misses on the robot for each of these three cases,
+battery voltage goes from 12 to 14.5 V. These are for the TeleOp as it was then, its gate opened at
+90 % and left open (10 of 48 from `red-hive`); since 2026-12-26 TeleOpPosition1HiveUp waits for 98 %
+before each POLLEN (25 of 48, about 0.5 s per ball at 13 V, slower on a low battery). Counting makes and misses on the robot for each of these three cases,
 and the flywheel drops in the Pedro auto's volley report, would replace the two estimates.
 
 ## Trying it without the robot
