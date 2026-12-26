@@ -13,7 +13,7 @@ import { loadRobotConfig } from "../src/robot/config.ts";
 import { defaultScenario } from "../src/sim/scenario.ts";
 import { resolveStart, controlsFor, type ControlHint } from "../src/sim/starts.ts";
 import { neutralPad, PAD_FIELDS, type InputEvent, type InputSource } from "../src/sim/gamepad-input.ts";
-import { heldAt, heldTotal, statusAt } from "../viewer/bot-status.ts";
+import { heldAt, heldTotal, keyGroup, statusAt } from "../viewer/bot-status.ts";
 import type { Replay } from "../src/replay/format.ts";
 
 const CONFIGS = join(import.meta.dir, "../configs");
@@ -87,6 +87,24 @@ for (const fqn of listed)
     // (events are timed to the physics step, channels to the replay sample: compare away from events)
     for (let x = 0; x < t; x += 0.25) if (!r.events.some((e) => Math.abs(e.t - x - 0.013) < 0.05)) expect(heldAt(withoutHeld(r), x + 0.013)).toEqual(heldAt(r, x + 0.013));
   }, 180_000);
+
+test("the key table groups the keys into driving, intake and shooting", () => {
+  const groups = (fqn: string) => {
+    const out: Record<string, string[]> = { driving: [], intake: [], shooting: [], other: [] };
+    const c = controlsFor(fqn) ?? {};
+    for (const p of PAD_FIELDS.map((f) => ({ f, ...keyGroup(f, c) })).sort((a, b) => a.order - b.order)) out[p.group]!.push(p.f);
+    return out;
+  };
+  const g = groups("org.firstinspires.ftc.teamcode.teleop.TeleOpPosition1HiveUp");
+  expect(g.driving).toEqual(["left_stick_y", "left_stick_x", "right_stick_x"]);
+  expect(g.intake).toEqual(["right_bumper", "left_bumper", "b", "dpad_down", "y", "dpad_up"]);
+  expect(g.shooting).toEqual(["right_trigger", "left_trigger"]);
+  // not listed in teleop-controls.yaml: only the sticks are known
+  const u = groups("no.such.TeleOp");
+  expect(u.driving).toEqual(g.driving);
+  expect([...u.intake!, ...u.shooting!]).toEqual([]);
+  expect(u.other).toContain("right_trigger");
+});
 
 test("AUTO: the held count follows the preload, the shots and the intake", async () => {
   const op = await compileOpMode("org.firstinspires.ftc.teamcode.autonomous.SimHiveGardenTwoShooterBotAuto");

@@ -5,6 +5,7 @@
  * in the status strip.
  */
 import type { Replay, SceneObject } from "../src/replay/format.ts";
+import type { ControlHint } from "../src/sim/starts.ts";
 
 /** Last index with ts[i] <= t, or -1. */
 export function idx(ts: number[], t: number): number {
@@ -89,4 +90,28 @@ export function statusAt(r: Replay, robot: SceneObject | undefined, t: number): 
     ramp: mech.ramp ? (at("ramp") ? "down" : "up") : null,
     drive: mech.drive.map((w) => at(`power.${w.name}`) * w.sign),
   };
+}
+
+// ------------------------------------------------------------------ the driver's keys, by what they are for
+
+export type KeyGroup = "driving" | "intake" | "shooting" | "other";
+export const KEY_GROUPS: { group: KeyGroup; title: string }[] = [
+  { group: "driving", title: "Driving" },
+  { group: "intake", title: "Intake" },
+  { group: "shooting", title: "Shooting" },
+  { group: "other", title: "Other keys" },
+];
+const DRIVE_FIELDS = ["left_stick_y", "left_stick_x", "right_stick_x"];
+
+/**
+ * Where a gamepad1 field goes in the key table, and its place there: buttons by what the TELEOP does
+ * with them (its controls, in the order they are listed; the FLOWER ramp serves the intake), the
+ * sticks that drive under driving, and the rest (nothing listed for it) under other.
+ */
+export function keyGroup(field: string, controls: Record<string, ControlHint>): { group: KeyGroup; order: number } {
+  const actions = Object.keys(controls);
+  const order = actions.findIndex((a) => controls[a]!.inputs.includes(field));
+  if (order >= 0) return { group: actions[order]!.startsWith("launch.") ? "shooting" : "intake", order };
+  const stick = DRIVE_FIELDS.indexOf(field);
+  return stick >= 0 ? { group: "driving", order: stick } : { group: "other", order: 0 };
 }

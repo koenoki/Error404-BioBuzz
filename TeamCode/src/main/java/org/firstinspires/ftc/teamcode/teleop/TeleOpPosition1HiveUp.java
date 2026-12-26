@@ -229,7 +229,8 @@ public class TeleOpPosition1HiveUp extends OpMode {
 
         // Dynamic gate velocity thresholds
         double nectarMinGateVel = adjustedNectarTarget * 0.90;
-        double pollenMinGateVel = adjustedPollenTarget * 0.90;
+        // POLLEN: checked again before every ball, so each one leaves near full speed
+        double pollenMinGateVel = adjustedPollenTarget * 0.98;
 
         // Launch control
         launch(
@@ -390,9 +391,8 @@ public class TeleOpPosition1HiveUp extends OpMode {
 
             pollenLauncher.setVelocity(pollenTarget);
 
-            if (pollenLauncher.getVelocity() >= pollenMinGate) {
-                pollenAtSpeed = true;
-            }
+            // Not latched: a ball slows the flywheel, which closes the gate until the speed is back
+            pollenAtSpeed = pollenLauncher.getVelocity() >= pollenMinGate;
 
             if (pollenAtSpeed) {
                 pollenGate.setPosition(POLLEN_GATE_OPEN);
